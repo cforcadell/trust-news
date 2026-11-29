@@ -65,6 +65,7 @@ sync_group scripts 0750 \
   scripts/create-secrets.sh \
   scripts/print-secrets-parameters.sh
 sync_group scripts/security 0750 \
+  scripts/security/diagnose_assermetry_pentest.sh \
   scripts/security/check_s03_configured_secrets.sh \
   scripts/security/migrate_s03_owners.py \
   scripts/security/provision_s03_gui_user.py \

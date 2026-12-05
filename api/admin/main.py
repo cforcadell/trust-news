@@ -805,10 +805,11 @@ async def process_quota_event(data: dict):
 
         # 4. Buscar a quién cobrarle
         if order_id:
-            integration_order = await orders_collection.find_one(
-                {"order_id": order_id, "integration_id": {"$exists": True}}, {"_id": 1})
-            if integration_order:
-                return  # The integration reservation already accounts for this work.
+            order = await orders_collection.find_one(
+                {"order_id": order_id}, {"_id": 1, "integration_id": 1, "quota_operation_id": 1})
+            if order and (order.get("integration_id") or
+                          (service_type == "news_generation" and order.get("quota_operation_id"))):
+                return  # The order operation already accounts for generation.
         client_id = await resolve_client_id(order_id=order_id, post_id=post_id)
 
         if not client_id:
@@ -1461,6 +1462,90 @@ class IntegrationQuotaOperation(BaseModel):
     cost: int = Field(default=1, ge=1, le=1000)
 
 
+def quota_operation_identity(payload: IntegrationQuotaOperation, integration_id: str | None = None) -> dict:
+    identity = {"id": payload.operation_id, "field": payload.field,
+                "cost": payload.cost, "request_hash": payload.request_hash}
+    if integration_id is not None:
+        identity["integration_id"] = integration_id
+    return identity
+
+
+def quota_operation_replay(prior: dict, identity: dict, target: str) -> dict:
+    """Apply the same identity and state rules to human and integration retries."""
+    if any(prior.get(key) != value for key, value in identity.items()):
+        raise HTTPException(status_code=409, detail="Idempotency key conflict")
+    if target == "reserved":
+        return {"state": prior["state"], "created": False}
+    if prior.get("state") == target:
+        return {"state": target}
+    raise HTTPException(status_code=409, detail="Quota operation cannot transition")
+
+
+async def operate_client_quota(client_id: str, step: str, payload: IntegrationQuotaOperation,
+                               request: Request):
+    """Atomically reserve, consume or release a human client's quota."""
+    if step not in {"reserve", "consume", "release"} or payload.field not in QuotaDetail.model_fields:
+        raise HTTPException(status_code=422, detail="Invalid quota operation")
+    if S03_ENABLED and request.state.s03_call.actor_type == "integration":
+        raise HTTPException(status_code=403, detail="Use integration quota operations")
+    await require_quota_resource(client_id, request, None)
+    field = payload.field
+    identity = quota_operation_identity(payload)
+    collection = quotas_collection
+    if step == "reserve":
+        query = {"client_id": client_id, "status": "Active",
+                 "quota_operations": {"$not": {"$elemMatch": {"id": payload.operation_id}}},
+                 "$expr": {"$and": [
+                     {"$lt": [{"$size": {"$ifNull": ["$quota_operations", []]}}, 10000]},
+                     {"$lte": [{"$add": [{"$ifNull": [f"$consumed.{field}", 0]},
+                                           {"$ifNull": [f"$reserved.{field}", 0]}, payload.cost]},
+                               f"$limits.{field}"]},
+                 ]}}
+        operation = {**identity, "state": "reserved", "created_at": datetime.now(timezone.utc)}
+        updated = await collection.find_one_and_update(
+            query, {"$inc": {f"reserved.{field}": payload.cost},
+                    "$push": {"quota_operations": operation}}, return_document=ReturnDocument.AFTER)
+        if updated:
+            return {"state": "reserved", "created": True}
+    else:
+        target = "consumed" if step == "consume" else "released"
+        increments = {f"reserved.{field}": -payload.cost}
+        if target == "consumed":
+            increments[f"consumed.{field}"] = payload.cost
+        updated = await collection.find_one_and_update(
+            {"client_id": client_id, "quota_operations": {"$elemMatch": {**identity, "state": "reserved"}}},
+            {"$inc": increments, "$set": {"quota_operations.$.state": target}},
+            return_document=ReturnDocument.AFTER)
+        if updated:
+            return {"state": target}
+    existing = await collection.find_one(
+        {"client_id": client_id}, {"status": 1,
+                                    "quota_operations": {"$elemMatch": {"id": payload.operation_id}}})
+    if not existing or existing.get("status") != "Active":
+        raise HTTPException(status_code=403, detail="Client quota inactive")
+    prior = (existing.get("quota_operations") or [None])[0]
+    if prior:
+        return quota_operation_replay(prior, identity,
+                                      "reserved" if step == "reserve" else target)
+    raise HTTPException(status_code=429 if step == "reserve" else 409,
+                        detail="Client quota exceeded" if step == "reserve" else "Quota operation missing")
+
+
+@app.post("/internal/quotas/{client_id}/reserve")
+async def reserve_client_quota(client_id: str, payload: IntegrationQuotaOperation, request: Request):
+    return await operate_client_quota(client_id, "reserve", payload, request)
+
+
+@app.post("/internal/quotas/{client_id}/consume")
+async def consume_client_quota(client_id: str, payload: IntegrationQuotaOperation, request: Request):
+    return await operate_client_quota(client_id, "consume", payload, request)
+
+
+@app.post("/internal/quotas/{client_id}/release")
+async def release_client_quota(client_id: str, payload: IntegrationQuotaOperation, request: Request):
+    return await operate_client_quota(client_id, "release", payload, request)
+
+
 def require_integration_quota(request: Request, client_id: str, payload: IntegrationQuotaOperation) -> str:
     call = request.state.s03_call
     if (call.actor_type != "integration" or call.quota_id != client_id
@@ -1475,9 +1560,8 @@ async def reserve_integration_quota(client_id: str, payload: IntegrationQuotaOpe
     org_id = request.state.s03_call.org_id
     field = payload.field
     prefix = f"integrations.{integration_id}"
-    operation = {"id": payload.operation_id, "integration_id": integration_id,
-                 "field": field, "cost": payload.cost,
-                 "request_hash": payload.request_hash, "state": "reserved",
+    identity = quota_operation_identity(payload, integration_id)
+    operation = {**identity, "state": "reserved",
                  "created_at": datetime.now(timezone.utc)}
     # Both the limit check and the reservation are one atomic document update.
     query = {
@@ -1516,10 +1600,7 @@ async def reserve_integration_quota(client_id: str, payload: IntegrationQuotaOpe
         raise HTTPException(status_code=403, detail="Integration quota inactive")
     prior = (existing.get("quota_operations") or [None])[0]
     if prior:
-        if (prior.get("field") != field or prior.get("cost") != payload.cost
-                or prior.get("request_hash") != payload.request_hash):
-            raise HTTPException(status_code=409, detail="Idempotency key conflict")
-        return {"state": prior["state"], "created": False}
+        return quota_operation_replay(prior, identity, "reserved")
     raise HTTPException(status_code=429, detail="Integration quota exceeded")
 
 
@@ -1551,8 +1632,9 @@ async def finish_integration_quota(client_id: str, payload: IntegrationQuotaOper
                                                 "integration_id": integration_id}}},
     )
     prior = (existing or {}).get("quota_operations") or []
-    if prior and prior[0].get("state") == target and prior[0].get("request_hash") == payload.request_hash:
-        return {"state": target}
+    if prior:
+        return quota_operation_replay(prior[0],
+                                      quota_operation_identity(payload, integration_id), target)
     raise HTTPException(status_code=409, detail="Quota operation cannot transition")
 
 

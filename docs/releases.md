@@ -17,18 +17,19 @@ No hay etiqueta local ni promoción comprobada a ambas ramas `main`. Antes de et
 
 ## v0.0.13c — Generación y cierre de órdenes
 
-**Estado: versión actual en desarrollo local; sin commit final, tag, promoción ni despliegue acreditado.** Se basa en los cinco commits del rango `d8b97af..d693c25` posteriores al trabajo de v0.0.13b y añade el cierre por plazo aún sin commit. La comparación local `origin/main..postTFM` contiene 35 commits en total: 30 hasta `d8b97af` son la base v0.0.13b y cinco son el incremento de v0.0.13c. [Inventario por commit, cambios locales y aceptación](version.md).
+**Estado: publicación en GitLab y GitHub comunicada por el operador; tag y SHA remotos aún sin cotejar desde este entorno.** El checkout local `postTFM` está en `2eab4fb`; la corrección de cuotas sigue sin commit y no forma parte verificable de la publicación actual. La referencia local `origin/main..postTFM` contiene 41 commits, 30 de ellos hasta `d8b97af`; esta comparación no acredita el estado de los remotos. [Inventario local y aceptación pendiente](version.md).
 
 - Generate Assertions: pruebas de estrategias y prompts, prompt versionado que separa hechos, timeout HTTP/GUI de 120 segundos y documentación de diseños. Las pruebas aisladas no acreditan mejora de calidad o rapidez en producción.
 - GUI: muestra el tiempo de generación y propaga `source_url` al publicar una noticia importada.
-- Desarrollo local pendiente de commit: plazo configurable de orden, cierre `VALIDATED_AUTOMATICALLY`, respuestas tardías auditadas y resultado parcial en GUI. [Diseño](architecture/designs/order-validation-deadline-design-2026-11-21.md). La migración de órdenes antiguas no se ha ejecutado.
+- Cierre por plazo incluido en `43ef063`: plazo configurable de orden, `VALIDATED_AUTOMATICALLY`, respuestas tardías auditadas y resultado parcial en GUI. [Diseño](architecture/designs/order-validation-deadline-design-2026-11-21.md). La migración de órdenes antiguas no se ha ejecutado.
+- Corrección local sin commit para v0.0.13c: reserva, consumo y liberación atómicos de cuota humana de generación; supresión del segundo cargo Kafka y reglas compartidas de identidad y transición con las cuotas de integraciones. [Evidencia kind y límites](security/cuotas-kind-validacion-2026-12-01.md). Es un adelanto parcial de S05; falta cotejar su inclusión en un candidato y aceptarlo en Hetzner.
 - **GO/NO-GO:** requiere candidato de un solo SHA, preflights y verificación efectiva en Hetzner/K3s; mantiene NO-GO para clientes mientras sigan abiertas las puertas de demos v0.0.13b. No habilita acceso autónomo.
 
 ## v0.0.13d — Seguridad para acceso autónomo limitado
 
 **Estado: planificada; es el alcance antes asignado a v0.0.13c y sus paquetes siguen sin aceptación.** Hito entre v0.0.13c y beta cerrada v0.0.14. Conserva motores compartidos y completa las barreras que las demos guiadas compensan operativamente:
 
-- S04: segmentación declarativa default-deny con enforcement probado; S05: cuotas con reserva/consumo/liberación idempotentes y concurrencia; S06: estado/vigencia y revocación de organizaciones, usuarios y clientes; S07b: identidad, ACL y política de eventos Kafka.
+- S04: segmentación declarativa default-deny con enforcement probado; S05: completar y aceptar las cuotas por organización e integración, concurrencia, replay, límites y contabilidad de gasto más allá de la corrección humana adelantada en v0.0.13c; S06: estado/vigencia y revocación de organizaciones, usuarios y clientes; S07b: identidad, ACL y política de eventos Kafka.
 - S08: copia cifrada externa y restauración aislada MongoDB/Keycloak, **antes** de S09: migración reproducible de MongoDB 4.4 a versión soportada con retorno ensayado. S10 completa caché, rotación y fallo acotado de JWKS sobre el verificador S03.
 - S11/S12 completos: contrato de borde, aislamiento, gasto, bajas, mensajería, recuperación y regresión LIGHT/SMART sobre SHA/digests exactos. Los hallazgos P0 requieren contención inmediata; no esperan esta versión.
 - OAuth para integraciones API: [diseño](architecture/designs/oauth-api-integrations-design.md) e [implementación local](security/s03-api-integrations.md) de clientes nuevos por integración, asociación S03, cuota y ciclo de vida. `TrustNewsApi` queda destinado a retirada; `TrustNewsWeb` y el login GUI permanecen fuera del cambio. Activación, despliegue y aceptación pendientes.

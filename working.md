@@ -1,6 +1,15 @@
 # Trabajo en curso — v0.0.13c en desarrollo local
 
-## Estado actual — 21-11-2026
+## Actualización — 03-12-2026
+
+- `postTFM` local está en `2eab4fb`; la corrección de cuotas humanas y la comprobación compartida de identidad/estado entre cuotas humanas e integraciones siguen sin commit. El operador comunica que v0.0.13c está publicada en GitLab y GitHub, pero sus tags y SHA no pudieron cotejarse por fallo DNS. Esta actualización no modifica las publicaciones.
+- La incidencia de doble cargo de `news_generation` se corrigió para `publishNew`, `publishWithAssertions` y `/extraer`; [la campaña del 01-12 en kind](docs/security/cuotas-kind-validacion-2026-12-01.md) verificó cinco órdenes reales y una extracción, además de reintentos, concurrencia y cuota agotada. El ajuste compartido del 03-12 pasó 40 pruebas Python locales y se comprobó en kind, tras redesplegar `apis-frontend`, contra MongoDB real: ocho conflictos rechazados, contadores correctos, cero órdenes nuevas y cero llamadas LLM/Exa. Falta su aceptación en Hetzner/K3s.
+- E2E posterior en kind: una orden humana LIGHT desde navegador terminó `VALIDATED_WITH_ERRORS` por un validador con error y una orden OAuth LIGHT terminó `VALIDATED`. Ambas tuvieron `quota_operation_id`, una sola unidad de generación consumida y cero reservas; la organización OAuth también 1/1. Total: dos órdenes nuevas, sin reintentos de publicación. Se borraron y verificaron ausentes el usuario y el cliente OAuth temporales, su membresía, cuotas, asociación, organización y archivos privados; las dos órdenes permanecen como evidencia. [Registro](docs/security/cuotas-kind-validacion-2026-12-01.md#dos-órdenes-e2e-y-limpieza-de-identidades--03-12-2026).
+- La corrección se asigna a v0.0.13c como adelanto parcial de S05. El cierre integral de S05, incluida la aceptación de cuotas por organización e integración, sigue en v0.0.13d. Antes de actualizar una release publicada, cotejar SHA y tag, validar el candidato en Hetzner/K3s y registrar GO/NO-GO. Hasta entonces, NO-GO para abrir la demo a clientes.
+
+La sección siguiente conserva el estado documentado el 21-11-2026 como registro histórico; sus cifras de commits y referencias a cambios sin commit no describen el checkout actual.
+
+## Estado registrado — 21-11-2026
 
 - `postTFM` local está en `d693c25` y la referencia local `origin/postTFM` coincide. La comparación local con `origin/main` muestra 35 commits no incorporados a `main`: 30 hasta `d8b97af` para el trabajo de v0.0.13b y cinco posteriores para el incremento de v0.0.13c. No se han actualizado referencias remotas en vivo ni se ha promovido esta versión a `main`.
 - La [ficha actual](docs/version.md) asigna a v0.0.13c los cinco commits posteriores a v0.0.13b: experimentos y diseños de Generate Assertions, timeout de 120 segundos, separación de hechos en el prompt, reorganización documental, duración visible en GUI y propagación de `source_url`.

@@ -24,12 +24,14 @@ def integration_quota_payload(key: str | None, field: str, body: dict,
 
 
 async def integration_quota_operation(admin_url: str, client_id: str, step: str,
-                                      payload: dict, user_token: str) -> dict:
+                                      payload: dict, user_token: str, *, integration: bool = True) -> dict:
     if step not in {"reserve", "consume", "release"}:
         raise ValueError("Unknown integration quota operation")
-    if not admin_url.startswith("https://") or not user_token:
+    if (os.getenv("S03_ENABLED", "false").lower() == "true"
+            and (not admin_url.startswith("https://") or not user_token)):
         raise HTTPException(status_code=503, detail="Protected integration quota unavailable")
-    path = f"{admin_url.rstrip('/')}/internal/integrations/quotas/{quote(client_id, safe='')}/{step}"
+    resource = "integrations/quotas" if integration else "quotas"
+    path = f"{admin_url.rstrip('/')}/internal/{resource}/{quote(client_id, safe='')}/{step}"
     try:
         async with httpx.AsyncClient(timeout=10.0, verify=os.getenv("S03_CA_FILE") or True) as client:
             response = await client.post(path, json=payload,

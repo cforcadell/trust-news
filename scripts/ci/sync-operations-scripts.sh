@@ -65,11 +65,14 @@ sync_group scripts 0750 \
   scripts/create-secrets.sh \
   scripts/print-secrets-parameters.sh
 sync_group scripts/security 0750 \
+  scripts/security/diagnose_assermetry_pentest.sh \
   scripts/security/check_s03_configured_secrets.sh \
   scripts/security/migrate_s03_owners.py \
   scripts/security/provision_s03_gui_user.py \
   scripts/security/provision_s03_integration.py \
   scripts/security/provision_s03_organization.py \
+  scripts/security/run_s03_campaign.py \
+  scripts/security/s03_mtls_browser_proxy.py \
   scripts/security/manage_s03.py \
   scripts/security/inspect_s03.py \
   scripts/security/reconcile_s03_keycloak.py
@@ -89,6 +92,13 @@ sync_group docs/security 0640 \
   docs/security/s03-local-services.json \
   docs/security/s03-keycloak-clients.json \
   docs/security/s03-gui-user-provisioning.md \
-  docs/security/s03-api-integrations.md
+  docs/security/s03-api-integrations.md \
+  docs/security/run-s03-campaign.md \
+  docs/security/plan-pruebas-identidad-oauth-cuotas-2026-11-29.md
+sync_group tests/frontend/e2e 0750 \
+  tests/frontend/e2e/ui-smoke-test.js
+sync_group tests/data/frontend-e2e/resources/cases 0640 \
+  tests/data/frontend-e2e/resources/cases/light.json \
+  tests/data/frontend-e2e/resources/cases/light-news.txt
 sync_group api/common/security 0640 api/common/security/integration-routes.json
 sync_group k8s/infra/kafka 0640 k8s/infra/kafka/kafdrop.properties

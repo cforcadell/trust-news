@@ -24,6 +24,14 @@ const TEST_CASE = loadCase(CASE_FILE);
 const FRONTEND_URL = process.env.ASSERMETRY_URL || "https://localhost:7443/gui/";
 const USERNAME = process.env.ASSERMETRY_USERNAME;
 const PASSWORD = process.env.ASSERMETRY_PASSWORD;
+const LOGIN_ONLY = process.env.ASSERMETRY_LOGIN_ONLY === "true";
+const FORBIDDEN_ORDER_IDS = (() => {
+  const parsed = JSON.parse(process.env.ASSERMETRY_FORBIDDEN_ORDER_IDS || "[]");
+  if (!Array.isArray(parsed) || parsed.some(id => !/^[0-9a-f-]{36}$/i.test(id))) {
+    throw new Error("ASSERMETRY_FORBIDDEN_ORDER_IDS debe ser una lista de UUID.");
+  }
+  return parsed;
+})();
 const CHROME_BIN = process.env.CHROME_BIN || "/usr/bin/google-chrome";
 const DEBUG_PORT = positiveNumber("ASSERMETRY_DEBUG_PORT", 9223);
 const CDP_TIMEOUT_MS = positiveNumber("ASSERMETRY_CDP_TIMEOUT_MS", 15000);
@@ -94,8 +102,10 @@ const chrome = spawn(CHROME_BIN, [
   "--no-sandbox",
   "--disable-gpu",
   "--disable-dev-shm-usage",
+  "--disable-quic",
   "--ignore-certificate-errors",
   "--allow-insecure-localhost",
+  ...(process.env.ASSERMETRY_PROXY_URL ? [`--proxy-server=${process.env.ASSERMETRY_PROXY_URL}`] : []),
   `--remote-debugging-port=${DEBUG_PORT}`,
   `--user-data-dir=${profileDir}`,
   "--window-size=1440,1000",
@@ -158,8 +168,11 @@ function loadNews(testCase, caseFile) {
 }
 
 function normalizeExpected(expected) {
+  const securityMode = process.env.ASSERMETRY_SECURITY_MODE === "true";
   return {
-    terminalStatuses: expected.terminalStatuses || ["VALIDATED"],
+    terminalStatuses: securityMode
+      ? ["VALIDATED", "VALIDATED_WITH_ERRORS", "VALIDATED_AUTOMATICALLY"]
+      : (expected.terminalStatuses || ["VALIDATED"]),
     minimumAssertions: Number(expected.minimumAssertions ?? 1),
     minimumValidations: Number(expected.minimumValidations ?? 1),
     validatorsPending: Number(expected.validatorsPending ?? 0),
@@ -299,6 +312,9 @@ function matchesRule(value, rule) {
 }
 
 function isAllowedHttpFailure(failure) {
+  if ([403, 404].includes(Number(failure.status))
+      && FORBIDDEN_ORDER_IDS.some(id => failure.path === `/backend/orders/${id}`
+        || failure.path === `/backend/orders/${id}/events`)) return true;
   return EXPECTED.allowedHttpFailures.some(rule => (
     Number(rule.status) === Number(failure.status)
     && matchesRule(failure.path, rule.pathPattern)
@@ -559,6 +575,31 @@ async function run() {
   addCheck("authenticated-home-visible", true);
   console.log("TEST_1_OK acceso_y_autenticacion");
 
+  async function checkForbiddenOrders() {
+    for (const orderId of FORBIDDEN_ORDER_IDS) {
+      for (const suffix of ["", "/events"]) {
+        const status = await evaluate(`(async () => {
+          const response = await fetch('/backend/orders/${orderId}${suffix}', {
+            headers: { Authorization: 'Bearer ' + keycloak.token },
+          });
+          return response.status;
+        })()`);
+        addCheck(`forbidden-order:${orderId}:${suffix || 'detail'}`,
+          status === 403 || status === 404, { actual: status });
+      }
+    }
+  }
+
+  if (LOGIN_ONLY) {
+    await checkForbiddenOrders();
+    finalizeDiagnostics();
+    report.finishedAt = new Date().toISOString();
+    report.durationMs = Date.parse(report.finishedAt) - Date.parse(report.startedAt);
+    report.status = report.checks.some(check => check.status === "FAIL") ? "FAIL" : "PASS";
+    if (report.status !== "PASS") throw new Error("Las comprobaciones de aislamiento fallaron.");
+    return;
+  }
+
   const submissionStarted = Date.now();
   await evaluate(`(() => {
     const textarea = document.querySelector('#newsText');
@@ -759,6 +800,7 @@ async function run() {
   });
 
   finalizeDiagnostics();
+  await checkForbiddenOrders();
   console.log(`TEST_4_${responsivePassed ? "OK" : "FAIL"} responsive`);
 
   report.finishedAt = new Date().toISOString();

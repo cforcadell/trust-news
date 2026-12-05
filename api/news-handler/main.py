@@ -237,24 +237,31 @@ async def s03_owner_check(request: Request, call: AuthenticatedCall) -> bool:
 
 
 async def reserve_order_integration_quota(request: Request, client_id: str, body: dict):
-    """Reserve once for a new integration order and replay a completed order."""
-    if not S03_ENABLED or request.state.s03_call.actor_type != "integration":
-        return None, None
-    payload = integration_quota_payload(request.headers.get("idempotency-key"),
+    """Reserve once for an order and replay a completed operation."""
+    integration = S03_ENABLED and request.state.s03_call.actor_type == "integration"
+    key = request.headers.get("idempotency-key") or (None if integration else uuid.uuid4().hex)
+    payload = integration_quota_payload(key,
                                         "news_generation", body, client_id, request.url.path)
     reservation = await integration_quota_operation(
-        ADMIN_URL, client_id, "reserve", payload, request.headers.get(USER_TOKEN_HEADER, ""))
+        ADMIN_URL, client_id, "reserve", payload, request.headers.get(USER_TOKEN_HEADER, ""),
+        integration=integration)
     if reservation.get("created"):
         return payload, None
     if reservation["state"] == "consumed":
         previous = await orders_collection.find_one(
-            {"integration_id": request.state.s03_integration_id,
-             "idempotency_key": payload["operation_id"]},
+            {"client_id": client_id, "idempotency_key": payload["operation_id"]},
             {"_id": 0, "order_id": 1, "status": 1, "validation_mode": 1,
              "validation_deadline_minutes": 1})
         if previous:
             return payload, previous
     raise HTTPException(status_code=409, detail="Integration operation already in progress")
+
+
+async def finish_order_quota(request: Request, client_id: str, payload: dict, step: str) -> None:
+    integration = S03_ENABLED and request.state.s03_call.actor_type == "integration"
+    await integration_quota_operation(ADMIN_URL, client_id, step, payload,
+                                      request.headers.get(USER_TOKEN_HEADER, ""),
+                                      integration=integration)
 
 
 
@@ -1213,7 +1220,7 @@ async def process_kafka_message(data: dict):
             
             # 🟢 Control de cuotas de seguridad final (antes de enviar al workflow pesado de IPFS/Blockchain)
             client_id = doc.get("client_id")
-            if client_id:
+            if client_id and not doc.get("quota_operation_id"):
                 try:
                     quotas = await fetch_client_quotas(client_id, order_id=order_id)
                     cons_news = quotas.get("consumed", {}).get("news_generation", 0)
@@ -2170,15 +2177,6 @@ async def publish_new(req: PublishRequest, client_id: str, request: Request):
     quota_payload, previous = await reserve_order_integration_quota(request, client_id, req.model_dump(mode="json"))
     if previous:
         return previous
-    integration = quota_payload is not None
-    # 1. Comprobación de cuota "news_generation"
-    if not integration:
-        quotas = await fetch_client_quotas(client_id, user_token=request.headers.get(USER_TOKEN_HEADER) if S03_ENABLED else None)
-        consumed_news = quotas.get("consumed", {}).get("news_generation", 0)
-        limits_news = quotas.get("limits", {}).get("news_generation", 0)
-        if consumed_news >= limits_news:
-            raise HTTPException(status_code=429, detail=f"Quota generate assertions exceded. Limit: {limits_news}, Consumed: {consumed_news}")
-
     # 2. Continúa con tu lógica habitual de crear la orden...
     order_id = str(uuid.uuid4())
     order_doc = {
@@ -2189,7 +2187,8 @@ async def publish_new(req: PublishRequest, client_id: str, request: Request):
         **({"org_id": request.state.s03_org_id} if S03_ENABLED else {}),
         **({"integration_id": request.state.s03_integration_id}
            if S03_ENABLED and hasattr(request.state, "s03_integration_id") else {}),
-        **({"idempotency_key": quota_payload["operation_id"]} if quota_payload else {}),
+        "idempotency_key": quota_payload["operation_id"],
+        "quota_operation_id": quota_payload["operation_id"],
         "status": "CREATED",
         "validation_mode": validation_mode.value,
         "validation_deadline_minutes": deadline_minutes,
@@ -2200,9 +2199,7 @@ async def publish_new(req: PublishRequest, client_id: str, request: Request):
     try:
         await save_order_doc(order_doc)
     except Exception:
-        if quota_payload:
-            await integration_quota_operation(ADMIN_URL, client_id, "release", quota_payload,
-                                              request.headers.get(USER_TOKEN_HEADER, ""))
+        await finish_order_quota(request, client_id, quota_payload, "release")
         raise
     logger.info(f"[{order_id}] Order saved in MongoDB, status=PENDING")
 
@@ -2225,15 +2222,11 @@ async def publish_new(req: PublishRequest, client_id: str, request: Request):
         logger.info(f"[{order_id}] Published generate_assertions to Kafka topic {TOPIC_REQUESTS_GENERATE}")
         await log_event(order_id, msg.action, TOPIC_REQUESTS_GENERATE, msg.payload.model_dump())
     except Exception as e:
-        if quota_payload:
-            await integration_quota_operation(ADMIN_URL, client_id, "consume" if sent else "release", quota_payload,
-                                              request.headers.get(USER_TOKEN_HEADER, ""))
+        await finish_order_quota(request, client_id, quota_payload, "consume" if sent else "release")
         logger.exception(f"[{order_id}] Error validando generate_assertions request: {e}")
         raise HTTPException(status_code=500, detail="Internal validation error")
 
-    if quota_payload:
-        await integration_quota_operation(ADMIN_URL, client_id, "consume", quota_payload,
-                                          request.headers.get(USER_TOKEN_HEADER, ""))
+    await finish_order_quota(request, client_id, quota_payload, "consume")
 
     await orders_collection.update_one(
         {"order_id": order_id, "status": "CREATED"},
@@ -2252,30 +2245,20 @@ async def publish_with_assertions(req: PublishWithAssertionsRequest, client_id: 
     quota_payload, previous = await reserve_order_integration_quota(request, client_id, req.model_dump(mode="json"))
     if previous:
         return previous
-    integration = quota_payload is not None
-    # 1. Comprobación de cuota "blockchain_validation"
-    if not integration:
-        quotas = await fetch_client_quotas(client_id, user_token=request.headers.get(USER_TOKEN_HEADER) if S03_ENABLED else None)
-        consumed_val = quotas.get("consumed", {}).get("blockchain_validation", 0)
-        limits_val = quotas.get("limits", {}).get("blockchain_validation", 0)
-        cons_news = quotas.get("consumed", {}).get("news_generation", 0)
-    
-
-    
-    # Opcional: También podemos verificar si (consumed_val + len(req.assertions)) supera el límite
-    if not integration and validation_mode == ValidationMode.BLOCKCHAIN and consumed_val + len(req.assertions) >= limits_val:
-         raise HTTPException(
-            status_code=429, 
-            detail=f"Quota validations exceded. Limit: {limits_val}, Consumed: {consumed_val}"
-        )
+    try:
+        if validation_mode == ValidationMode.BLOCKCHAIN:
+            quotas = await fetch_client_quotas(
+                client_id, user_token=request.headers.get(USER_TOKEN_HEADER) if S03_ENABLED else None)
+            consumed_val = quotas.get("consumed", {}).get("blockchain_validation", 0)
+            limits_val = quotas.get("limits", {}).get("blockchain_validation", 0)
+            if consumed_val + len(req.assertions) > limits_val:
+                raise HTTPException(status_code=429, detail="Quota validations exceeded")
+    except Exception:
+        await finish_order_quota(request, client_id, quota_payload, "release")
+        raise
     
     order_id = str(uuid.uuid4())   
 
-    if not integration:
-        await update_client_consumed(client_id, "news_generation", cons_news + 1,
-                                     user_token=request.headers.get(USER_TOKEN_HEADER) if S03_ENABLED else None)
-        logger.info(f"[{order_id}] 💰 Cuota news_generation incrementada a {cons_news + 1} para {client_id}")
-    
     order_doc = {
         "order_id": order_id,
         "text": req.text,
@@ -2285,7 +2268,8 @@ async def publish_with_assertions(req: PublishWithAssertionsRequest, client_id: 
         **({"org_id": request.state.s03_org_id} if S03_ENABLED else {}),
         **({"integration_id": request.state.s03_integration_id}
            if S03_ENABLED and hasattr(request.state, "s03_integration_id") else {}),
-        **({"idempotency_key": quota_payload["operation_id"]} if quota_payload else {}),
+        "idempotency_key": quota_payload["operation_id"],
+        "quota_operation_id": quota_payload["operation_id"],
         "status": "ASSERTIONS_REQUESTED",
         "validation_mode": validation_mode.value,
         "validation_deadline_minutes": deadline_minutes,
@@ -2294,9 +2278,7 @@ async def publish_with_assertions(req: PublishWithAssertionsRequest, client_id: 
     try:
         await save_order_doc(order_doc)
     except Exception:
-        if quota_payload:
-            await integration_quota_operation(ADMIN_URL, client_id, "release", quota_payload,
-                                              request.headers.get(USER_TOKEN_HEADER, ""))
+        await finish_order_quota(request, client_id, quota_payload, "release")
         raise
     logger.info(f"[{order_id}] Order saved in MongoDB with pre-generated assertions")
 
@@ -2319,23 +2301,14 @@ async def publish_with_assertions(req: PublishWithAssertionsRequest, client_id: 
             }
         )
 
-        if not integration:
-            await update_client_consumed(client_id, "news_generation", cons_news - 1,
-                                         user_token=request.headers.get(USER_TOKEN_HEADER) if S03_ENABLED else None)
-            logger.info(f"[{order_id}] 💰 Cuota news_generation decrementada a {cons_news -1} para {client_id} por haberse generado antes las aserciones")
-
         await producer.send_and_wait(TOPIC_RESPONSES, msg.model_dump_json().encode("utf-8"))
         logger.info(f"[{order_id}] Published 'assertions_generated' to Kafka topic {TOPIC_RESPONSES}")
     except Exception as e:
-        if quota_payload:
-            await integration_quota_operation(ADMIN_URL, client_id, "release", quota_payload,
-                                              request.headers.get(USER_TOKEN_HEADER, ""))
+        await finish_order_quota(request, client_id, quota_payload, "release")
         logger.exception(f"[{order_id}] Error validando assertions_generated message: {e}")
         raise HTTPException(status_code=500, detail="Internal validation error")
 
-    if quota_payload:
-        await integration_quota_operation(ADMIN_URL, client_id, "consume", quota_payload,
-                                          request.headers.get(USER_TOKEN_HEADER, ""))
+    await finish_order_quota(request, client_id, quota_payload, "consume")
 
     current = await get_order_doc(order_id)
     return {"order_id": order_id, "status": (current or {}).get("status", "ASSERTIONS_REQUESTED"), "validation_mode": normalize_validation_mode(req.validation_mode).value,

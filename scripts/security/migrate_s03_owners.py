@@ -84,7 +84,7 @@ def start_port_forward(stack: ExitStack, context: str, namespace: str,
                 process.wait(timeout=3)
 
     stack.callback(stop)
-    deadline = time.monotonic() + 15
+    deadline = time.monotonic() + 45
     while time.monotonic() < deadline:
         if process.poll() is not None:
             raise RuntimeError(f"port-forward to {namespace}/{service} did not start")

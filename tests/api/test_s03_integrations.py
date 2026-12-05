@@ -205,3 +205,128 @@ def test_integration_quota_reserves_org_and_client_in_one_update(monkeypatch):
         "consumed.news_generation": 1,
         "integrations.one.consumed.news_generation": 1,
     }
+
+
+def test_integration_quota_retry_requires_same_operation_identity(monkeypatch):
+    from types import SimpleNamespace
+
+    payload = admin.IntegrationQuotaOperation(
+        field="news_generation", operation_id="request_12345678", request_hash="a" * 64)
+    prior = {**admin.quota_operation_identity(payload, "one"), "state": "consumed"}
+
+    class Organizations:
+        async def find_one_and_update(self, query, update, **kwargs):
+            return None
+
+        async def find_one(self, query, projection):
+            return {"status": "active", "integrations": {"one": {"status": "Active"}},
+                    "quota_operations": [prior]}
+
+    monkeypatch.setattr(admin, "db", {"s03_organizations": Organizations()})
+    request = SimpleNamespace(state=SimpleNamespace(s03_call=SimpleNamespace(
+        actor_type="integration", integration_id="one", org_id="org-one",
+        quota_id="integration_one")))
+
+    async def checks():
+        assert (await admin.consume_integration_quota("integration_one", payload, request))["state"] == "consumed"
+        for change in ({"field": "blockchain_validation"}, {"cost": 2}, {"request_hash": "b" * 64}):
+            with pytest.raises(HTTPException) as conflict:
+                await admin.consume_integration_quota(
+                    "integration_one", payload.model_copy(update=change), request)
+            assert conflict.value.status_code == 409
+        with pytest.raises(HTTPException) as transition:
+            await admin.release_integration_quota("integration_one", payload, request)
+        assert transition.value.status_code == 409
+
+    asyncio.run(checks())
+
+
+def test_human_quota_uses_atomic_capacity_and_idempotent_transitions(monkeypatch):
+    from types import SimpleNamespace
+
+    class Quotas:
+        def __init__(self):
+            self.document = {"client_id": "user_one", "status": "Active",
+                             "limits": {"news_generation": 1},
+                             "consumed": {"news_generation": 0},
+                             "reserved": {"news_generation": 0}, "quota_operations": []}
+
+        async def find_one_and_update(self, query, update, **kwargs):
+            doc = self.document
+            assert query["client_id"] == "user_one"
+            operation = query["quota_operations"]["$elemMatch"] if "$elemMatch" in query["quota_operations"] else None
+            if "$expr" in query:
+                assert len(query["$expr"]["$and"]) == 2
+                if (doc["consumed"]["news_generation"] + doc["reserved"]["news_generation"] >= 1
+                        or any(row["id"] == "request_12345678" for row in doc["quota_operations"])):
+                    return None
+                doc["quota_operations"].append(update["$push"]["quota_operations"])
+            else:
+                row = next((row for row in doc["quota_operations"] if all(
+                    row.get(key) == value for key, value in operation.items())), None)
+                if row is None:
+                    return None
+                row["state"] = update["$set"]["quota_operations.$.state"]
+            for path, delta in update["$inc"].items():
+                section, field = path.split(".")
+                doc[section][field] += delta
+            return doc
+
+        async def find_one(self, query, projection):
+            rows = [row for row in self.document["quota_operations"]
+                    if row["id"] == projection["quota_operations"]["$elemMatch"]["id"]]
+            return {"status": self.document["status"], "quota_operations": rows[:1]}
+
+    quotas = Quotas()
+    monkeypatch.setattr(admin, "quotas_collection", quotas)
+    monkeypatch.setattr(admin, "S03_ENABLED", False)
+    request = SimpleNamespace()
+    payload = admin.IntegrationQuotaOperation(
+        field="news_generation", operation_id="request_12345678", request_hash="a" * 64)
+    other = admin.IntegrationQuotaOperation(
+        field="news_generation", operation_id="request_87654321", request_hash="b" * 64)
+
+    async def checks():
+        assert (await admin.operate_client_quota("user_one", "reserve", payload, request))["created"]
+        assert (await admin.operate_client_quota("user_one", "reserve", payload, request))["created"] is False
+        with pytest.raises(HTTPException) as exhausted:
+            await admin.operate_client_quota("user_one", "reserve", other, request)
+        assert exhausted.value.status_code == 429
+        assert (await admin.operate_client_quota("user_one", "consume", payload, request))["state"] == "consumed"
+        assert (await admin.operate_client_quota("user_one", "consume", payload, request))["state"] == "consumed"
+        for change in ({"field": "blockchain_validation"}, {"cost": 2}, {"request_hash": "b" * 64}):
+            with pytest.raises(HTTPException) as conflict:
+                await admin.operate_client_quota("user_one", "consume", payload.model_copy(update=change), request)
+            assert conflict.value.status_code == 409
+        with pytest.raises(HTTPException) as transition:
+            await admin.operate_client_quota("user_one", "release", payload, request)
+        assert transition.value.status_code == 409
+        assert quotas.document["consumed"]["news_generation"] == 1
+        assert quotas.document["reserved"]["news_generation"] == 0
+
+    asyncio.run(checks())
+
+
+def test_kafka_billing_skips_order_with_quota_operation(monkeypatch):
+    from types import SimpleNamespace
+
+    class Response:
+        def __init__(self, **data):
+            self.order_id = data["order_id"]
+            self.payload = SimpleNamespace()
+
+    class Orders:
+        async def find_one(self, query, projection, **kwargs):
+            assert query == {"order_id": "order-one"}
+            return {"quota_operation_id": "request_12345678"}
+
+    charges = []
+
+    async def charged(*args, **kwargs):
+        charges.append((args, kwargs))
+
+    monkeypatch.setattr(admin, "orders_collection", Orders())
+    monkeypatch.setattr(admin, "ACTION_TO_QUOTA_MODEL", {"assertions_generated": Response})
+    monkeypatch.setattr(admin, "record_consumption", charged)
+    asyncio.run(admin.process_quota_event({"action": "assertions_generated", "order_id": "order-one"}))
+    assert charges == []

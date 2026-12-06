@@ -74,3 +74,36 @@ def test_public_runner_rejects_accounts_from_another_prepare(tmp_path):
                        budget_path=work / "e2e-budget.json", max_e2e_tests=0,
                        frontend_url=None, gateway_url=None, cert_file=None, key_file=None,
                        ca_file=None, news_file=work / "unused.txt", root=tmp_path)
+
+
+def test_hetzner_prepare_plan_rejects_missing_deployment_command(tmp_path):
+    from argparse import Namespace
+
+    from scripts.security.run_s03_campaign import validate_phase_args
+
+    args = Namespace(campaign="campaign-1", max_e2e_tests=0, phase="prepare",
+                     environment="hetzner", context="default", apply=False,
+                     activate_command_file=tmp_path / "oauth-on.json",
+                     rollback_command_file=tmp_path / "oauth-off.json")
+    with pytest.raises(RuntimeError, match="Deployment command file is missing: oauth-on.json"):
+        validate_phase_args(args)
+
+
+def test_hetzner_prepare_plan_checks_both_command_files(tmp_path):
+    from argparse import Namespace
+
+    from scripts.security.run_s03_campaign import validate_phase_args
+
+    on = tmp_path / "oauth-on.json"
+    off = tmp_path / "oauth-off.json"
+    on.write_text('["approved-deploy", "on"]', encoding="utf-8")
+    off.write_text('{"command": "off"}', encoding="utf-8")
+    on.chmod(0o600)
+    off.chmod(0o600)
+    args = Namespace(campaign="campaign-1", max_e2e_tests=0, phase="prepare",
+                     environment="hetzner", context="default", apply=False,
+                     activate_command_file=on, rollback_command_file=off)
+    with pytest.raises(RuntimeError, match="nonempty JSON argv array"):
+        validate_phase_args(args)
+    off.write_text('["approved-deploy", "off"]', encoding="utf-8")
+    validate_phase_args(args)

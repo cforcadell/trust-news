@@ -23,7 +23,7 @@ En Hetzner nunca copiar `admin-state.json` a la VM local. No subir ningún JSON 
 
 ## Hetzner: PREPARE en la sesión SSH
 
-Preparar antes dos comandos privados `0600` para los candidatos OAuth ON/OFF versionados y aprobados. `prepare` exige inicialmente `S03_INTEGRATIONS_ENABLED=false`, crea las identidades y después ejecuta OAuth ON. El comando sin `--apply` solo realiza el preflight.
+Preparar antes dos comandos privados `0600` para los candidatos OAuth ON/OFF versionados y aprobados. Cada archivo contiene una lista JSON no vacía de argumentos del comando; el ejecutor lo lanza localmente en la sesión Hetzner, por lo que no equivale por sí mismo a invocar el pipeline GitLab. Comprobar el candidato y su SHA por separado. `prepare` exige inicialmente `S03_INTEGRATIONS_ENABLED=false`, crea las identidades y después ejecuta OAuth ON. El comando sin `--apply` comprueba la existencia, permisos y formato de ambos archivos y realiza el preflight; no ejecuta esos comandos ni acredita su aprobación, backups o digests.
 
 ```bash
 cd "$HOME/trust-news"

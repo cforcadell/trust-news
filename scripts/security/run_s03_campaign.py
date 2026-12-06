@@ -87,6 +87,20 @@ def private_file(path: Path) -> None:
         raise RuntimeError("Private file must be owned by operator and mode 0600")
 
 
+def deployment_command_args(path: Path) -> list[str]:
+    try:
+        private_file(path)
+    except FileNotFoundError as exc:
+        raise RuntimeError(f"Deployment command file is missing: {path.name}") from exc
+    try:
+        argv = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"Deployment command file is not valid JSON: {path.name}") from exc
+    if not isinstance(argv, list) or not argv or not all(isinstance(item, str) and item for item in argv):
+        raise RuntimeError("Deployment command must be a nonempty JSON argv array")
+    return argv
+
+
 def write_json(path: Path, value: dict, mode: int = 0o600) -> None:
     temporary = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
     fd = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0), mode)
@@ -212,11 +226,7 @@ class Campaign:
 
 
     def deployment_command(self, path: Path) -> None:
-        private_file(path)
-        argv = json.loads(path.read_text())
-        if not isinstance(argv, list) or not argv or not all(isinstance(item, str) and item for item in argv):
-            raise RuntimeError("Deployment command must be a nonempty JSON argv array")
-        run_command(argv, timeout=900)
+        run_command(deployment_command_args(path), timeout=900)
 
 
     def preflight(self) -> None:
@@ -591,15 +601,15 @@ def validate_phase_args(args: argparse.Namespace) -> None:
         raise ValueError("kind requires kind-trust-news context")
     if args.environment == "hetzner" and args.context == "kind-trust-news":
         raise ValueError("Hetzner cannot use kind context")
-    if args.phase == "prepare" and args.apply and args.environment == "hetzner":
+    if args.phase == "prepare" and args.environment == "hetzner":
         if not args.activate_command_file or not args.rollback_command_file:
             raise ValueError("Hetzner PREPARE needs approved OAuth-on and OAuth-off commands")
-        private_file(args.activate_command_file)
-        private_file(args.rollback_command_file)
-    if args.phase == "cleanup" and args.apply and args.environment == "hetzner":
+        deployment_command_args(args.activate_command_file)
+        deployment_command_args(args.rollback_command_file)
+    if args.phase == "cleanup" and args.environment == "hetzner":
         if not args.rollback_command_file:
             raise ValueError("Hetzner CLEANUP needs the approved OAuth-off command")
-        private_file(args.rollback_command_file)
+        deployment_command_args(args.rollback_command_file)
     if args.phase in ("prepare", "cleanup", "all") and args.apply is False:
         return
     if args.phase == "test" and args.apply:

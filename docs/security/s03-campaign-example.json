@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "organizations": [
+    {"alias": "A", "news_generation_limit": 2},
+    {"alias": "B", "news_generation_limit": 1}
+  ],
+  "identities": [
+    {"alias": "GUI-A1", "kind": "gui", "org": "A", "news_generation_limit": 1},
+    {"alias": "GUI-A2", "kind": "gui", "org": "A", "news_generation_limit": 1},
+    {"alias": "GUI-B1", "kind": "gui", "org": "B", "news_generation_limit": 1},
+    {"alias": "INT-A1", "kind": "oauth", "org": "A", "news_generation_limit": 1, "expires_in_hours": 8, "actions": ["orders:create", "orders:read", "orders:list", "events:read"]},
+    {"alias": "INT-A2", "kind": "oauth", "org": "A", "news_generation_limit": 1, "expires_in_hours": 8, "actions": ["orders:create", "orders:read", "orders:list", "events:read"]},
+    {"alias": "INT-B1", "kind": "oauth", "org": "B", "news_generation_limit": 1, "expires_in_hours": 8, "actions": ["orders:create", "orders:read", "orders:list", "events:read"]}
+  ]
+}

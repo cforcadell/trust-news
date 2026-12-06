@@ -50,6 +50,12 @@ class PublicCampaign:
             raise ValueError("Accounts file does not match PREPARE manifest")
         if max_e2e_tests > self.manifest.get("max_e2e_tests", -1):
             raise ValueError("TEST cannot raise PREPARE's E2E limit")
+        deployment = self.manifest.get("active_deployment") or {}
+        executor = root / "scripts/security/run_s03_campaign.py"
+        if (deployment.get("oauth_flag") != "true"
+                or not deployment.get("candidate_sha") or not deployment.get("images")
+                or self.manifest.get("executor_sha256") != hashlib.sha256(executor.read_bytes()).hexdigest()):
+            raise ValueError("TEST requires verified ON deployment and matching executor")
         self.id = campaign_id
         self.results_path = results_path
         self.budget_path = budget_path
@@ -65,7 +71,9 @@ class PublicCampaign:
         if self.cert:
             check_private(cert_file)
             check_private(key_file)
-        self.verify = str(ca_file) if ca_file else True
+        # Local kind ingress may use a self-signed certificate. Limit the
+        # trust bypass to kind; Hetzner continues to use explicit/system CA.
+        self.verify = False if self.manifest["environment"] == "kind" else (str(ca_file) if ca_file else True)
         if ca_file:
             check_private(ca_file)
         if results_path.exists():
@@ -97,6 +105,102 @@ class PublicCampaign:
 
     def ambiguous(self, case: str) -> bool:
         return any(row["case_id"] == case for row in self.budget["reservations"])
+
+    def request_admin_action(self, action: str, alias: str, sequence: int) -> dict:
+        request = {"schema": 1, "campaign_id": self.id, "environment": self.manifest["environment"],
+                   "action": action, "alias": alias, "sequence": sequence, "created_at": utc()}
+        write_private(self.results_path.parent / "admin-request.json", request)
+        self.results["lifecycle_stage"] = action
+        self.results["lifecycle_sequence"] = sequence
+        self.results["outcome"] = "WAITING_ADMIN"
+        write_private(self.results_path, self.results)
+        return self.results
+
+    def resume_lifecycle(self, client) -> dict:
+        stage = self.results["lifecycle_stage"]
+        sequence = self.results["lifecycle_sequence"]
+        alias = self.results["lifecycle_alias"]
+        response_path = self.results_path.parent / "admin-response.json"
+        request_path = self.results_path.parent / "admin-request.json"
+        if not response_path.exists():
+            return self.results
+        check_private(response_path)
+        check_private(request_path)
+        response = json.loads(response_path.read_text(encoding="utf-8"))
+        request_hash = hashlib.sha256(request_path.read_bytes()).hexdigest()
+        if (response.get("schema") != 1 or response.get("campaign_id") != self.id
+                or response.get("environment") != self.manifest["environment"]
+                or response.get("action") != stage or response.get("alias") != alias
+                or response.get("sequence") != sequence or response.get("request_sha256") != request_hash
+                or response.get("status") != "APPLIED"):
+            if response.get("sequence") == sequence - 1:
+                return self.results
+            raise RuntimeError("Administrative response does not match pending TEST checkpoint")
+        private_path = self.results_path.parent / "lifecycle-private.json"
+        if private_path.exists():
+            check_private(private_path)
+            private_state = json.loads(private_path.read_text(encoding="utf-8"))
+        else:
+            private_state = {}
+        account = self.accounts["oauth"][alias]
+        if stage == "rotate":
+            old = client.post(f"{self.issuer.rstrip('/')}/protocol/openid-connect/token",
+                              data={"grant_type": "client_credentials", "client_id": account["client_id"],
+                                    "client_secret": account["client_secret"]})
+            new_secret = response.get("client_secret")
+            if not isinstance(new_secret, str) or not new_secret:
+                raise RuntimeError("Rotation response has no new disposable credential")
+            private_state["client_secret"] = new_secret
+            write_private(private_path, private_state)
+            new = client.post(f"{self.issuer.rstrip('/')}/protocol/openid-connect/token",
+                              data={"grant_type": "client_credentials", "client_id": account["client_id"],
+                                    "client_secret": new_secret})
+            self.record("LIFE-ROTATE", "PASS" if old.status_code in (400, 401) and new.status_code == 200
+                        else "FAIL", f"old={old.status_code} new={new.status_code}")
+            if new.status_code != 200:
+                raise RuntimeError("Rotated credential was not accepted")
+            private_state["preissued_token"] = new.json()["access_token"]
+            write_private(private_path, private_state)
+            next_action = "suspend"
+        elif stage == "suspend":
+            prior = client.get(self.gateway_url + "/orders/list",
+                               headers={"Authorization": f"Bearer {private_state['preissued_token']}"})
+            new = client.post(f"{self.issuer.rstrip('/')}/protocol/openid-connect/token",
+                              data={"grant_type": "client_credentials", "client_id": account["client_id"],
+                                    "client_secret": private_state["client_secret"]})
+            self.record("LIFE-SUSPEND-JWT", "PASS" if prior.status_code == 403 else "FAIL",
+                        f"preissued status={prior.status_code}")
+            self.record("LIFE-SUSPEND-NEW", "PASS" if new.status_code in (400, 401) else "FAIL",
+                        f"new token status={new.status_code}")
+            next_action = "reactivate"
+        elif stage == "reactivate":
+            new = client.post(f"{self.issuer.rstrip('/')}/protocol/openid-connect/token",
+                              data={"grant_type": "client_credentials", "client_id": account["client_id"],
+                                    "client_secret": private_state["client_secret"]})
+            listing = client.get(self.gateway_url + "/orders/list",
+                                 headers={"Authorization": f"Bearer {new.json()['access_token']}"}) if new.status_code == 200 else None
+            self.record("LIFE-REACTIVATE", "PASS" if new.status_code == 200
+                        and listing is not None and listing.status_code == 200 else "FAIL",
+                        f"new token status={new.status_code} list={listing.status_code if listing else 'none'}")
+            if response.get("quota_status") in ("PASS", "FAILED"):
+                self.record("QUOTA-ADMIN-SNAPSHOT", response["quota_status"],
+                            "Administrative counters compared with identified campaign orders")
+            else:
+                self.record("QUOTA-ADMIN-SNAPSHOT", "BLOCKED", "Administrative quota snapshot missing")
+            self.results.pop("lifecycle_stage", None)
+            self.results.pop("lifecycle_sequence", None)
+            self.results["finished_at"] = utc()
+            self.results["outcome"] = "PASS" if all(row["status"] == "PASS" for row in self.results["checks"]) else "NO-GO"
+            write_private(self.results_path, self.results)
+            response_path.unlink()
+            private_path.unlink(missing_ok=True)
+            request_path.unlink()
+            return self.results
+        else:
+            raise RuntimeError("Unknown lifecycle checkpoint")
+        result = self.request_admin_action(next_action, alias, sequence + 1)
+        response_path.unlink()
+        return result
 
     def token(self, client, alias: str) -> str:
         account = self.accounts["oauth"][alias]
@@ -179,6 +283,8 @@ class PublicCampaign:
             raise ValueError("TEST already finished; resume is for interrupted executions")
         with ExitStack() as stack:
             client = stack.enter_context(httpx.Client(timeout=35, verify=self.verify, cert=self.cert))
+            if self.results.get("lifecycle_stage"):
+                return self.resume_lifecycle(client)
             proxy = None
             if self.manifest["environment"] == "hetzner":
                 host = urlsplit(self.frontend_url).hostname
@@ -297,10 +403,12 @@ class PublicCampaign:
                                           headers={"Authorization": f"Bearer {token}"})
                     self.record(f"ISO-{alias}-{owner}", "PASS" if response.status_code in (403, 404) else "FAIL",
                                 f"status={response.status_code}")
-            for case in ("LIFE-ROTATE", "LIFE-SUSPEND-JWT", "LIFE-REACTIVATE",
-                         "QUOTA-ADMIN-SNAPSHOT"):
-                if not self.completed(case):
-                    self.record(case, "BLOCKED", "Requires a prepared public scenario or administrative check")
+            if self.accounts["oauth"]:
+                alias = next(iter(self.accounts["oauth"]))
+                self.results["lifecycle_alias"] = alias
+                return self.request_admin_action("rotate", alias, 1)
+            for case in ("LIFE-ROTATE", "LIFE-SUSPEND-JWT", "LIFE-REACTIVATE", "QUOTA-ADMIN-SNAPSHOT"):
+                self.record(case, "BLOCKED", "No disposable OAuth integration available")
             self.results["finished_at"] = utc()
             self.results["outcome"] = ("PASS" if all(row["status"] == "PASS" for row in self.results["checks"])
                                        else "NO-GO")

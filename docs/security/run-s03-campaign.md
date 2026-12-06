@@ -1,80 +1,90 @@
-# Campaña S03 en tres fases
+# Campaña S03 en fases separadas
 
-El ejecutor `scripts.security.run_s03_campaign` separa `prepare`, `test` y `cleanup`. `prepare` y `cleanup` se ejecutan en el host con acceso Kubernetes; `test` usa únicamente las interfaces públicas, sin `kubectl`, MongoDB ni Keycloak Admin. `all` ejecuta las mismas fases en kind y no se admite en Hetzner.
-
-**Estado:** la refactorización necesita validación distribuida completa en kind antes de usarla en Hetzner. No ejecutar campañas reales en Hetzner basándose solo en estos comandos.
+El mismo ejecutor se usa en `kind` y Hetzner: `prepare`, despliegue externo ON, `verify-on`, `test`, `cleanup`, despliegue externo OFF y `verify-off`. `prepare`, `verify-on`, `cleanup` y `verify-off` se ejecutan en el host con contexto Kubernetes. `test` se ejecuta en una VM sin kubeconfig, acceso MongoDB ni Keycloak Admin. No existe la fase `all`. El motor no lanza pipelines ni aplica cambios de configuración para activar OAuth.
 
 ## Presupuesto y ficheros
 
-`--max-e2e-tests` admite **0–15** y vale 15 por defecto. Cada petición que podría crear una orden reserva una plaza antes de enviarse. Timeout, fallo y resultado incierto mantienen la reserva. `--resume` recupera el contador y no permite elevarlo. Cero ejecuta solo controles sin nuevas órdenes. El límite por campaña no amplía el tope agregado aprobado para el ciclo de validación.
+`--max-e2e-tests` admite 0–15 por campaña. Cada petición que podría crear una orden reserva una plaza antes de enviarse; timeout y resultado incierto mantienen la reserva. El límite por campaña no amplía el presupuesto agregado autorizado. `--resume` conserva el presupuesto y no repite una escritura incierta.
 
-El directorio `~/.s03-campaigns/<campaign-id>/` es privado (`0700`); los JSON son `0600` y se escriben de forma atómica.
+Los directorios privados son `0700` y los ficheros `0600`. El host administrativo conserva `admin-state.json`, `deployment-on.json`, `deployment-off.json`, `cleanup-results.json` y `final-report.json`. A TEST se transfieren solo `manifest.json` y `accounts.json`; TEST devuelve `test-results.json` y, durante las transiciones de ciclo de vida, `admin-request.json`. El host devuelve `admin-response.json` a TEST. `e2e-budget.json` y `lifecycle-private.json` permanecen en TEST; este último contiene un JWT temporal y nunca se transfiere. Ningún JSON de campaña se sube a Git. El certificado cliente Cloudflare y su clave solo están en la VM de TEST.
 
-| Archivo | Transferencia | Contenido |
-| --- | --- | --- |
-| `manifest.json` | PREPARE → TEST | Campaña, entorno, esquema, URLs, issuer, SHA y máximo E2E; sin secretos. |
-| `accounts.json` | PREPARE → TEST | Credenciales desechables GUI/OAuth. Nunca contiene credenciales administrativas. |
-| `admin-state.json` | Solo host administrativo | Inventario incremental de identidades y recursos, también para PREPARE parcial. |
-| `e2e-budget.json` | Solo host de TEST | Reservas persistentes; conservar al reanudar. |
-| `test-results.json` | TEST → CLEANUP | Controles, IDs de órdenes, resultado y contador; sin contraseñas ni tokens. |
-| `cleanup-results.json`, `final-report.json` | Host administrativo | Borrado, rollback y estado final. |
+PREPARE lee `--campaign-spec-file`, un perfil JSON versionado con organizaciones, identidades, cuotas y acciones. El [perfil de ejemplo](s03-campaign-example.json) reproduce la campaña A/B; se sincroniza con los scripts operativos. El motor valida las referencias, IDs, límites, acciones permitidas y presencia de identidades GUI/OAuth antes de crear recursos. El perfil queda copiado en el diario administrativo para que CLEANUP conserve el inventario exacto. No contiene secretos. Para mantener los casos de cuota del perfil de ejemplo, la primera integración tiene límite 1; cambiar las cuotas exige revisar las expectativas del TEST.
 
-En Hetzner nunca copiar `admin-state.json` a la VM local. No subir ningún JSON de campaña a Git. La copia local de `accounts.json` se elimina tras transferir resultados y resolver cualquier reanudación; CLEANUP borra la copia administrativa tras verificar el cierre.
+## Contrato de evidencia de despliegue
 
-## Hetzner: PREPARE en la sesión SSH
+Cada verificación recibe un JSON privado `0600` con el mismo esquema en ambos entornos:
 
-Preparar antes dos comandos privados `0600` para los candidatos OAuth ON/OFF versionados y aprobados. Cada archivo contiene una lista JSON no vacía de argumentos del comando; el ejecutor lo lanza localmente en la sesión Hetzner, por lo que no equivale por sí mismo a invocar el pipeline GitLab. Comprobar el candidato y su SHA por separado. `prepare` exige inicialmente `S03_INTEGRATIONS_ENABLED=false`, crea las identidades y después ejecuta OAuth ON. El comando sin `--apply` comprueba la existencia, permisos y formato de ambos archivos y realiza el preflight; no ejecuta esos comandos ni acredita su aprobación, backups o digests.
-
-```bash
-cd "$HOME/trust-news"
-CAMPAIGN=s03-hetzner-aaaammdd-01
-WORK="$HOME/.s03-campaigns/$CAMPAIGN"
-COMMON=(--environment hetzner --phase prepare --campaign-id "$CAMPAIGN" \
-  --context default --work-dir "$WORK" --max-e2e-tests 15 \
-  --activate-command-file "$HOME/.s03-campaigns/oauth-on.json" \
-  --rollback-command-file "$HOME/.s03-campaigns/oauth-off.json")
-"$HOME/trust-news-ops-venv/bin/python" -m scripts.security.run_s03_campaign "${COMMON[@]}"
-# Revisar el preflight y el candidato aprobado antes de ejecutar:
-"$HOME/trust-news-ops-venv/bin/python" -m scripts.security.run_s03_campaign "${COMMON[@]}" --apply
+```json
+{
+  "schema": 1,
+  "environment": "kind",
+  "candidate_sha": "<SHA completo de 40 o 64 hexadecimales>",
+  "deployment_id": "<identificador del despliegue externo>",
+  "images": {
+    "gateway": "sha256:<64 hexadecimales>",
+    "admin": "sha256:<64 hexadecimales>",
+    "news-handler": "sha256:<64 hexadecimales>",
+    "generate-asertions": "sha256:<64 hexadecimales>"
+  }
+}
 ```
 
-Si PREPARE falla parcialmente, conservar `admin-state.json` y pasar a CLEANUP. No repetir PREPARE con el mismo inventario.
+En Hetzner, el operador obtiene el SHA, identificador y digests del pipeline y `build.json` del candidato aprobado; en kind, del despliegue local versionado. El motor coteja los cuatro digests con los `imageID` de todos los pods Ready, las variables efectivas de OAuth y Blockchain de los contenedores aplicables y los ConfigMaps. El SHA es una declaración del artefacto externo: debe cotejarse además con la procedencia del pipeline o build local antes de entregar el JSON. No incluir tokens ni claves.
 
-## TEST desde la VM local
+## Secuencia común
 
-Copiar solo `manifest.json` y `accounts.json` mediante el puerto SSH **2222**, sin abrir puertos adicionales. Sustituir `OPERADOR` y `HOST` localmente; no incluir sus valores en evidencias.
-
-```bash
-CAMPAIGN=s03-hetzner-aaaammdd-01
-WORK="$HOME/.s03-campaigns/$CAMPAIGN"
-mkdir -p -m 700 "$WORK"
-scp -P 2222 "OPERADOR@HOST:.s03-campaigns/$CAMPAIGN/manifest.json" "$WORK/manifest.json"
-scp -P 2222 "OPERADOR@HOST:.s03-campaigns/$CAMPAIGN/accounts.json" "$WORK/accounts.json"
-chmod 600 "$WORK/manifest.json" "$WORK/accounts.json"
-./.venv/bin/python -m scripts.security.run_s03_campaign \
-  --environment hetzner --phase test --campaign-id "$CAMPAIGN" \
-  --work-dir "$WORK" --max-e2e-tests 15 \
-  --cert-file 'secrets/pkis/<certificado-cliente>.pem' \
-  --key-file 'secrets/pkis/<clave-cliente>.pem'
-```
-
-Si se interrumpe TEST, repetir con `--resume` y los mismos parámetros. No borrar `e2e-budget.json`: una reserva incierta no se devuelve. TEST no recibe `--context` y no necesita SSH. Puede requerir `--ca-file` para confiar en la CA TLS de la ruta pública.
-
-## CLEANUP en la sesión SSH
-
-Copiar los resultados y ejecutar CLEANUP aunque TEST haya fallado o no se haya iniciado.
+Sustituir `<ENTORNO>` por `kind` o `hetzner`, `<CONTEXTO>` por el contexto administrativo correspondiente y `<TRABAJO>` por un directorio privado nuevo. PREPARE acepta el valor OAuth efectivo existente (ON u OFF) y lo guarda en `admin-state.json`; no cambia la configuración. Blockchain debe permanecer OFF. `VERIFY ON` exige que OAuth esté efectivamente ON antes de TEST. En kind, PREPARE admite URLs HTTP(S) locales; para una VM TEST en otro host, las rutas deben ser alcanzables desde esa VM.
 
 ```bash
-scp -P 2222 "$WORK/test-results.json" "OPERADOR@HOST:.s03-campaigns/$CAMPAIGN/test-results.json"
-cd "$HOME/trust-news"
-"$HOME/trust-news-ops-venv/bin/python" -m scripts.security.run_s03_campaign \
-  --environment hetzner --phase cleanup --campaign-id "$CAMPAIGN" \
-  --context default --work-dir "$WORK" \
-  --rollback-command-file "$HOME/.s03-campaigns/oauth-off.json" --apply
+ADMIN=(--environment '<ENTORNO>' --context '<CONTEXTO>' \
+  --campaign-id '<ID_CAMPAÑA>' --work-dir '<TRABAJO>' --max-e2e-tests 0 \
+  --campaign-spec-file docs/security/s03-campaign-example.json)
+# En kind añadir --frontend-url y --gateway-url correspondientes al Ingress.
+python -m scripts.security.run_s03_campaign --phase prepare "${ADMIN[@]}"
+# Revisar el plan y la capacidad de borrado antes de aplicar:
+python -m scripts.security.run_s03_campaign --phase prepare "${ADMIN[@]}" --apply
 ```
 
-Si no existe `test-results.json`, omitir `scp` y ejecutar CLEANUP igualmente. Si `cleanup-results.json` indica `FAILED`, corregir la causa y reanudar con `--resume`. La revocación del certificado de prueba Cloudflare y la verificación de rechazo público son pasos externos: el ejecutor no administra Cloudflare. Revisar `final-report.json` antes de declarar cerrada la campaña.
+PREPARE termina con `WAITING_FOR_DEPLOYMENT`. Si falla parcialmente, conservar `admin-state.json` y ejecutar CLEANUP; no repetir altas. Después ejecutar **fuera del motor** el despliegue versionado ON: GitLab en Hetzner o el procedimiento local en kind. Comprobar sus logs y procedencia, preparar `deployment-on.json` y ejecutar:
 
-## KIND
+```bash
+python -m scripts.security.run_s03_campaign --phase verify-on "${ADMIN[@]}" \
+  --deployment-evidence-file '<TRABAJO>/deployment-on.json'
+```
 
-Para validar la separación, ejecutar PREPARE y CLEANUP desde un directorio administrativo y TEST desde otro, copiando solo los dos ficheros de entrada y devolviendo `test-results.json`. TEST requiere una URL de ingress accesible y una CA de confianza si el certificado no está en el almacén del sistema. `--phase all` usa los mismos contratos de ficheros en kind y trata de limpiar incluso si TEST falla. Para controles sin nuevas órdenes, pasar `--max-e2e-tests 0`.
+Solo `VERIFY_ON PASS` permite copiar `manifest.json` y `accounts.json` a la VM de TEST. Usar el canal autorizado, sin copiar `admin-state.json` ni los JSON de despliegue. En Hetzner el canal documentado es SCP por el puerto 2222. TEST requiere el mismo archivo ejecutor versionado que PREPARE; el manifiesto vincula su hash y las credenciales desechables.
+
+```bash
+python -m scripts.security.run_s03_campaign --environment '<ENTORNO>' \
+  --phase test --campaign-id '<ID_CAMPAÑA>' --work-dir '<TRABAJO_TEST>' \
+  --max-e2e-tests 0
+```
+
+En Hetzner añadir `--cert-file` y `--key-file` apuntando a los ficheros privados del certificado cliente mTLS en la VM TEST; TLS valida con la CA indicada o el almacén del sistema. En kind, TEST permite TLS autofirmado solo en ese entorno y puede usar el Ingress local. TEST no recibe `--context`. Si se interrumpe, usar `--resume` con los mismos archivos y presupuesto; no reenviar una creación ambigua.
+
+TEST termina primero con `TEST_RESULT WAITING_ADMIN` y escribe `admin-request.json`. Copiar ese archivo y la versión actual de `test-results.json` al host administrativo. Revisar la acción y ejecutar en ese host:
+
+```bash
+python -m scripts.security.run_s03_campaign --phase admin-action "${ADMIN[@]}" --apply
+```
+
+El motor usa el plan/hash del provisionador S03 para la integración desechable identificada en la petición, registra la acción antes de aplicarla y escribe `admin-response.json` privado. Copiar esa respuesta a la VM TEST y repetir el comando TEST con `--resume`. El mismo intercambio se repite para `rotate`, `suspend` y `reactivate`; TEST valida la credencial antigua, el JWT emitido antes de suspensión y la credencial nueva. Para que el JWT siga vigente, completar la transición de suspensión con prontitud. Si una acción queda `started` sin resultado `applied`, no repetirla automáticamente: inspeccionar Keycloak y el diario privado. Si TEST termina con `NO-GO`, continuar con CLEANUP. `admin-response.json` de rotación contiene solo la nueva credencial desechable y debe mantenerse en el canal privado, sin incluirla en informes.
+
+Devolver `test-results.json` al host administrativo y ejecutar CLEANUP incluso si TEST falló o no empezó:
+
+```bash
+python -m scripts.security.run_s03_campaign --phase cleanup "${ADMIN[@]}" --apply
+```
+
+Si CLEANUP falla, contener el acceso con el candidato OFF y reanudar el borrado desde el diario privado cuando se resuelva la causa. Después del despliegue externo OFF, crear `deployment-off.json` con la misma estructura y ejecutar:
+
+```bash
+python -m scripts.security.run_s03_campaign --phase verify-off "${ADMIN[@]}" \
+  --deployment-evidence-file '<TRABAJO>/deployment-off.json'
+```
+
+`verify-off` puede registrar la contención aunque el borrado siga pendiente; el informe final solo se emite tras CLEANUP y OFF verificados. La revocación del certificado de prueba Cloudflare y la comprobación pública de su rechazo pertenecen al operador: el motor no administra Cloudflare. Restos en Kafka, logs, backups o facturación se registran según su política de retención.
+
+## Límites de la aceptación
+
+El campo `outcome=PASS` del informe final se limita a las fases automatizadas. `security_decision` queda `PENDING_EXTERNAL_GATES` hasta integrar la aceptación de todos los componentes, backups, TLS, Cloudflare y revocación del certificado; cualquier fallo automatizado produce `NO-GO`. `verify-on` y `verify-off` comprueban cuatro cargas críticas. No ejecutar tráfico real en Hetzner hasta validar este intercambio distribuido en kind, revisar candidatos ON/OFF y acreditar los preflights del despliegue.

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Run a disposable S03 campaign in independent administrative and public phases.
 
-PREPARE and CLEANUP require --apply for environment mutations. TEST sends public
-requests only after reserving a durable E2E budget slot.
+Deployments are external checkpoints in both environments. TEST sends public
+requests only after an administrator verifies the active deployment.
 """
 
 from __future__ import annotations
@@ -14,7 +14,6 @@ import json
 import os
 import re
 import secrets
-import socket
 import stat
 import subprocess
 import sys
@@ -26,12 +25,61 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
-ALIASES = (("GUI-A1", "A"), ("GUI-A2", "A"), ("GUI-B1", "B"),
-           ("INT-A1", "A"), ("INT-A2", "A"), ("INT-B1", "B"))
 TERMINAL = {"VALIDATED", "VALIDATED_WITH_ERRORS", "VALIDATED_AUTOMATICALLY", "FAILED", "ERROR",
             "ASSERTIONS_NOT_AVAILABLE", "NO_VALIDATORS_AVAILABLE", "QUOTA_EXCEEDED"}
 SAFE_NAME = re.compile(r"[a-z][a-z0-9-]{2,32}\Z")
+SPEC_ALIAS = re.compile(r"[A-Z][A-Z0-9-]{0,15}\Z")
 PLAN_HASH = re.compile(r"plan_sha256=([0-9a-f]{64})")
+
+
+def load_campaign_spec(path: Path, campaign: str) -> dict:
+    """Validate the versioned disposable account catalogue before any write."""
+    spec = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(spec, dict) or set(spec) != {"schema", "organizations", "identities"} or spec["schema"] != 1:
+        raise ValueError("Campaign spec requires schema, organizations and identities")
+    orgs, identities = spec["organizations"], spec["identities"]
+    if not isinstance(orgs, list) or not 1 <= len(orgs) <= 2 or not isinstance(identities, list) or not identities:
+        raise ValueError("Campaign spec requires one or two organizations and identities")
+    org_names = set()
+    action_catalog = {row["action"] for row in json.loads(
+        (ROOT / "api/common/security/integration-routes.json").read_text(encoding="utf-8"))}
+    required_actions = {"orders:create", "orders:read", "orders:list", "events:read"}
+    for row in orgs:
+        if (not isinstance(row, dict) or set(row) != {"alias", "news_generation_limit"}
+                or not isinstance(row["alias"], str) or not SPEC_ALIAS.fullmatch(row["alias"])
+                or type(row["news_generation_limit"]) is not int or row["news_generation_limit"] < 0
+                or row["alias"] in org_names):
+            raise ValueError("Invalid or repeated organization in campaign spec")
+        org_names.add(row["alias"])
+    aliases = set()
+    kinds = set()
+    for row in identities:
+        if not isinstance(row, dict) or row.get("kind") not in {"gui", "oauth"}:
+            raise ValueError("Campaign identities require kind gui or oauth")
+        required = {"alias", "kind", "org", "news_generation_limit"}
+        if row["kind"] == "oauth":
+            required |= {"expires_in_hours", "actions"}
+        if set(row) != required:
+            raise ValueError("Campaign identity has missing or unknown fields")
+        alias = row["alias"]
+        identifier = make_id(campaign, alias) if isinstance(alias, str) else ""
+        if (not isinstance(alias, str) or not SPEC_ALIAS.fullmatch(alias) or alias in aliases
+                or row["org"] not in org_names or not re.fullmatch(r"[a-z][a-z0-9-]{2,47}", identifier)
+                or type(row["news_generation_limit"]) is not int or row["news_generation_limit"] < 0):
+            raise ValueError("Invalid identity alias, organization or quota in campaign spec")
+        if row["kind"] == "oauth":
+            actions = row["actions"]
+            if (type(row["expires_in_hours"]) is not int or not 1 <= row["expires_in_hours"] <= 24
+                    or not isinstance(actions, list) or not actions
+                    or any(not isinstance(action, str) for action in actions)
+                    or len(set(actions)) != len(actions)
+                    or not required_actions <= set(actions) or not set(actions) <= action_catalog):
+                raise ValueError("Invalid OAuth lifetime or actions in campaign spec")
+        aliases.add(alias)
+        kinds.add(row["kind"])
+    if kinds != {"gui", "oauth"}:
+        raise ValueError("Campaign spec requires GUI and OAuth identities")
+    return spec
 
 
 def now() -> str:
@@ -41,7 +89,7 @@ def now() -> str:
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--environment", choices=("kind", "hetzner"), required=True)
-    parser.add_argument("--phase", choices=("prepare", "test", "cleanup", "all"), required=True)
+    parser.add_argument("--phase", choices=("prepare", "verify-on", "test", "admin-action", "cleanup", "verify-off"), required=True)
     parser.add_argument("--context", help="Kubernetes context for administrative phases")
     parser.add_argument("--campaign-id", "--campaign", dest="campaign", required=True)
     parser.add_argument("--work-dir", "--state-dir", dest="state_dir", type=Path)
@@ -49,26 +97,29 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--accounts-file", type=Path)
     parser.add_argument("--admin-state-file", type=Path)
     parser.add_argument("--test-results-file", type=Path)
-    parser.add_argument("--apply", action="store_true", help="Create, test and clean disposable resources")
+    parser.add_argument("--admin-request-file", type=Path)
+    parser.add_argument("--admin-response-file", type=Path)
+    parser.add_argument("--apply", action="store_true", help="Apply administrative PREPARE, ACTION or CLEANUP mutations")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--max-e2e-tests", type=int, default=15)
     parser.add_argument("--provider-mode", choices=("mock", "real"), default="real")
-    parser.add_argument("--gateway-url", help="Gateway base URL; local port-forward used in kind if omitted")
-    parser.add_argument("--frontend-url", help="Browser GUI URL, default https://localhost:7443/gui/ in kind")
+    parser.add_argument("--campaign-spec-file", type=Path, help="Versioned disposable organizations and identities for PREPARE")
+    parser.add_argument("--gateway-url", help="Gateway URL reachable from TEST; required in split kind PREPARE")
+    parser.add_argument("--frontend-url", help="Browser GUI URL reachable from TEST; required in split kind PREPARE")
     parser.add_argument("--news-file", type=Path, default=ROOT / "tests/data/frontend-e2e/resources/cases/light-news.txt")
     parser.add_argument("--cert-file", type=Path, help="Hetzner mTLS client certificate path")
     parser.add_argument("--key-file", type=Path, help="Hetzner mTLS private key path")
     parser.add_argument("--ca-file", type=Path, help="Trusted public TLS CA for TEST")
-    parser.add_argument("--activate-command-file", type=Path,
-                        help="Private JSON argv for approved versioned OAuth-on deployment")
-    parser.add_argument("--rollback-command-file", type=Path,
-                        help="Private JSON argv for approved versioned OAuth-off deployment")
+    parser.add_argument("--deployment-evidence-file", type=Path,
+                        help="Private JSON with deployment SHA, ID and expected image digests")
     args = parser.parse_args()
     args.state_dir = args.state_dir or Path.home() / ".s03-campaigns" / args.campaign
     args.manifest_file = args.manifest_file or args.state_dir / "manifest.json"
     args.accounts_file = args.accounts_file or args.state_dir / "accounts.json"
     args.admin_state_file = args.admin_state_file or args.state_dir / "admin-state.json"
     args.test_results_file = args.test_results_file or args.state_dir / "test-results.json"
+    args.admin_request_file = args.admin_request_file or args.state_dir / "admin-request.json"
+    args.admin_response_file = args.admin_response_file or args.state_dir / "admin-response.json"
     return args
 
 
@@ -85,20 +136,6 @@ def private_file(path: Path) -> None:
     info = path.lstat()
     if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600:
         raise RuntimeError("Private file must be owned by operator and mode 0600")
-
-
-def deployment_command_args(path: Path) -> list[str]:
-    try:
-        private_file(path)
-    except FileNotFoundError as exc:
-        raise RuntimeError(f"Deployment command file is missing: {path.name}") from exc
-    try:
-        argv = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        raise RuntimeError(f"Deployment command file is not valid JSON: {path.name}") from exc
-    if not isinstance(argv, list) or not argv or not all(isinstance(item, str) and item for item in argv):
-        raise RuntimeError("Deployment command must be a nonempty JSON argv array")
-    return argv
 
 
 def write_json(path: Path, value: dict, mode: int = 0o600) -> None:
@@ -177,7 +214,6 @@ class Campaign:
         self.gateway = None
         self.gateway_url = ""
         self.issuer = ""
-        self.browser_proxy_url = ""
         self.collection_names = {"orders": "orders", "events": "events", "validations": "validations"}
 
     def plan_hash(self) -> str:
@@ -188,7 +224,7 @@ class Campaign:
                    "frontend_url": args.frontend_url,
                    "gateway_url": args.gateway_url,
                    "cert_file": str(args.cert_file) if args.cert_file else None,
-                   "identities": ALIASES,
+                   "campaign_spec": self.state.get("campaign_spec"),
                    "news_sha256": hashlib.sha256(args.news_file.read_bytes()).hexdigest()
                    if args.news_file.is_file() else None}
         return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
@@ -214,29 +250,30 @@ class Campaign:
                     or self.state.get("environment") != self.args.environment):
                 raise RuntimeError("Private journal belongs to another campaign or context")
         else:
-            if self.args.phase == "cleanup":
-                raise RuntimeError("Cleanup requires an existing private journal")
+            if self.args.phase != "prepare":
+                raise RuntimeError("This phase requires an existing private journal")
             self.state = {"schema": 1, "campaign": self.args.campaign, "context": self.args.context,
                           "environment": self.args.environment, "created_at": now(),
                           "orgs": {}, "users": {}, "integrations": {}, "orders": {},
                           "extra_orders": [],
-                          "attempts": [], "phase": "new"}
+                          "attempts": [], "phase": "new",
+                          "max_e2e_tests": self.args.max_e2e_tests,
+                          "campaign_spec": load_campaign_spec(self.args.campaign_spec_file, self.args.campaign)}
             self.save()
 
-
-
-    def deployment_command(self, path: Path) -> None:
-        run_command(deployment_command_args(path), timeout=900)
 
 
     def preflight(self) -> None:
         args = self.args
         runtime = kubectl(args.context, "get", "configmap", "s03-runtime", "-n", "apis", "-o", "json")
         values = runtime.get("data") or {}
-        expected_integration = "false" if args.environment == "hetzner" and args.phase == "prepare" else "true"
+        # PREPARE is administrative and can start with either persisted OAuth
+        # setting. It records that setting; VERIFY ON remains a separate gate.
+        expected_integration = "true"
         self.check("SETUP-S03", values.get("S03_ENABLED") == "true"
-                   and (args.phase == "cleanup" or values.get("S03_INTEGRATIONS_ENABLED") == expected_integration),
-                   "S03 gate and expected integration state")
+                   and (args.phase in {"prepare", "cleanup"}
+                        or values.get("S03_INTEGRATIONS_ENABLED") == expected_integration),
+                   "S03 gate and phase-compatible integration state")
         if values.get("BLOCKCHAIN_ENABLED", "false").lower() == "true":
             self.check("SETUP-BLOCKCHAIN", False, "Blockchain must be off")
         else:
@@ -264,8 +301,9 @@ class Campaign:
                 raise RuntimeError(f"Invalid collection name for {key}")
             self.collection_names[key] = name
         self.check("SETUP-COLLECTIONS", True, "MongoDB collection names read from effective ConfigMap")
-        self.check("SETUP-BUDGET", 0 <= args.max_e2e_tests <= 15,
-                   f"E2E write ceiling={args.max_e2e_tests}")
+        budget = self.state.get("max_e2e_tests", args.max_e2e_tests)
+        self.check("SETUP-BUDGET", 0 <= budget <= 15,
+                   f"E2E write ceiling={budget}")
 
 
     def connect(self) -> None:
@@ -300,30 +338,34 @@ class Campaign:
 
     def create(self) -> None:
         if self.state["phase"] != "new":
-            raise RuntimeError("Create phase already started; use --cleanup-only to recover safely")
+            raise RuntimeError("Create phase already started; run CLEANUP to recover safely")
         args = self.args
+        spec = self.state["campaign_spec"]
+        org_limits = {row["alias"]: row["news_generation_limit"] for row in spec["organizations"]}
         self.state["phase"] = "creating"
-        for label in ("A", "B"):
+        for label, limit in org_limits.items():
             org_id = str(uuid.uuid4())
             self.state["orgs"][label] = org_id
             self.save()
             provision(args.context, "provision_s03_organization",
-                      ["--org-id", org_id, "--news-generation-limit", "2" if label == "A" else "1",
+                      ["--org-id", org_id, "--news-generation-limit", str(limit),
                        "--blockchain-validation-limit", "0"],
                       diagnostic_path=args.state_dir / f"provision-org-{label.lower()}-error.json")
-        self.check("ORG-01", len(set(self.state["orgs"].values())) == 2, "two disposable organizations created")
-        expiry = (datetime.now(timezone.utc) + timedelta(hours=8)).isoformat()
-        for alias, label in ALIASES:
+        self.check("ORG-01", len(set(self.state["orgs"].values())) == len(org_limits),
+                   f"{len(org_limits)} disposable organizations created")
+        for identity in spec["identities"]:
+            alias, label = identity["alias"], identity["org"]
+            limit = identity["news_generation_limit"]
             identifier = make_id(args.campaign, alias)
             org_id = self.state["orgs"][label]
-            if alias.startswith("GUI"):
+            if identity["kind"] == "gui":
                 self.state["users"][alias] = {"username": identifier, "org_id": org_id,
-                                               "confirmed": False}
+                                               "news_generation_limit": limit, "confirmed": False}
                 self.save()
                 provision(args.context, "provision_s03_gui_user",
                           ["--username", identifier, "--org-id", org_id,
                            "--email", f"{identifier}@example.invalid",
-                           "--news-generation-limit", "1", "--blockchain-validation-limit", "0"],
+                           "--news-generation-limit", str(limit), "--blockchain-validation-limit", "0"],
                           diagnostic_path=args.state_dir / f"provision-{alias.lower()}-error.json")
                 user = self.lookup_user(identifier)
                 if not user:
@@ -333,13 +375,14 @@ class Campaign:
                 self.save()
             else:
                 self.state["integrations"][alias] = {"integration_id": identifier, "org_id": org_id,
-                                                      "confirmed": False}
+                                                      "news_generation_limit": limit, "confirmed": False}
                 self.save()
+                expiry = (datetime.now(timezone.utc) + timedelta(hours=identity["expires_in_hours"])).isoformat()
                 options = ["--integration-id", identifier, "--org-id", org_id,
-                           "--expires-at", expiry, "--news-generation-limit", "1",
+                           "--expires-at", expiry, "--news-generation-limit", str(limit),
                            "--blockchain-validation-limit", "0", "--org-news-generation-limit",
-                           "2" if label == "A" else "1", "--org-blockchain-validation-limit", "0"]
-                for action in ("orders:create", "orders:read", "orders:list", "events:read"):
+                           str(org_limits[label]), "--org-blockchain-validation-limit", "0"]
+                for action in identity["actions"]:
                     options.extend(("--action", action))
                 provision(args.context, "provision_s03_integration", options,
                           diagnostic_path=args.state_dir / f"provision-{alias.lower()}-error.json")
@@ -347,8 +390,11 @@ class Campaign:
                 self.save()
         self.state["phase"] = "created"
         self.save()
-        self.check("ID-01", len(self.state["users"]) == 3 and len(self.state["integrations"]) == 3,
-                   "three GUI and three OAuth identities created")
+        expected_gui = sum(row["kind"] == "gui" for row in spec["identities"])
+        expected_oauth = len(spec["identities"]) - expected_gui
+        self.check("ID-01", len(self.state["users"]) == expected_gui
+                   and len(self.state["integrations"]) == expected_oauth,
+                   f"{expected_gui} GUI and {expected_oauth} OAuth identities created")
 
     def oauth_token(self, alias: str) -> str:
         row = self.state["integrations"][alias]
@@ -402,42 +448,6 @@ class Campaign:
                          json={"type": "password", "temporary": False, "value": password})
         return password
 
-    def start_kind_ingress(self) -> str:
-        if self.args.frontend_url:
-            return self.args.frontend_url
-        port = 7443
-        with socket.socket() as probe:
-            if probe.connect_ex(("127.0.0.1", port)) == 0:
-                raise RuntimeError("Port 7443 is occupied; specify --frontend-url for an approved ingress")
-        process = subprocess.Popen(
-            ["kubectl", "--context", self.args.context, "-n", "kube-system", "port-forward",
-             "--address", "127.0.0.1", "service/traefik", f"{port}:443"],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            start_new_session=True,
-        )
-
-        def stop() -> None:
-            if process.poll() is None:
-                process.terminate()
-                try:
-                    process.wait(timeout=3)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait(timeout=3)
-
-        self.stack.callback(stop)
-        deadline = time.monotonic() + 15
-        while time.monotonic() < deadline:
-            if process.poll() is not None:
-                raise RuntimeError("Kind ingress port-forward failed")
-            with socket.socket() as probe:
-                if probe.connect_ex(("127.0.0.1", port)) == 0:
-                    return "https://localhost:7443/gui/"
-            time.sleep(0.1)
-        raise RuntimeError("Kind ingress port-forward timed out")
-
-
-
     def cleanup(self) -> None:
         self.state["phase"] = "cleaning"
         self.save()
@@ -445,7 +455,7 @@ class Campaign:
             if attempt.get("result") != "unknown":
                 continue
             alias = attempt["alias"]
-            if alias.startswith("INT"):
+            if alias in self.state["integrations"]:
                 order = self.db[self.collection_names["orders"]].find_one({"idempotency_key": attempt["idempotency_key"],
                                                        "integration_id": self.state["integrations"][alias]["integration_id"]},
                                                       {"order_id": 1})
@@ -591,9 +601,11 @@ def validate_phase_args(args: argparse.Namespace) -> None:
         raise ValueError("Invalid campaign ID")
     if not 0 <= args.max_e2e_tests <= HARD_LIMIT:
         raise ValueError(f"--max-e2e-tests must be between 0 and {HARD_LIMIT}")
-    if args.phase == "all" and args.environment != "kind":
-        raise ValueError("--phase all is only allowed in kind")
-    if args.phase in ("prepare", "cleanup", "all") and not args.context:
+    if args.phase == "prepare":
+        if not getattr(args, "campaign_spec_file", None):
+            raise ValueError("PREPARE requires --campaign-spec-file")
+        load_campaign_spec(args.campaign_spec_file, args.campaign)
+    if args.phase != "test" and not args.context:
         raise ValueError("Administrative phases require --context")
     if args.phase == "test" and args.context:
         raise ValueError("TEST does not accept a Kubernetes context")
@@ -601,19 +613,23 @@ def validate_phase_args(args: argparse.Namespace) -> None:
         raise ValueError("kind requires kind-trust-news context")
     if args.environment == "hetzner" and args.context == "kind-trust-news":
         raise ValueError("Hetzner cannot use kind context")
-    if args.phase == "prepare" and args.environment == "hetzner":
-        if not args.activate_command_file or not args.rollback_command_file:
-            raise ValueError("Hetzner PREPARE needs approved OAuth-on and OAuth-off commands")
-        deployment_command_args(args.activate_command_file)
-        deployment_command_args(args.rollback_command_file)
-    if args.phase == "cleanup" and args.environment == "hetzner":
-        if not args.rollback_command_file:
-            raise ValueError("Hetzner CLEANUP needs the approved OAuth-off command")
-        deployment_command_args(args.rollback_command_file)
-    if args.phase in ("prepare", "cleanup", "all") and args.apply is False:
-        return
+    if args.phase == "prepare" and args.environment == "kind" and (not args.frontend_url or not args.gateway_url):
+        raise ValueError("Split kind PREPARE needs public frontend and gateway URLs reachable from TEST")
+    if args.phase == "prepare" and args.environment == "kind":
+        for url in (args.frontend_url, args.gateway_url):
+            parsed = urlsplit(url)
+            if parsed.scheme not in {"http", "https"} or parsed.hostname is None:
+                raise ValueError("Split kind URLs must have an HTTP(S) scheme and host reachable from TEST")
+    if args.phase in ("verify-on", "verify-off"):
+        if args.apply:
+            raise ValueError("Deployment verification is read-only")
+        if not args.deployment_evidence_file:
+            raise ValueError("Deployment verification needs --deployment-evidence-file")
+        private_file(args.deployment_evidence_file)
     if args.phase == "test" and args.apply:
         raise ValueError("TEST has no administrative --apply operation")
+    if args.phase == "admin-action" and not args.apply:
+        raise ValueError("ADMIN ACTION requires --apply after reviewing the request")
 
 
 def campaign_manifest(args: argparse.Namespace, admin: Campaign) -> dict:
@@ -628,20 +644,216 @@ def campaign_manifest(args: argparse.Namespace, admin: Campaign) -> dict:
             "executor_sha256": code_hash}
 
 
+REQUIRED_IMAGES = {"gateway": "gateway", "admin-deployment": "admin",
+                   "news-handler": "news-handler", "generate-asertions": "generate-asertions"}
+
+
+def deployment_evidence(path: Path, environment: str) -> dict:
+    private_file(path)
+    evidence = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(evidence, dict):
+        raise ValueError("Deployment evidence must be a JSON object")
+    images = evidence.get("images")
+    if (evidence.get("schema") != 1 or evidence.get("environment") != environment
+            or not re.fullmatch(r"[0-9a-f]{40,64}", str(evidence.get("candidate_sha", "")))
+            or not isinstance(evidence.get("deployment_id"), str)
+            or not evidence["deployment_id"] or len(evidence["deployment_id"]) > 128
+            or not isinstance(images, dict) or set(images) != set(REQUIRED_IMAGES.values())
+            or any(not re.fullmatch(r"sha256:[0-9a-f]{64}", str(value)) for value in images.values())):
+        raise ValueError("Deployment evidence must bind environment, SHA, deployment ID and four image digests")
+    return evidence
+
+
+def verify_runtime_deployment(context: str, expected_flag: str, evidence: dict) -> dict:
+    runtime = kubectl(context, "get", "configmap", "s03-runtime", "-n", "apis", "-o", "json")
+    flags = runtime.get("data") or {}
+    if flags.get("S03_ENABLED") != "true" or flags.get("S03_INTEGRATIONS_ENABLED") != expected_flag:
+        raise RuntimeError("S03 runtime flag does not match the deployment checkpoint")
+    blockchain = kubectl(context, "get", "configmap", "blockchain-mode", "-n", "apis", "-o", "json")
+    if (blockchain.get("data") or {}).get("BLOCKCHAIN_ENABLED") != "false":
+        raise RuntimeError("Blockchain is not effectively OFF")
+    observed = {}
+    for deployment_name, container_name in REQUIRED_IMAGES.items():
+        deployment = kubectl(context, "get", "deployment", deployment_name, "-n", "apis", "-o", "json")
+        spec = deployment.get("spec") or {}
+        desired = spec.get("replicas", 1)
+        status = deployment.get("status") or {}
+        if (not isinstance(desired, int) or desired < 1 or status.get("readyReplicas", 0) != desired
+                or status.get("observedGeneration", 0) < deployment["metadata"].get("generation", 0)):
+            raise RuntimeError(f"Deployment is not fully ready: {deployment_name}")
+        labels = (spec.get("selector") or {}).get("matchLabels") or {}
+        if not labels:
+            raise RuntimeError(f"Deployment selector is missing: {deployment_name}")
+        selector = ",".join(f"{key}={value}" for key, value in sorted(labels.items()))
+        pods = kubectl(context, "get", "pods", "-n", "apis", "-l", selector, "-o", "json").get("items") or []
+        ready_pods = [pod for pod in pods if pod.get("metadata", {}).get("deletionTimestamp") is None]
+        if len(ready_pods) != desired:
+            raise RuntimeError(f"Pod count does not match deployment: {deployment_name}")
+        for pod in ready_pods:
+            pod_name = pod["metadata"]["name"]
+            containers = {row["name"]: row for row in (pod.get("status") or {}).get("containerStatuses") or []}
+            container = containers.get(container_name) or {}
+            image_id = container.get("imageID", "")
+            digest = evidence["images"][container_name]
+            if not container.get("ready") or digest not in image_id:
+                raise RuntimeError(f"Image digest or readiness differs: {deployment_name}")
+            value = run_command(["kubectl", "--context", context, "--request-timeout=15s",
+                                 "exec", "-n", "apis", pod_name, "-c", container_name,
+                                 "--", "printenv", "S03_INTEGRATIONS_ENABLED"], timeout=25).strip()
+            if value != expected_flag:
+                raise RuntimeError(f"Pod OAuth flag differs: {deployment_name}")
+            value = run_command(["kubectl", "--context", context, "--request-timeout=15s",
+                                 "exec", "-n", "apis", pod_name, "-c", container_name,
+                                 "--", "printenv", "S03_ENABLED"], timeout=25).strip()
+            if value != "true":
+                raise RuntimeError(f"Pod S03 flag differs: {deployment_name}")
+            if container_name in {"gateway", "news-handler"}:
+                value = run_command(["kubectl", "--context", context, "--request-timeout=15s",
+                                     "exec", "-n", "apis", pod_name, "-c", container_name,
+                                     "--", "printenv", "BLOCKCHAIN_ENABLED"], timeout=25).strip()
+                if value != "false":
+                    raise RuntimeError(f"Pod Blockchain flag differs: {deployment_name}")
+            observed[container_name] = digest
+    return {"candidate_sha": evidence["candidate_sha"], "deployment_id": evidence["deployment_id"],
+            "images": observed, "verified_at": now(), "oauth_flag": expected_flag}
+
+
+def verify_deployment_phase(args: argparse.Namespace, *, expected_flag: str) -> None:
+    load_admin_access()
+    admin = Campaign(args)
+    admin.load_state()
+    if expected_flag == "true" and admin.state.get("phase") not in {"prepared", "active"}:
+        raise RuntimeError("VERIFY ON requires completed PREPARE")
+    evidence = deployment_evidence(args.deployment_evidence_file, args.environment)
+    verified = verify_runtime_deployment(args.context, expected_flag, evidence)
+    if expected_flag == "true":
+        private_file(args.manifest_file)
+        manifest = json.loads(args.manifest_file.read_text(encoding="utf-8"))
+        if manifest.get("campaign_id") != args.campaign or manifest.get("environment") != args.environment:
+            raise RuntimeError("Manifest does not belong to this campaign")
+        if admin.state.get("active_deployment") and admin.state["active_deployment"]["candidate_sha"] != verified["candidate_sha"]:
+            raise RuntimeError("Active candidate changed during the campaign")
+        manifest["active_deployment"] = verified
+        write_json(args.manifest_file, manifest)
+        admin.state["active_deployment"] = verified
+        admin.state["phase"] = "active"
+        admin.save()
+        print("VERIFY_ON PASS; manifest ready for TEST")
+        return
+    admin.state["off_deployment"] = verified
+    admin.save()
+    print("VERIFY_OFF PASS" if admin.state.get("phase") == "clean" else "VERIFY_OFF PASS; cleanup still pending")
+    if admin.state.get("phase") == "clean":
+        finalize_campaign(args, admin)
+
+
+def campaign_quota_snapshot(args: argparse.Namespace, admin: Campaign) -> str:
+    if not args.test_results_file.exists():
+        return "BLOCKED"
+    private_file(args.test_results_file)
+    results = json.loads(args.test_results_file.read_text(encoding="utf-8"))
+    if (results.get("schema") != 1 or results.get("campaign_id") != args.campaign
+            or results.get("environment") != args.environment or not isinstance(results.get("orders"), dict)):
+        raise RuntimeError("Quota snapshot needs matching TEST results")
+    orders = results["orders"]
+    for alias, row in admin.state["users"].items():
+        quota = admin.db["clients_quotas"].find_one({"client_id": f"user_{row['subject']}"}) or {}
+        expected = 1 if alias in orders else 0
+        if (quota.get("consumed", {}).get("news_generation") != expected
+                or quota.get("reserved", {}).get("news_generation", 0) != 0):
+            return "FAILED"
+    for org_label, org_id in admin.state["orgs"].items():
+        org = admin.db["s03_organizations"].find_one({"org_id": org_id}) or {}
+        org_expected = 0
+        for alias, row in admin.state["integrations"].items():
+            if row["org_id"] != org_id:
+                continue
+            expected = 1 if alias in orders else 0
+            org_expected += expected
+            quota = (org.get("integrations") or {}).get(row["integration_id"]) or {}
+            if (quota.get("consumed", {}).get("news_generation") != expected
+                    or quota.get("reserved", {}).get("news_generation", 0) != 0):
+                return "FAILED"
+        if (org.get("consumed", {}).get("news_generation") != org_expected
+                or org.get("reserved", {}).get("news_generation", 0) != 0):
+            return "FAILED"
+    return "PASS"
+
+
+def admin_action_phase(args: argparse.Namespace) -> None:
+    load_admin_access()
+    private_file(args.admin_request_file)
+    request_bytes = args.admin_request_file.read_bytes()
+    request = json.loads(request_bytes)
+    if not isinstance(request, dict):
+        raise ValueError("Administrative request must be a JSON object")
+    sequence = request.get("sequence")
+    actions = ("rotate", "suspend", "reactivate")
+    if (request.get("schema") != 1 or request.get("campaign_id") != args.campaign
+            or request.get("environment") != args.environment or type(sequence) is not int
+            or not 1 <= sequence <= len(actions) or request.get("action") != actions[sequence - 1]):
+        raise ValueError("Administrative request does not match the campaign lifecycle")
+    admin = Campaign(args)
+    admin.load_state()
+    if admin.state.get("phase") != "active":
+        raise RuntimeError("Administrative action requires active campaign")
+    admin.preflight()
+    alias = request.get("alias")
+    row = admin.state["integrations"].get(alias)
+    if not row or not row.get("confirmed"):
+        raise RuntimeError("Administrative request targets no confirmed disposable integration")
+    request_hash = hashlib.sha256(request_bytes).hexdigest()
+    journal = admin.state.setdefault("action_journal", {})
+    for prior in range(1, sequence):
+        if journal.get(str(prior), {}).get("status") != "applied":
+            raise RuntimeError("Previous administrative action is not complete")
+    previous = journal.get(str(sequence))
+    if previous and previous.get("request_sha256") != request_hash:
+        raise RuntimeError("Administrative request changed after starting")
+    if previous and previous.get("status") == "started":
+        raise RuntimeError("Administrative action outcome is uncertain; inspect Keycloak before retry")
+    action = actions[sequence - 1]
+    if not previous:
+        journal[str(sequence)] = {"action": action, "alias": alias,
+                                  "request_sha256": request_hash, "status": "started", "started_at": now()}
+        admin.save()
+        provision(args.context, "provision_s03_integration",
+                  ["--integration-id", row["integration_id"], "--operation", action],
+                  diagnostic_path=args.state_dir / f"admin-action-{sequence}-error.json")
+        journal[str(sequence)]["status"] = "applied"
+        journal[str(sequence)]["applied_at"] = now()
+        admin.save()
+    response = {"schema": 1, "campaign_id": args.campaign, "environment": args.environment,
+                "action": action, "alias": alias, "sequence": sequence,
+                "request_sha256": request_hash, "status": "APPLIED"}
+    if action == "rotate":
+        credential_path = ROOT / "secrets/clients" / f"api-{row['integration_id']}.json"
+        private_file(credential_path)
+        response["client_secret"] = json.loads(credential_path.read_text(encoding="utf-8"))["client_secret"]
+    if action == "reactivate":
+        try:
+            admin.connect()
+            response["quota_status"] = campaign_quota_snapshot(args, admin)
+        finally:
+            admin.stack.close()
+    write_json(args.admin_response_file, response)
+    print(f"ADMIN_ACTION APPLIED action={action} sequence={sequence}; transfer private response to TEST")
+
+
 def export_accounts(args: argparse.Namespace, admin: Campaign) -> None:
     accounts = {"schema": 1, "campaign_id": args.campaign, "environment": args.environment,
                 "gui": {}, "oauth": {}}
     for alias, row in admin.state["users"].items():
         password = admin.prepare_browser_user(alias)
         accounts["gui"][alias] = {"username": row["username"], "password": password,
-                                   "org_id": row["org_id"], "news_generation_limit": 1}
+                                   "org_id": row["org_id"], "news_generation_limit": row["news_generation_limit"]}
     for alias, row in admin.state["integrations"].items():
         path = ROOT / "secrets/clients" / f"api-{row['integration_id']}.json"
         private_file(path)
         credentials = json.loads(path.read_text(encoding="utf-8"))
         accounts["oauth"][alias] = {"client_id": credentials["client_id"],
                                      "client_secret": credentials["client_secret"],
-                                     "org_id": row["org_id"], "news_generation_limit": 1}
+                                     "org_id": row["org_id"], "news_generation_limit": row["news_generation_limit"]}
     write_json(args.accounts_file, accounts)
     manifest = campaign_manifest(args, admin)
     manifest["accounts_sha256"] = hashlib.sha256(args.accounts_file.read_bytes()).hexdigest()
@@ -658,13 +870,15 @@ def prepare(args: argparse.Namespace) -> None:
             admin.state = {"schema": 1, "campaign": args.campaign, "context": args.context,
                            "environment": args.environment, "created_at": now(),
                            "orgs": {}, "users": {}, "integrations": {}, "orders": {},
-                           "extra_orders": [], "attempts": [], "phase": "new"}
+                           "extra_orders": [], "attempts": [], "phase": "new",
+                           "max_e2e_tests": args.max_e2e_tests,
+                           "campaign_spec": load_campaign_spec(args.campaign_spec_file, args.campaign)}
         admin.preflight()
+        if admin.state.get("phase") != "new":
+            raise RuntimeError("PREPARE already started; run CLEANUP or inspect private journal")
         if not args.apply:
             print(f"PREPARE_PLAN sha256={admin.plan_hash()} status=READY")
             return
-        if admin.state.get("phase") != "new":
-            raise RuntimeError("PREPARE already started; run CLEANUP or inspect private journal")
         runtime = kubectl(args.context, "get", "configmap", "s03-runtime", "-n", "apis", "-o", "json")
         admin.state["original_flags"] = {key: (runtime.get("data") or {}).get(key)
                                          for key in ("S03_ENABLED", "S03_INTEGRATIONS_ENABLED",
@@ -673,16 +887,9 @@ def prepare(args: argparse.Namespace) -> None:
         admin.connect()
         admin.create()
         export_accounts(args, admin)
-        if args.environment == "hetzner":
-            if not args.activate_command_file:
-                raise RuntimeError("Approved OAuth-on command is required")
-            admin.deployment_command(args.activate_command_file)
-            runtime = kubectl(args.context, "get", "configmap", "s03-runtime", "-n", "apis", "-o", "json")
-            if (runtime.get("data") or {}).get("S03_INTEGRATIONS_ENABLED") != "true":
-                raise RuntimeError("OAuth-on rollout is not effective")
         admin.state["phase"] = "prepared"
         admin.save()
-        print(f"PREPARE_RESULT READY manifest={args.manifest_file} accounts={args.accounts_file} admin={args.admin_state_file}")
+        print(f"PREPARE_RESULT WAITING_FOR_DEPLOYMENT manifest={args.manifest_file} accounts={args.accounts_file} admin={args.admin_state_file}")
     finally:
         admin.stack.close()
 
@@ -704,6 +911,41 @@ def external_test(args: argparse.Namespace) -> None:
         write_private(args.test_results_file, runner.results)
         raise
     print(f"TEST_RESULT {result['outcome']} results={args.test_results_file} budget={result['budget_reserved']}/{result['max_e2e_tests']}")
+
+
+def finalize_campaign(args: argparse.Namespace, admin: Campaign) -> None:
+    test_status = "NOT RUN"
+    e2e_reserved = None
+    if args.test_results_file.exists():
+        private_file(args.test_results_file)
+        result = json.loads(args.test_results_file.read_text(encoding="utf-8"))
+        if result.get("campaign_id") == args.campaign and result.get("environment") == args.environment:
+            test_status = result.get("outcome", "NOT RUN")
+            e2e_reserved = result.get("budget_reserved")
+    clean = admin.state.get("phase") == "clean"
+    off = bool(admin.state.get("off_deployment"))
+    cleanup_status = "NOT RUN"
+    cleanup_file = args.state_dir / "cleanup-results.json"
+    if cleanup_file.exists():
+        private_file(cleanup_file)
+        cleanup_result = json.loads(cleanup_file.read_text(encoding="utf-8"))
+        if cleanup_result.get("campaign_id") == args.campaign:
+            cleanup_status = cleanup_result.get("status", "FAILED")
+    outcome = "PASS" if clean and off and cleanup_status == "PASS" and test_status == "PASS" else "NO-GO"
+    security_decision = "PENDING_EXTERNAL_GATES" if outcome == "PASS" else "NO-GO"
+    write_json(args.state_dir / "final-report.json", {"schema": 1, "campaign_id": args.campaign,
+               "environment": args.environment, "outcome": outcome,
+               "outcome_scope": "automated_campaign_phases", "security_decision": security_decision,
+               "prepare_complete": bool(admin.state.get("orgs")), "test_status": test_status,
+               "cleanup_status": cleanup_status, "rollback_verified": off,
+               "active_deployment": admin.state.get("active_deployment"),
+               "off_deployment": admin.state.get("off_deployment"),
+               "max_e2e_tests": admin.state.get("max_e2e_tests", args.max_e2e_tests),
+               "e2e_reserved": e2e_reserved,
+               "checks": admin.report["checks"], "finished_at": now()})
+    if clean and off:
+        args.accounts_file.unlink(missing_ok=True)
+    print(f"FINAL_RESULT {outcome} security_decision={security_decision}")
 
 
 def import_test_orders(args: argparse.Namespace, admin: Campaign) -> None:
@@ -773,7 +1015,6 @@ def cleanup_phase(args: argparse.Namespace) -> None:
     load_admin_access()
     admin = Campaign(args)
     failure = None
-    rollback_ok = args.environment == "kind"
     try:
         if not args.admin_state_file.exists():
             raise RuntimeError("CLEANUP needs the incremental admin inventory")
@@ -796,43 +1037,21 @@ def cleanup_phase(args: argparse.Namespace) -> None:
         failure = type(exc).__name__
         raise
     finally:
-        if args.apply and args.environment == "hetzner" and args.rollback_command_file:
-            try:
-                admin.deployment_command(args.rollback_command_file)
-                runtime = kubectl(args.context, "get", "configmap", "s03-runtime", "-n", "apis", "-o", "json")
-                original = admin.state.get("original_flags") or {}
-                rollback_ok = all((runtime.get("data") or {}).get(key) == value for key, value in original.items())
-                rollback_ok = rollback_ok and original.get("S03_INTEGRATIONS_ENABLED") == "false"
-                if not rollback_ok:
-                    raise RuntimeError("OAuth-off state not observed after rollback")
-            except Exception:
-                admin.report["checks"].append({"id": "ROLLBACK-01", "status": "FAILED", "utc": now(),
-                                               "detail": "OAuth-off rollout failed"})
         admin.stack.close()
         if args.apply:
             clean = admin.state.get("phase") == "clean"
-            status = "PASS" if clean and rollback_ok and failure is None else "FAILED"
+            status = "PASS" if clean and failure is None else "FAILED"
             write_json(args.state_dir / "cleanup-results.json", {"schema": 1, "campaign_id": args.campaign,
                        "environment": args.environment, "finished_at": now(), "status": status,
-                       "cleanup_complete": clean, "rollback_verified": rollback_ok,
+                       "cleanup_complete": clean, "rollback_verified": bool(admin.state.get("off_deployment")),
                        "error_type": failure})
-            test_status = "NOT RUN"
-            e2e_reserved = None
-            if args.test_results_file.exists():
-                private_file(args.test_results_file)
-                result = json.loads(args.test_results_file.read_text(encoding="utf-8"))
-                if result.get("campaign_id") == args.campaign:
-                    test_status = result.get("outcome", "NOT RUN")
-                    e2e_reserved = result.get("budget_reserved")
-            write_json(args.state_dir / "final-report.json", {"schema": 1, "campaign_id": args.campaign,
-                       "environment": args.environment, "prepare_complete": bool(admin.state.get("orgs")),
-                       "test_status": test_status, "cleanup_status": status,
-                       "max_e2e_tests": args.max_e2e_tests, "e2e_reserved": e2e_reserved,
-                       "checks": admin.report["checks"], "finished_at": now()})
-            if status == "PASS":
-                args.accounts_file.unlink(missing_ok=True)
-    if not rollback_ok or failure:
-        raise RuntimeError("CLEANUP or rollback needs operator review; see cleanup-results.json")
+            if admin.state.get("off_deployment"):
+                finalize_campaign(args, admin)
+            else:
+                print("CLEANUP_RESULT PASS; external OFF deployment and VERIFY OFF still required" if clean
+                      else "CLEANUP_RESULT FAILED; retry after reviewing private journal")
+    if failure:
+        raise RuntimeError("CLEANUP needs operator review; see cleanup-results.json")
 
 
 def main() -> int:
@@ -854,20 +1073,12 @@ def main() -> int:
             external_test(args)
         elif args.phase == "cleanup":
             cleanup_phase(args)
-        else:
-            try:
-                prepare(args)
-                if args.apply:
-                    ingress = Campaign(args)
-                    try:
-                        if not args.frontend_url:
-                            args.frontend_url = ingress.start_kind_ingress()
-                        external_test(args)
-                    finally:
-                        ingress.stack.close()
-            finally:
-                if args.apply:
-                    cleanup_phase(args)
+        elif args.phase == "verify-on":
+            verify_deployment_phase(args, expected_flag="true")
+        elif args.phase == "admin-action":
+            admin_action_phase(args)
+        elif args.phase == "verify-off":
+            verify_deployment_phase(args, expected_flag="false")
     return 0
 
 

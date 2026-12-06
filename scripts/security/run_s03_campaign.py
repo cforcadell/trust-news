@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Run and clean a disposable S03 identity isolation campaign.
+"""Run a disposable S03 campaign in independent administrative and public phases.
 
-This is an operator-side engine. Provisioning is delegated to the reviewed S03
-provisioners; the campaign journal contains only exact resources it created.
-No live writes occur without --apply and an explicit per-run budget.
+PREPARE and CLEANUP require --apply for environment mutations. TEST sends public
+requests only after reserving a durable E2E budget slot.
 """
 
 from __future__ import annotations
@@ -26,13 +25,6 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from scripts.security.migrate_s03_owners import (
-    keycloak_admin_token, kubectl, mongo_uri, read_secret, start_port_forward,
-)
-from scripts.security.provision_s03_integration import MARKER
-from scripts.security.reconcile_s03_keycloak import request as keycloak_request
-from scripts.security.s03_mtls_browser_proxy import BrowserBridge
-
 ROOT = Path(__file__).resolve().parents[2]
 ALIASES = (("GUI-A1", "A"), ("GUI-A2", "A"), ("GUI-B1", "B"),
            ("INT-A1", "A"), ("INT-A2", "A"), ("INT-B1", "B"))
@@ -49,29 +41,35 @@ def now() -> str:
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--environment", choices=("kind", "hetzner"), required=True)
-    parser.add_argument("--context", required=True)
-    parser.add_argument("--campaign", required=True, help="New unique lower-case campaign label")
-    parser.add_argument("--state-dir", type=Path, required=True, help="Private 0700 directory outside Git")
-    parser.add_argument("--report-dir", type=Path, required=True)
+    parser.add_argument("--phase", choices=("prepare", "test", "cleanup", "all"), required=True)
+    parser.add_argument("--context", help="Kubernetes context for administrative phases")
+    parser.add_argument("--campaign-id", "--campaign", dest="campaign", required=True)
+    parser.add_argument("--work-dir", "--state-dir", dest="state_dir", type=Path)
+    parser.add_argument("--manifest-file", type=Path)
+    parser.add_argument("--accounts-file", type=Path)
+    parser.add_argument("--admin-state-file", type=Path)
+    parser.add_argument("--test-results-file", type=Path)
     parser.add_argument("--apply", action="store_true", help="Create, test and clean disposable resources")
-    parser.add_argument("--confirm-plan", help="SHA-256 printed by a previous read-only campaign plan")
-    parser.add_argument("--cleanup-only", action="store_true", help="Resume exact-ID cleanup only")
-    parser.add_argument("--max-real-attempts", type=int, default=0,
-                        help="Authorized ceiling of real generation attempts, at most 15")
-    parser.add_argument("--max-mock-attempts", type=int, default=30)
-    parser.add_argument("--provider-mode", choices=("mock", "real"), required=True)
-    parser.add_argument("--max-cost-usd", type=float, default=0.0,
-                        help="Authorized monetary campaign ceiling; required for real provider")
+    parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--max-e2e-tests", type=int, default=15)
+    parser.add_argument("--provider-mode", choices=("mock", "real"), default="real")
     parser.add_argument("--gateway-url", help="Gateway base URL; local port-forward used in kind if omitted")
     parser.add_argument("--frontend-url", help="Browser GUI URL, default https://localhost:7443/gui/ in kind")
     parser.add_argument("--news-file", type=Path, default=ROOT / "tests/data/frontend-e2e/resources/cases/light-news.txt")
     parser.add_argument("--cert-file", type=Path, help="Hetzner mTLS client certificate path")
     parser.add_argument("--key-file", type=Path, help="Hetzner mTLS private key path")
+    parser.add_argument("--ca-file", type=Path, help="Trusted public TLS CA for TEST")
     parser.add_argument("--activate-command-file", type=Path,
                         help="Private JSON argv for approved versioned OAuth-on deployment")
     parser.add_argument("--rollback-command-file", type=Path,
                         help="Private JSON argv for approved versioned OAuth-off deployment")
-    return parser.parse_args()
+    args = parser.parse_args()
+    args.state_dir = args.state_dir or Path.home() / ".s03-campaigns" / args.campaign
+    args.manifest_file = args.manifest_file or args.state_dir / "manifest.json"
+    args.accounts_file = args.accounts_file or args.state_dir / "accounts.json"
+    args.admin_state_file = args.admin_state_file or args.state_dir / "admin-state.json"
+    args.test_results_file = args.test_results_file or args.state_dir / "test-results.json"
+    return args
 
 
 def private_dir(path: Path) -> None:
@@ -153,7 +151,7 @@ def keycloak_client(base_url: str, username: str, password: str):
 class Campaign:
     def __init__(self, args: argparse.Namespace):
         self.args = args
-        self.state_path = args.state_dir / "journal.json"
+        self.state_path = args.admin_state_file
         self.state: dict = {}
         self.report: dict = {"schema": 1, "campaign": args.campaign,
                              "environment": args.environment, "started_at": now(),
@@ -172,9 +170,7 @@ class Campaign:
         args = self.args
         payload = {"schema": 1, "environment": args.environment, "context": args.context,
                    "campaign": args.campaign, "provider_mode": args.provider_mode,
-                   "max_real_attempts": args.max_real_attempts,
-                   "max_mock_attempts": args.max_mock_attempts,
-                   "max_cost_usd": args.max_cost_usd,
+                   "max_e2e_tests": args.max_e2e_tests,
                    "frontend_url": args.frontend_url,
                    "gateway_url": args.gateway_url,
                    "cert_file": str(args.cert_file) if args.cert_file else None,
@@ -198,84 +194,22 @@ class Campaign:
         if self.state_path.exists():
             private_file(self.state_path)
             self.state = json.loads(self.state_path.read_text())
-            if self.state.get("campaign") != self.args.campaign or self.state.get("context") != self.args.context:
+            if (self.state.get("schema", 1) != 1
+                    or self.state.get("campaign") != self.args.campaign
+                    or self.state.get("context") != self.args.context
+                    or self.state.get("environment") != self.args.environment):
                 raise RuntimeError("Private journal belongs to another campaign or context")
         else:
-            if self.args.cleanup_only:
+            if self.args.phase == "cleanup":
                 raise RuntimeError("Cleanup requires an existing private journal")
-            self.state = {"campaign": self.args.campaign, "context": self.args.context,
+            self.state = {"schema": 1, "campaign": self.args.campaign, "context": self.args.context,
                           "environment": self.args.environment, "created_at": now(),
                           "orgs": {}, "users": {}, "integrations": {}, "orders": {},
                           "extra_orders": [],
                           "attempts": [], "phase": "new"}
             self.save()
 
-    def finish_report(self) -> None:
-        self.report["finished_at"] = now()
-        self.report["attempts_real"] = sum(row["provider"] == "real" for row in self.state.get("attempts", []))
-        self.report["attempts_mock"] = sum(row["provider"] == "mock" for row in self.state.get("attempts", []))
-        self.report["cleanup_complete"] = self.state.get("phase") == "clean"
-        scope = "cleanup" if self.args.cleanup_only else "campaign" if self.args.apply else "plan"
-        self.report["scope"] = scope
-        if scope == "plan":
-            self.report["outcome"] = ("READY" if all(row["status"] == "PASS" for row in self.report["checks"])
-                                      else "BLOCKED")
-        elif scope == "cleanup":
-            self.report["outcome"] = ("PASS" if self.report["cleanup_complete"]
-                                      and all(row["status"] in ("PASS", "SKIPPED") for row in self.report["checks"])
-                                      else "FAILED")
-        elif self.report["cleanup_complete"] and all(row["status"] in ("PASS", "SKIPPED")
-                                                      for row in self.report["checks"]):
-            self.report["outcome"] = "PASS"
-        if scope == "campaign" and self.args.provider_mode == "real" and self.report["attempts_real"]:
-            self.report["budget_usd_authorized"] = self.args.max_cost_usd
-            self.report["cost_usd_observed"] = None
-            self.report["checks"].append({"id": "COST-BILLING", "status": "BLOCKED", "utc": now(),
-                                           "detail": "Provider billing not available to the runner; USD ceiling cannot be proven"})
-            self.report["outcome"] = "NO-GO"
-        self.args.report_dir.mkdir(parents=True, exist_ok=True)
-        basename = "cleanup-report" if scope == "cleanup" else "report"
-        write_json(self.args.report_dir / f"{basename}.json", self.report, 0o600)
-        lines = [f"# Campaña S03 {self.args.campaign}", "", f"Entorno: `{self.args.environment}`",
-                 f"Resultado de seguridad: **{self.report['outcome']}**", "",
-                 "| Control | Resultado | Observación |", "| --- | --- | --- |"]
-        for row in self.report["checks"]:
-            detail = row["detail"].replace("|", "/").replace("\n", " ")
-            lines.append(f"| {row['id']} | {row['status']} | {detail} |")
-        lines.extend(["", f"Solicitudes reales contabilizadas: {self.report['attempts_real']}/15.",
-                      f"Limpieza verificada: {self.report['cleanup_complete']}.", ""])
-        (self.args.report_dir / f"{basename}.md").write_text("\n".join(lines), encoding="utf-8")
-        prefix = {"plan": "PLAN_RESULT", "cleanup": "CLEANUP_RESULT", "campaign": "CAMPAIGN_RESULT"}[scope]
-        print(f"{prefix} {self.report['outcome']} report={self.args.report_dir / (basename + '.md')}", flush=True)
 
-    def validate_args(self) -> None:
-        args = self.args
-        if not SAFE_NAME.fullmatch(args.campaign):
-            raise RuntimeError("Campaign name must be 3-32 lower-case letters, numbers or hyphens")
-        if args.environment == "kind" and args.context != "kind-trust-news":
-            raise RuntimeError("kind environment requires kind-trust-news context")
-        if args.environment == "hetzner" and args.context == "kind-trust-news":
-            raise RuntimeError("hetzner environment cannot use kind context")
-        if not 0 <= args.max_real_attempts <= 15 or args.max_mock_attempts < 0:
-            raise RuntimeError("Invalid attempt budget")
-        if args.provider_mode == "real" and args.apply and not args.cleanup_only:
-            if args.max_real_attempts < 6 or args.max_cost_usd <= 0:
-                raise RuntimeError("Real provider requires at least six attempts and a positive USD ceiling")
-        if args.environment == "hetzner":
-            for path in (args.cert_file, args.key_file):
-                if path is None:
-                    raise RuntimeError("Hetzner requires client certificate and private key")
-                private_file(path)
-            required_commands = (args.rollback_command_file,) if args.cleanup_only else (
-                args.activate_command_file, args.rollback_command_file)
-            for path in required_commands:
-                if path is None:
-                    raise RuntimeError("Hetzner requires approved activation and rollback commands")
-                private_file(path)
-        if args.apply and not args.news_file.is_file() and not args.cleanup_only:
-            raise RuntimeError("Synthetic news file is missing")
-        if args.apply and not args.cleanup_only and args.confirm_plan != self.plan_hash():
-            raise RuntimeError("Apply requires --confirm-plan matching the read-only plan")
 
     def deployment_command(self, path: Path) -> None:
         private_file(path)
@@ -284,31 +218,14 @@ class Campaign:
             raise RuntimeError("Deployment command must be a nonempty JSON argv array")
         run_command(argv, timeout=900)
 
-    def perimeter(self) -> None:
-        if self.args.environment != "hetzner":
-            self.report["checks"].append({"id": "EDGE-01", "status": "SKIPPED",
-                                           "utc": now(), "detail": "Cloudflare not applicable in kind"})
-            return
-        import httpx
-
-        origin = self.args.frontend_url or "https://assermetry.com/gui/"
-        for path in ("/gui/", "/backend/orders/list"):
-            url = f"{urlsplit(origin).scheme}://{urlsplit(origin).netloc}{path}"
-            with httpx.Client(timeout=20, follow_redirects=False) as client:
-                without = client.get(url)
-            with httpx.Client(timeout=20, follow_redirects=False,
-                              cert=(str(self.args.cert_file), str(self.args.key_file))) as client:
-                with_cert = client.get(url)
-            self.check(f"EDGE-{path}", without.status_code == 403
-                       and with_cert.status_code in (200, 302, 401),
-                       f"without={without.status_code} with={with_cert.status_code}")
 
     def preflight(self) -> None:
         args = self.args
         runtime = kubectl(args.context, "get", "configmap", "s03-runtime", "-n", "apis", "-o", "json")
         values = runtime.get("data") or {}
+        expected_integration = "false" if args.environment == "hetzner" and args.phase == "prepare" else "true"
         self.check("SETUP-S03", values.get("S03_ENABLED") == "true"
-                   and (args.cleanup_only or values.get("S03_INTEGRATIONS_ENABLED") == "true"),
+                   and (args.phase == "cleanup" or values.get("S03_INTEGRATIONS_ENABLED") == expected_integration),
                    "S03 gate and expected integration state")
         if values.get("BLOCKCHAIN_ENABLED", "false").lower() == "true":
             self.check("SETUP-BLOCKCHAIN", False, "Blockchain must be off")
@@ -337,23 +254,9 @@ class Campaign:
                 raise RuntimeError(f"Invalid collection name for {key}")
             self.collection_names[key] = name
         self.check("SETUP-COLLECTIONS", True, "MongoDB collection names read from effective ConfigMap")
-        if args.provider_mode == "real":
-            self.check("SETUP-BUDGET", args.max_real_attempts >= 6 and args.max_cost_usd > 0,
-                       f"real write ceiling={args.max_real_attempts} monetary ceiling=${args.max_cost_usd:.2f}", blocked=True)
-        else:
-            self.check("SETUP-BUDGET", args.max_mock_attempts >= 6,
-                       f"mock write ceiling={args.max_mock_attempts}", blocked=True)
+        self.check("SETUP-BUDGET", 0 <= args.max_e2e_tests <= 15,
+                   f"E2E write ceiling={args.max_e2e_tests}")
 
-    def reserve_attempt(self, alias: str) -> None:
-        provider = self.args.provider_mode
-        limit = self.args.max_real_attempts if provider == "real" else self.args.max_mock_attempts
-        used = sum(row["provider"] == provider for row in self.state["attempts"])
-        if used >= limit:
-            raise RuntimeError(f"{provider} generation budget exhausted")
-        self.state["attempts"].append({"alias": alias, "provider": provider,
-                                       "reserved_at": now(), "result": "unknown",
-                                       "idempotency_key": str(uuid.uuid4())})
-        self.save()
 
     def connect(self) -> None:
         import httpx
@@ -448,168 +351,11 @@ class Campaign:
             raise RuntimeError(f"OAuth token failed for {alias}: status={response.status_code}")
         return response.json()["access_token"]
 
-    def oauth_e2e(self) -> None:
-        text = self.args.news_file.read_text(encoding="utf-8").strip()
-        for alias in ("INT-A1", "INT-A2", "INT-B1"):
-            token = self.oauth_token(alias)
-            headers = {"Authorization": f"Bearer {token}"}
-            self.reserve_attempt(alias)
-            headers["Idempotency-Key"] = self.state["attempts"][-1]["idempotency_key"]
-            response = self.gateway.post("/orders/publishNew", headers=headers,
-                                         json={"text": text, "validation_mode": "LIGHT"})
-            self.state["attempts"][-1]["result"] = f"http-{response.status_code}"
-            self.save()
-            if response.status_code != 202:
-                self.check(f"OAUTH-OWN-{alias}", False, f"create status={response.status_code}")
-            order_id = response.json().get("order_id")
-            if not order_id:
-                self.check(f"OAUTH-OWN-{alias}", False, "missing order ID")
-            self.state["orders"][alias] = order_id
-            self.save()
-            own = self.gateway.get(f"/orders/{order_id}", headers={"Authorization": f"Bearer {token}"})
-            self.check(f"OAUTH-OWN-{alias}", own.status_code == 200,
-                       f"create=202 own-read={own.status_code}")
 
-    def isolation(self) -> None:
-        for actor in ("INT-A1", "INT-A2", "INT-B1"):
-            token = self.oauth_token(actor)
-            headers = {"Authorization": f"Bearer {token}"}
-            for owner, order_id in self.state["orders"].items():
-                if owner == actor:
-                    continue
-                for suffix in ("", "/events"):
-                    result = self.gateway.get(f"/orders/{order_id}{suffix}", headers=headers)
-                    self.check(f"ISO-{actor}-{owner}{'-EVENTS' if suffix else ''}",
-                               result.status_code in (403, 404), f"status={result.status_code}")
-            listed = self.gateway.get("/orders/list", headers=headers)
-            leaked = any(other_id in listed.text for owner, other_id in self.state["orders"].items() if owner != actor)
-            self.check(f"ISO-LIST-{actor}", listed.status_code == 200 and not leaked,
-                       f"status={listed.status_code} foreign_order_present={leaked}")
-            admin = self.gateway.get("/admin/llm", headers=headers)
-            self.check(f"ADMIN-DENY-{actor}", admin.status_code in (401, 403, 404),
-                       f"status={admin.status_code}")
 
-    def security_negatives(self) -> None:
-        first = self.state["integrations"]["INT-A1"]["integration_id"]
-        second = self.state["integrations"]["INT-A2"]["integration_id"]
-        first_path = ROOT / "secrets/clients" / f"api-{first}.json"
-        second_path = ROOT / "secrets/clients" / f"api-{second}.json"
-        private_file(first_path)
-        private_file(second_path)
-        first_cred = json.loads(first_path.read_text())
-        second_cred = json.loads(second_path.read_text())
-        realm = self.kc_root.rsplit("/", 1)[-1]
-        swapped = self.kc.post(f"/realms/{realm}/protocol/openid-connect/token", data={
-            "grant_type": "client_credentials", "client_id": first_cred["client_id"],
-            "client_secret": second_cred["client_secret"]})
-        self.check("OAUTH-SWAPPED-SECRET", swapped.status_code in (400, 401),
-                   f"status={swapped.status_code}")
-        missing = self.gateway.get("/orders/list")
-        self.check("OAUTH-MISSING-TOKEN", missing.status_code in (401, 403),
-                   f"status={missing.status_code}")
-        invalid = self.gateway.get("/orders/list", headers={"Authorization": "Bearer invalid.invalid.invalid"})
-        self.check("OAUTH-INVALID-TOKEN", invalid.status_code in (401, 403),
-                   f"status={invalid.status_code}")
-        for alias in ("INT-A1", "INT-A2", "INT-B1"):
-            token = self.oauth_token(alias)
-            response = self.gateway.get("/orders/list?view_all=true",
-                                        headers={"Authorization": f"Bearer {token}"})
-            self.check(f"READ-ALL-DENY-{alias}", response.status_code == 403,
-                       f"status={response.status_code}")
 
-    def quota_replay(self) -> None:
-        alias = "INT-A1"
-        token = self.oauth_token(alias)
-        text = self.args.news_file.read_text(encoding="utf-8").strip()
-        original = next(row for row in self.state["attempts"] if row["alias"] == alias)
-        cases = (("QUOTA-REPLAY", original["idempotency_key"], text, 202),
-                 ("QUOTA-CONFLICT", original["idempotency_key"], text + " Alteración sintética.", 409),
-                 ("QUOTA-EXHAUST", str(uuid.uuid4()), text, 429))
-        for case, key, body, expected in cases:
-            provider = self.args.provider_mode
-            limit = self.args.max_real_attempts if provider == "real" else self.args.max_mock_attempts
-            used = sum(row["provider"] == provider for row in self.state["attempts"])
-            if used >= limit:
-                self.check(case, False, "write-attempt budget exhausted; no POST sent", blocked=True)
-                continue
-            self.reserve_attempt(alias)
-            self.state["attempts"][-1]["idempotency_key"] = key
-            self.save()
-            response = self.gateway.post("/orders/publishNew", headers={
-                "Authorization": f"Bearer {token}", "Idempotency-Key": key},
-                json={"text": body, "validation_mode": "LIGHT"})
-            self.state["attempts"][-1]["result"] = f"http-{response.status_code}"
-            if response.status_code == 202:
-                received = response.json().get("order_id")
-                if received and received != self.state["orders"][alias]:
-                    self.state["extra_orders"].append(received)
-            self.save()
-            same_order = (response.status_code != 202 or response.json().get("order_id") == self.state["orders"][alias])
-            self.check(case, response.status_code == expected and same_order,
-                       f"status={response.status_code} duplicate_order={not same_order}")
 
-    def quota_snapshots(self) -> None:
-        deadline = time.monotonic() + 300
-        for alias, order_id in self.state["orders"].items():
-            while True:
-                order = self.db[self.collection_names["orders"]].find_one({"order_id": order_id}, {"status": 1})
-                if order and order.get("status") in TERMINAL:
-                    break
-                if time.monotonic() > deadline:
-                    self.check(f"QUOTA-ORDER-{alias}", False, "order did not become terminal")
-                time.sleep(3)
-        for alias, row in self.state["users"].items():
-            user = self.lookup_user(row["username"])
-            quota = self.db["clients_quotas"].find_one({"client_id": f"user_{user['id']}"}) if user else None
-            consumed = (quota or {}).get("consumed", {}).get("news_generation")
-            reserved = (quota or {}).get("reserved", {}).get("news_generation")
-            self.check(f"QUOTA-HUMAN-{alias}", consumed == 1 and reserved == 0,
-                       f"consumed={consumed} reserved={reserved}")
-        for label, expected in (("A", 2), ("B", 1)):
-            org = self.db["s03_organizations"].find_one({"org_id": self.state["orgs"][label]}) or {}
-            consumed = org.get("consumed", {}).get("news_generation")
-            reserved = org.get("reserved", {}).get("news_generation")
-            self.check(f"QUOTA-ORG-{label}", consumed == expected and reserved == 0,
-                       f"consumed={consumed} reserved={reserved}")
-            for alias, row in self.state["integrations"].items():
-                if row["org_id"] != self.state["orgs"][label]:
-                    continue
-                quota = org.get("integrations", {}).get(row["integration_id"], {})
-                used = quota.get("consumed", {}).get("news_generation")
-                held = quota.get("reserved", {}).get("news_generation")
-                self.check(f"QUOTA-INT-{alias}", used == 1 and held == 0,
-                           f"consumed={used} reserved={held}")
 
-    def lifecycle(self) -> None:
-        alias = "INT-A1"
-        integration_id = self.state["integrations"][alias]["integration_id"]
-        path = ROOT / "secrets/clients" / f"api-{integration_id}.json"
-        old = json.loads(path.read_text())
-        prior_token = self.oauth_token(alias)
-        provision(self.args.context, "provision_s03_integration",
-                  ["--integration-id", integration_id, "--operation", "rotate"])
-        new = json.loads(path.read_text())
-        realm = self.kc_root.rsplit("/", 1)[-1]
-        old_auth = self.kc.post(f"/realms/{realm}/protocol/openid-connect/token", data={
-            "grant_type": "client_credentials", **old})
-        self.check("LIFE-ROTATE", old_auth.status_code in (400, 401) and old != new,
-                   f"old credential status={old_auth.status_code}")
-        self.oauth_token(alias)
-        provision(self.args.context, "provision_s03_integration",
-                  ["--integration-id", integration_id, "--operation", "suspend"])
-        order_id = self.state["orders"][alias]
-        denied = self.gateway.get(f"/orders/{order_id}",
-                                  headers={"Authorization": f"Bearer {prior_token}"})
-        self.check("LIFE-SUSPEND-JWT", denied.status_code in (401, 403),
-                   f"preissued token status={denied.status_code}")
-        new_auth = self.kc.post(f"/realms/{realm}/protocol/openid-connect/token", data={
-            "grant_type": "client_credentials", **new})
-        self.check("LIFE-SUSPEND-NEW", new_auth.status_code in (400, 401),
-                   f"new token status={new_auth.status_code}")
-        provision(self.args.context, "provision_s03_integration",
-                  ["--integration-id", integration_id, "--operation", "reactivate"])
-        self.oauth_token(alias)
-        self.check("LIFE-REACTIVATE", True, "new token accepted after reactivation")
 
     def lookup_user(self, username: str) -> dict | None:
         rows = keycloak_request(self.kc, "GET", f"{self.kc_root}/users", params={"username": username, "exact": "true"})
@@ -680,73 +426,7 @@ class Campaign:
             time.sleep(0.1)
         raise RuntimeError("Kind ingress port-forward timed out")
 
-    def browser_case(self, alias: str, password: str, forbidden: list[str],
-                     *, login_only: bool, frontend_url: str) -> dict:
-        case_dir = self.args.state_dir / f"browser-{alias.lower()}-{'read' if login_only else 'write'}"
-        private_dir(case_dir)
-        if any(case_dir.iterdir()):
-            raise RuntimeError("Browser artifact directory already exists; refusing to repeat login/write")
-        env = os.environ.copy()
-        env.update({
-            "ASSERMETRY_USERNAME": self.state["users"][alias]["username"],
-            "ASSERMETRY_PASSWORD": password,
-            "ASSERMETRY_URL": frontend_url,
-            "ASSERMETRY_CASE_FILE": str(ROOT / "tests/data/frontend-e2e/resources/cases/light.json"),
-            "ASSERMETRY_ARTIFACTS_DIR": str(case_dir),
-            "ASSERMETRY_RUN_ID": f"{self.args.campaign}-{alias.lower()}",
-            "ASSERMETRY_FORBIDDEN_ORDER_IDS": json.dumps(forbidden),
-            "ASSERMETRY_LOGIN_ONLY": "true" if login_only else "false",
-            "ASSERMETRY_SECURITY_MODE": "true",
-        })
-        if self.browser_proxy_url:
-            env["ASSERMETRY_PROXY_URL"] = self.browser_proxy_url
-        process = subprocess.run(["node", str(ROOT / "tests/frontend/e2e/ui-smoke-test.js")],
-                                 cwd=ROOT, env=env, text=True, capture_output=True,
-                                 timeout=420, check=False)
-        report_path = case_dir / "report.json"
-        if not report_path.is_file():
-            raise RuntimeError(f"Browser case {alias} produced no report; status={process.returncode}")
-        report = json.loads(report_path.read_text())
-        ids = report.get("createdResources", {}).get("orderIds", [])
-        if not login_only and not ids and not any(
-            item.get("name") == "Alta de una única noticia" for item in report.get("tests", [])):
-            self.state["attempts"][-1]["result"] = "not-sent"
-            self.save()
-        if ids and not login_only:
-            self.state["orders"][alias] = ids[0]
-            self.state["attempts"][-1]["result"] = f"browser-{report.get('status', 'UNKNOWN')}"
-            self.save()
-        if process.returncode or report.get("status") != "PASS":
-            raise RuntimeError(f"Browser case {alias} failed; see private browser report")
-        return report
 
-    def gui_e2e(self) -> None:
-        if self.args.environment == "kind":
-            frontend_url = self.start_kind_ingress()
-        else:
-            frontend_url = self.args.frontend_url or "https://assermetry.com/gui/"
-            host = urlsplit(frontend_url).hostname
-            if not host:
-                raise RuntimeError("Invalid Hetzner frontend URL")
-            bridge = BrowserBridge(host=host, cert=self.args.cert_file,
-                                   key=self.args.key_file, private_dir=self.args.state_dir)
-            self.stack.callback(bridge.close)
-            self.browser_proxy_url = bridge.url
-        passwords: dict[str, str] = {}
-        for alias in ("GUI-A1", "GUI-A2", "GUI-B1"):
-            passwords[alias] = self.prepare_browser_user(alias)
-        for alias in ("GUI-A1", "GUI-A2", "GUI-B1"):
-            self.reserve_attempt(alias)
-            report = self.browser_case(alias, passwords[alias], [], login_only=False,
-                                       frontend_url=frontend_url)
-            self.check(f"GUI-OWN-{alias}", bool(report["createdResources"]["orderIds"]),
-                       "OIDC login and own LIGHT order completed")
-        for alias in ("GUI-A1", "GUI-A2", "GUI-B1"):
-            forbidden = [order_id for owner, order_id in self.state["orders"].items() if owner != alias]
-            report = self.browser_case(alias, passwords[alias], forbidden, login_only=True,
-                                       frontend_url=frontend_url)
-            self.check(f"ISO-GUI-{alias}", report.get("status") == "PASS",
-                       f"foreign detail/events denied for {len(forbidden)} orders")
 
     def cleanup(self) -> None:
         self.state["phase"] = "cleaning"
@@ -881,69 +561,304 @@ class Campaign:
         self.save()
         self.check("CLEAN-EXACT", True, "Keycloak/Mongo/application records absent by exact IDs")
 
-    def execute(self) -> int:
-        private_dir(self.args.state_dir)
-        lock_path = self.args.state_dir / ".lock"
-        with lock_path.open("a+") as lock:
-            os.chmod(lock_path, 0o600)
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            self.load_state()
-            result = 0
+def load_admin_access() -> None:
+    """Keep the TEST process independent of administrative modules."""
+    from scripts.security.migrate_s03_owners import (
+        keycloak_admin_token, kubectl, mongo_uri, read_secret, start_port_forward,
+    )
+    from scripts.security.provision_s03_integration import MARKER
+    from scripts.security.reconcile_s03_keycloak import request as keycloak_request
+    globals().update({"keycloak_admin_token": keycloak_admin_token, "kubectl": kubectl,
+                      "mongo_uri": mongo_uri, "read_secret": read_secret,
+                      "start_port_forward": start_port_forward, "MARKER": MARKER,
+                      "keycloak_request": keycloak_request})
+
+
+def validate_phase_args(args: argparse.Namespace) -> None:
+    from scripts.security.s03_campaign_budget import HARD_LIMIT
+
+    if not SAFE_NAME.fullmatch(args.campaign):
+        raise ValueError("Invalid campaign ID")
+    if not 0 <= args.max_e2e_tests <= HARD_LIMIT:
+        raise ValueError(f"--max-e2e-tests must be between 0 and {HARD_LIMIT}")
+    if args.phase == "all" and args.environment != "kind":
+        raise ValueError("--phase all is only allowed in kind")
+    if args.phase in ("prepare", "cleanup", "all") and not args.context:
+        raise ValueError("Administrative phases require --context")
+    if args.phase == "test" and args.context:
+        raise ValueError("TEST does not accept a Kubernetes context")
+    if args.environment == "kind" and args.context and args.context != "kind-trust-news":
+        raise ValueError("kind requires kind-trust-news context")
+    if args.environment == "hetzner" and args.context == "kind-trust-news":
+        raise ValueError("Hetzner cannot use kind context")
+    if args.phase == "prepare" and args.apply and args.environment == "hetzner":
+        if not args.activate_command_file or not args.rollback_command_file:
+            raise ValueError("Hetzner PREPARE needs approved OAuth-on and OAuth-off commands")
+        private_file(args.activate_command_file)
+        private_file(args.rollback_command_file)
+    if args.phase == "cleanup" and args.apply and args.environment == "hetzner":
+        if not args.rollback_command_file:
+            raise ValueError("Hetzner CLEANUP needs the approved OAuth-off command")
+        private_file(args.rollback_command_file)
+    if args.phase in ("prepare", "cleanup", "all") and args.apply is False:
+        return
+    if args.phase == "test" and args.apply:
+        raise ValueError("TEST has no administrative --apply operation")
+
+
+def campaign_manifest(args: argparse.Namespace, admin: Campaign) -> dict:
+    code_hash = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    return {"schema": 1, "campaign_id": args.campaign, "environment": args.environment,
+            "created_at": admin.state["created_at"], "issuer_url": admin.issuer,
+            "frontend_url": args.frontend_url or ("https://assermetry.com/gui/" if args.environment == "hetzner"
+                                                 else "https://localhost:7443/gui/"),
+            "gateway_url": args.gateway_url or ("https://assermetry.com/backend" if args.environment == "hetzner"
+                                               else "https://localhost:7443/backend"),
+            "max_e2e_tests": args.max_e2e_tests,
+            "executor_sha256": code_hash}
+
+
+def export_accounts(args: argparse.Namespace, admin: Campaign) -> None:
+    accounts = {"schema": 1, "campaign_id": args.campaign, "environment": args.environment,
+                "gui": {}, "oauth": {}}
+    for alias, row in admin.state["users"].items():
+        password = admin.prepare_browser_user(alias)
+        accounts["gui"][alias] = {"username": row["username"], "password": password,
+                                   "org_id": row["org_id"], "news_generation_limit": 1}
+    for alias, row in admin.state["integrations"].items():
+        path = ROOT / "secrets/clients" / f"api-{row['integration_id']}.json"
+        private_file(path)
+        credentials = json.loads(path.read_text(encoding="utf-8"))
+        accounts["oauth"][alias] = {"client_id": credentials["client_id"],
+                                     "client_secret": credentials["client_secret"],
+                                     "org_id": row["org_id"], "news_generation_limit": 1}
+    write_json(args.accounts_file, accounts)
+    manifest = campaign_manifest(args, admin)
+    manifest["accounts_sha256"] = hashlib.sha256(args.accounts_file.read_bytes()).hexdigest()
+    write_json(args.manifest_file, manifest)
+
+
+def prepare(args: argparse.Namespace) -> None:
+    load_admin_access()
+    admin = Campaign(args)
+    try:
+        if args.admin_state_file.exists() or args.apply:
+            admin.load_state()
+        else:
+            admin.state = {"schema": 1, "campaign": args.campaign, "context": args.context,
+                           "environment": args.environment, "created_at": now(),
+                           "orgs": {}, "users": {}, "integrations": {}, "orders": {},
+                           "extra_orders": [], "attempts": [], "phase": "new"}
+        admin.preflight()
+        if not args.apply:
+            print(f"PREPARE_PLAN sha256={admin.plan_hash()} status=READY")
+            return
+        if admin.state.get("phase") != "new":
+            raise RuntimeError("PREPARE already started; run CLEANUP or inspect private journal")
+        runtime = kubectl(args.context, "get", "configmap", "s03-runtime", "-n", "apis", "-o", "json")
+        admin.state["original_flags"] = {key: (runtime.get("data") or {}).get(key)
+                                         for key in ("S03_ENABLED", "S03_INTEGRATIONS_ENABLED",
+                                                     "BLOCKCHAIN_ENABLED")}
+        admin.save()
+        admin.connect()
+        admin.create()
+        export_accounts(args, admin)
+        if args.environment == "hetzner":
+            if not args.activate_command_file:
+                raise RuntimeError("Approved OAuth-on command is required")
+            admin.deployment_command(args.activate_command_file)
+            runtime = kubectl(args.context, "get", "configmap", "s03-runtime", "-n", "apis", "-o", "json")
+            if (runtime.get("data") or {}).get("S03_INTEGRATIONS_ENABLED") != "true":
+                raise RuntimeError("OAuth-on rollout is not effective")
+        admin.state["phase"] = "prepared"
+        admin.save()
+        print(f"PREPARE_RESULT READY manifest={args.manifest_file} accounts={args.accounts_file} admin={args.admin_state_file}")
+    finally:
+        admin.stack.close()
+
+
+def external_test(args: argparse.Namespace) -> None:
+    from scripts.security.s03_campaign_public import PublicCampaign
+
+    runner = PublicCampaign(campaign_id=args.campaign, manifest_path=args.manifest_file,
+                            accounts_path=args.accounts_file, results_path=args.test_results_file,
+                            budget_path=args.state_dir / "e2e-budget.json", max_e2e_tests=args.max_e2e_tests,
+                            frontend_url=args.frontend_url, gateway_url=args.gateway_url,
+                            cert_file=args.cert_file, key_file=args.key_file, ca_file=args.ca_file,
+                            news_file=args.news_file, root=ROOT, resume=args.resume)
+    try:
+        result = runner.run()
+    except Exception:
+        runner.results["outcome"] = "NO-GO"
+        from scripts.security.s03_campaign_public import write_private
+        write_private(args.test_results_file, runner.results)
+        raise
+    print(f"TEST_RESULT {result['outcome']} results={args.test_results_file} budget={result['budget_reserved']}/{result['max_e2e_tests']}")
+
+
+def import_test_orders(args: argparse.Namespace, admin: Campaign) -> None:
+    if not args.test_results_file.exists():
+        return
+    private_file(args.test_results_file)
+    results = json.loads(args.test_results_file.read_text(encoding="utf-8"))
+    if results.get("schema") != 1 or results.get("campaign_id") != args.campaign:
+        raise RuntimeError("TEST results belong to a different campaign")
+    if args.accounts_file.exists():
+        private_file(args.accounts_file)
+        if results.get("accounts_sha256") != hashlib.sha256(args.accounts_file.read_bytes()).hexdigest():
+            raise RuntimeError("TEST used a different accounts file")
+    if results.get("environment") != args.environment or not isinstance(results.get("orders"), dict):
+        raise RuntimeError("TEST results have invalid environment or orders")
+    for alias, order_id in results["orders"].items():
+        if alias in admin.state["integrations"]:
+            owner = admin.state["integrations"][alias]
+            query = {"order_id": order_id, "integration_id": owner["integration_id"],
+                     "org_id": owner["org_id"]}
+        elif alias in admin.state["users"]:
+            owner = admin.state["users"][alias]
+            query = {"order_id": order_id, "created_by_username": owner["username"],
+                     "org_id": owner["org_id"]}
+        else:
+            raise RuntimeError("TEST order alias is not in the admin inventory")
+        if not admin.db[admin.collection_names["orders"]].find_one(query, {"_id": 1}):
+            raise RuntimeError("TEST order ownership cannot be verified")
+        admin.state["orders"][alias] = order_id
+        admin.save()
+    for row in results.get("extra_orders", []):
+        if not isinstance(row, dict) or set(row) != {"alias", "order_id"}:
+            raise RuntimeError("Invalid extra order record")
+        alias, order_id = row["alias"], row["order_id"]
+        if alias not in admin.state["integrations"]:
+            raise RuntimeError("Extra order owner is not a disposable integration")
+        owner = admin.state["integrations"][alias]
+        query = {"order_id": order_id, "integration_id": owner["integration_id"],
+                 "org_id": owner["org_id"]}
+        if not admin.db[admin.collection_names["orders"]].find_one(query, {"_id": 1}):
+            raise RuntimeError("Extra order ownership cannot be verified")
+        if order_id not in admin.state["extra_orders"]:
+            admin.state["extra_orders"].append(order_id)
+            admin.save()
+
+
+def reconcile_campaign_orders(admin: Campaign) -> None:
+    """Find only orders owned by the exact disposable principals in the journal."""
+    collection = admin.db[admin.collection_names["orders"]]
+    known = set(admin.state["orders"].values()) | set(admin.state.get("extra_orders", []))
+    principals = [({"integration_id": row["integration_id"], "org_id": row["org_id"]}, alias)
+                  for alias, row in admin.state["integrations"].items()]
+    principals.extend(({"created_by_username": row["username"], "org_id": row["org_id"]}, alias)
+                      for alias, row in admin.state["users"].items())
+    for selector, alias in principals:
+        for order in collection.find(selector, {"order_id": 1}):
+            order_id = order.get("order_id")
+            if not isinstance(order_id, str) or not order_id:
+                raise RuntimeError(f"Order for {alias} has no exact ID; cleanup paused")
+            if order_id not in known:
+                admin.state["extra_orders"].append(order_id)
+                known.add(order_id)
+                admin.save()
+
+
+def cleanup_phase(args: argparse.Namespace) -> None:
+    load_admin_access()
+    admin = Campaign(args)
+    failure = None
+    rollback_ok = args.environment == "kind"
+    try:
+        if not args.admin_state_file.exists():
+            raise RuntimeError("CLEANUP needs the incremental admin inventory")
+        admin.load_state()
+        if not args.apply:
+            print(f"CLEANUP_PLAN resources={len(admin.state['users']) + len(admin.state['integrations']) + len(admin.state['orgs'])}")
+            return
+        admin.preflight()
+        admin.connect()
+        if admin.state.get("phase") != "clean":
             try:
-                self.validate_args()
-                print(f"CAMPAIGN_PLAN sha256={self.plan_hash()} environment={self.args.environment}", flush=True)
-                if self.args.apply and self.args.environment == "hetzner" and not self.args.cleanup_only:
-                    self.deployment_command(self.args.activate_command_file)
-                self.preflight()
-                if not self.args.apply and not self.args.cleanup_only:
-                    self.check("PLAN", True, "read-only preflight; use --apply to create identities")
-                else:
-                    if not self.args.cleanup_only:
-                        self.perimeter()
-                    self.connect()
-                    if self.args.cleanup_only:
-                        self.cleanup()
-                    else:
-                        self.create()
-                        self.oauth_e2e()
-                        self.gui_e2e()
-                        self.quota_snapshots()
-                        self.quota_replay()
-                        self.security_negatives()
-                        self.isolation()
-                        self.lifecycle()
+                import_test_orders(args, admin)
             except Exception as exc:
-                self.report["error"] = type(exc).__name__
-                self.report["checks"].append({"id": "CAMPAIGN-EXECUTION", "status": "FAILED",
+                failure = f"TEST_IMPORT_{type(exc).__name__}"
+                admin.report["checks"].append({"id": "TEST-IMPORT", "status": "FAILED",
                                                "utc": now(), "detail": type(exc).__name__})
-                print(f"CAMPAIGN_ERROR {type(exc).__name__}: {str(exc)[:160]}", file=sys.stderr)
-                result = 1
-            finally:
-                if self.args.apply and not self.args.cleanup_only and self.state.get("phase") not in ("new", "clean"):
-                    try:
-                        if self.db is not None and self.kc is not None:
-                            self.cleanup()
-                    except Exception as exc:
-                        self.report["checks"].append({"id": "CLEAN-EXACT", "status": "FAILED",
-                                                       "utc": now(), "detail": type(exc).__name__})
-                        result = 1
-                if self.args.apply and self.args.environment == "hetzner":
-                    try:
-                        self.deployment_command(self.args.rollback_command_file)
-                        self.check("ROLLBACK-01", True, "approved OAuth-off command completed")
-                    except Exception as exc:
-                        self.report["checks"].append({"id": "ROLLBACK-01", "status": "FAILED",
-                                                       "utc": now(), "detail": type(exc).__name__})
-                        result = 1
-                self.stack.close()
-                self.finish_report()
-            return result
+            reconcile_campaign_orders(admin)
+        admin.cleanup()
+    except Exception as exc:
+        failure = type(exc).__name__
+        raise
+    finally:
+        if args.apply and args.environment == "hetzner" and args.rollback_command_file:
+            try:
+                admin.deployment_command(args.rollback_command_file)
+                runtime = kubectl(args.context, "get", "configmap", "s03-runtime", "-n", "apis", "-o", "json")
+                original = admin.state.get("original_flags") or {}
+                rollback_ok = all((runtime.get("data") or {}).get(key) == value for key, value in original.items())
+                rollback_ok = rollback_ok and original.get("S03_INTEGRATIONS_ENABLED") == "false"
+                if not rollback_ok:
+                    raise RuntimeError("OAuth-off state not observed after rollback")
+            except Exception:
+                admin.report["checks"].append({"id": "ROLLBACK-01", "status": "FAILED", "utc": now(),
+                                               "detail": "OAuth-off rollout failed"})
+        admin.stack.close()
+        if args.apply:
+            clean = admin.state.get("phase") == "clean"
+            status = "PASS" if clean and rollback_ok and failure is None else "FAILED"
+            write_json(args.state_dir / "cleanup-results.json", {"schema": 1, "campaign_id": args.campaign,
+                       "environment": args.environment, "finished_at": now(), "status": status,
+                       "cleanup_complete": clean, "rollback_verified": rollback_ok,
+                       "error_type": failure})
+            test_status = "NOT RUN"
+            e2e_reserved = None
+            if args.test_results_file.exists():
+                private_file(args.test_results_file)
+                result = json.loads(args.test_results_file.read_text(encoding="utf-8"))
+                if result.get("campaign_id") == args.campaign:
+                    test_status = result.get("outcome", "NOT RUN")
+                    e2e_reserved = result.get("budget_reserved")
+            write_json(args.state_dir / "final-report.json", {"schema": 1, "campaign_id": args.campaign,
+                       "environment": args.environment, "prepare_complete": bool(admin.state.get("orgs")),
+                       "test_status": test_status, "cleanup_status": status,
+                       "max_e2e_tests": args.max_e2e_tests, "e2e_reserved": e2e_reserved,
+                       "checks": admin.report["checks"], "finished_at": now()})
+            if status == "PASS":
+                args.accounts_file.unlink(missing_ok=True)
+    if not rollback_ok or failure:
+        raise RuntimeError("CLEANUP or rollback needs operator review; see cleanup-results.json")
 
 
 def main() -> int:
     args = parse_args()
-    campaign = Campaign(args)
-    return campaign.execute()
+    validate_phase_args(args)
+    if args.state_dir == Path.home() / ".s03-campaigns" / args.campaign:
+        parent = args.state_dir.parent
+        parent.mkdir(mode=0o700, exist_ok=True)
+        if parent.stat().st_mode & 0o077:
+            raise RuntimeError("Campaign parent directory must be private")
+    private_dir(args.state_dir)
+    lock_path = args.state_dir / ".lock"
+    with lock_path.open("a+") as lock:
+        os.chmod(lock_path, 0o600)
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if args.phase == "prepare":
+            prepare(args)
+        elif args.phase == "test":
+            external_test(args)
+        elif args.phase == "cleanup":
+            cleanup_phase(args)
+        else:
+            try:
+                prepare(args)
+                if args.apply:
+                    ingress = Campaign(args)
+                    try:
+                        if not args.frontend_url:
+                            args.frontend_url = ingress.start_kind_ingress()
+                        external_test(args)
+                    finally:
+                        ingress.stack.close()
+            finally:
+                if args.apply:
+                    cleanup_phase(args)
+    return 0
 
 
 if __name__ == "__main__":

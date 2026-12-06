@@ -6,44 +6,25 @@
 
 **Campaña pública propuesta (03-12-2026):** usar un segundo certificado cliente mTLS exclusivo para las pruebas a través de `assermetry.com`, tres usuarios GUI y tres integraciones OAuth desechables. No reutilizar las identidades históricas de kind. La campaña no se considera terminada hasta borrar las identidades y configuraciones de prueba y verificar su ausencia; la retirada lógica por sí sola no cumple este criterio.
 
-**Revisión de diseño (05-12-2026; pendiente de implementación):** esta campaña se ejecutará mediante un motor parametrizado y auditable desde la VM del portátil. Las secciones 1–10 definen el contrato objetivo; las secciones 11–12 conservan resultados históricos y no son evidencia de la nueva ejecución. El único paso manual propio de la campaña será generar el certificado cliente de Cloudflare y depositar su certificado y clave privada en el ejecutor. El motor deberá realizar las demás operaciones que tengan una interfaz automatizable, incluidas la limpieza y su segunda verificación. Si falta un permiso, una API, un despliegue aprobado o un prerrequisito, registrará `BLOCKED`, sin fingir `PASS` ni dejar la limpieza sin intentar.
+**Revisión de diseño (05-12-2026; refactorización en validación):** la campaña se divide en PREPARE y CLEANUP administrativos en la sesión Hetzner, y TEST público en la VM local. Las secciones 1–10 definen el contrato objetivo; las secciones 11–12 conservan resultados históricos y no son evidencia de la nueva ejecución. El operador proporciona el certificado cliente Cloudflare en la VM de TEST. Si falta un permiso, una API, un despliegue aprobado o un prerrequisito, registrar `BLOCKED`, sin fingir `PASS` ni omitir la limpieza.
 
 ### Contrato del ejecutor de campaña
 
-- Entrada: `--environment kind|hetzner`, contexto Kubernetes explícito, identificador único de campaña, manifiesto privado con alias/UUID/límites/acciones, límite de solicitudes y directorio privado de estado. Sin nombres, rutas de negocio, UUID ni reglas específicos de esta campaña codificados en el motor. Rechazar contexto y entorno incompatibles. `--plan` muestra operaciones, alcance, límites y hash sin escribir; `--apply --confirm-plan` ejecuta exactamente el plan revisado. `--resume` lee el diario persistente y jamás repite una escritura cuyo resultado sea incierto.
+- Entrada objetivo: `--phase prepare|test|cleanup|all`, `--environment kind|hetzner`, contexto Kubernetes solo administrativo, identificador único de campaña, límite de solicitudes y directorio privado. El modo sin `--apply` de PREPARE muestra el preflight; `--resume` conserva el presupuesto y no repite una escritura de resultado incierto. El ejecutor actual todavía conserva nombres de escenario en el código y requiere generalización antes del cierre de este contrato.
 - Secuencia común: preflight; alta mediante los motores S03 existentes; inventario exacto; autenticación de las seis identidades; pruebas E2E y matriz de denegaciones; cuotas; ciclo de vida; retirada y borrado exactos; segunda lectura independiente; informe final. Un fallo detiene nuevas escrituras de prueba, pero no omite la contención ni la limpieza. Si una reserva o trabajo sigue pendiente, se cierra el acceso de las identidades de prueba y se reanuda el borrado tras reconciliación verificable.
 - `kind`: ejecuta controles de aplicación y fallos/concurrencia con proveedores simulados, sin Cloudflare ni pruebas perimetrales. `hetzner`: añade pruebas por la ruta pública, pruebas públicas mTLS con certificado cliente y verificación de configuración/digests K3s. No sustituir la prueba pública con un túnel interno. Ambos modos comparten motor y catálogo de casos; el perfil determina los controles aplicables. El runner de Chrome existente requiere una adaptación reutilizable para presentar el certificado cliente en un perfil aislado al recorrer GUI/OIDC por Cloudflare; el ejecutor debe comprobarlo en el preflight y destruir el perfil al cerrar.
 - Límite **duro de 15 solicitudes E2E de creación/generación con proveedor real** para la campaña Hetzner completa, sumando reintentos, concurrencia, rechazos y ejecuciones reanudadas. Se reserva una plaza antes de cada envío y se registra aunque la respuesta sea ambigua. Las lecturas de aislamiento no consumen plaza, pero tienen una matriz finita. Seis plazas se destinan al recorrido propio de las seis identidades; las nueve restantes cubren, según presupuesto, agotamiento, idempotencia y autorización. Las solicitudes a proveedores simulados en kind tienen un límite independiente explícito en el manifiesto y no consumen presupuesto real. No se repite una escritura tras `202` o timeout sin reconciliar su `Idempotency-Key`/estado. El límite de 15 solicitudes es el único límite de consumo externo de la campaña; no se exige verificar importes monetarios.
 - Estado privado: IDs exactos Keycloak/Mongo, órdenes, reservas, contador de solicitudes, hashes de planes, rutas de credenciales, rutas locales de certificado/clave y estado de cada fase. Modo `0700` para directorios y `0600` para archivos; fuera de Git y de los artefactos publicados. Escrituras atómicas y bitácora recuperable. No guardar JWT, contraseñas ni claves en el informe. El informe y el estado privado son objetos distintos.
-- Distribución: el checkout de la VM que alberga kind ejecuta ambos modos. Incorporar el motor y sus ficheros versionados necesarios a la allowlist explícita de `scripts/ci/sync-operations-scripts.sh` para poder distribuir el mismo SHA a Hetzner mediante `sync-scripts`; esa copia no ejecuta la campaña ni transporta certificados, credenciales o estado privado. La ejecución efectiva y las conexiones a K3s/Cloudflare se originan en la VM del portátil.
+- Distribución: `sync-operations-scripts.sh` incluye el ejecutor y sus módulos versionados en la allowlist para Hetzner sin copiar certificados, credenciales ni estado privado. PREPARE/CLEANUP se ejecutan en la sesión administrativa de Hetzner; TEST se ejecuta en la VM local por la ruta pública, sin KUBECONFIG remoto.
 - Informe final `report.json` y `report.md`: cada control lleva ID, entorno, UTC, alias, ruta/acción, esperado, observado, `PASS`/`FAILED`/`BLOCKED`, evidencia redactada y motivo. `SKIPPED` exige una razón de no aplicabilidad: controles perimetrales en kind o fallos inducidos con proveedores reales en Hetzner, cuya cobertura se exige en kind. Separar pruebas de seguridad de comprobaciones funcionales auxiliares; un login o una orden terminada por sí solos no son aprobación de seguridad. Publicar también contador de solicitudes E2E, estado de limpieza, flag y certificado. Solo emitir `PASS` global si pasan aislamiento, cuotas, revocación, borde aplicable, rollback y borrado verificado en sus entornos previstos; cualquier `FAILED`/`BLOCKED` relevante deja `NO-GO`.
 
 ### Comandos del ejecutor
 
-La guía [run-s03-campaign.md](run-s03-campaign.md) detalla prerrequisitos, parámetros privados, informe y recuperación. Los comandos se lanzan **desde la VM del portátil** y usan un nombre nuevo por campaña. Primero ejecutar sin `--apply`, revisar `CAMPAIGN_PLAN sha256`, y repetir con `--apply --confirm-plan`:
+La guía [run-s03-campaign.md](run-s03-campaign.md) contiene los comandos de `--phase prepare|test|cleanup|all`, las transferencias SCP por el puerto 2222, los contratos JSON privados y la recuperación. En Hetzner, PREPARE y CLEANUP se ejecutan en la sesión administrativa remota; TEST se ejecuta desde la VM local y no necesita KUBECONFIG de Hetzner. `all` solo se admite en kind.
 
-```bash
-./.venv/bin/python -m scripts.security.run_s03_campaign \
-  --environment kind --context kind-trust-news --campaign s03-kind-aaaammdd-01 \
-  --state-dir secrets/campaigns/s03-kind-aaaammdd-01 \
-  --report-dir tests/data/frontend-e2e/artifacts/s03-kind-aaaammdd-01 \
-  --provider-mode real --max-real-attempts 9 --max-cost-usd 0.50
-```
+`--max-e2e-tests` admite de 0 a **15** por campaña. Durante la implementación y validación de esta refactorización rige además un máximo acumulado de **15 solicitudes E2E reales** entre todas las campañas y reejecuciones; el usuario confirmó que es un presupuesto nuevo, separado de campañas anteriores. Cualquier envío potencialmente facturable, incluso negativo, reintento o ambiguo, se cuenta antes de enviarlo. La validación de recuperación y de `all` usará 0 o simulaciones siempre que sea suficiente. Ningún ejemplo con 30 amplía este máximo.
 
-El ejemplo `kind` refleja la autorización concreta de 0,50 USD para la validación del 05-12-2026; no se convierte en presupuesto por defecto de campañas futuras. Para un proveedor simulado usar `--provider-mode mock --max-mock-attempts 30`. El programa comprueba el proveedor efectivo y no ejecuta `EDGE-*` en kind.
-
-```bash
-./.venv/bin/python -m scripts.security.run_s03_campaign \
-  --environment hetzner --context default --campaign s03-hetzner-aaaammdd-01 \
-  --state-dir secrets/campaigns/s03-hetzner-aaaammdd-01 \
-  --report-dir tests/data/frontend-e2e/artifacts/s03-hetzner-aaaammdd-01 \
-  --provider-mode real --max-real-attempts 15 --max-cost-usd '<LIMITE_APROBADO>' \
-  --cert-file 'secrets/pkis/<certificado>.pem' --key-file 'secrets/pkis/<clave>.pem' \
-  --activate-command-file 'secrets/campaigns/<oauth-on>.json' \
-  --rollback-command-file 'secrets/campaigns/<oauth-off>.json'
-```
-
-Los dos archivos de comandos contienen listas JSON de argumentos para los despliegues versionados ya aprobados; no contienen claves privadas ni ejecutan un shell. `--cleanup-only` con los mismos argumentos reanuda el borrado y la segunda verificación sin repetir pruebas E2E. La distribución versionada se hace con `scripts/ci/sync-operations-scripts.sh`, que incluye ejecutor, puente mTLS, runner Chrome y caso LIGHT, sin copiar `secrets/`.
+El código de fases está en validación local. No ejecutar PREPARE real en Hetzner hasta confirmar la ejecución distribuida y la limpieza en kind, revisar el candidato versionado ON/OFF y comprobar el SHA efectivo.
 
 ## 1. Objetivo y límites
 

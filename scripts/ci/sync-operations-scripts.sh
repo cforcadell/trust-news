@@ -72,6 +72,8 @@ sync_group scripts/security 0750 \
   scripts/security/provision_s03_integration.py \
   scripts/security/provision_s03_organization.py \
   scripts/security/run_s03_campaign.py \
+  scripts/security/s03_campaign_budget.py \
+  scripts/security/s03_campaign_public.py \
   scripts/security/s03_mtls_browser_proxy.py \
   scripts/security/manage_s03.py \
   scripts/security/inspect_s03.py \

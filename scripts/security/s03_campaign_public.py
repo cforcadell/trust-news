@@ -1,0 +1,308 @@
+"""Public-only S03 checks. This module has no Kubernetes or admin imports."""
+
+from __future__ import annotations
+
+import json
+import hashlib
+import os
+import subprocess
+from contextlib import ExitStack
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from scripts.security.s03_campaign_budget import load_budget, reserve, save_budget
+from scripts.security.s03_mtls_browser_proxy import BrowserBridge
+
+
+def utc() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def check_private(path: Path) -> None:
+    if path.is_symlink() or not path.is_file() or path.stat().st_mode & 0o077:
+        raise ValueError(f"Private campaign input is missing or has broad permissions: {path.name}")
+
+
+def write_private(path: Path, value: dict) -> None:
+    from scripts.security.s03_campaign_budget import save_budget
+
+    save_budget(path, value)
+
+
+class PublicCampaign:
+    def __init__(self, *, campaign_id: str, manifest_path: Path, accounts_path: Path,
+                 results_path: Path, budget_path: Path, max_e2e_tests: int,
+                 frontend_url: str | None, gateway_url: str | None,
+                 cert_file: Path | None, key_file: Path | None, ca_file: Path | None,
+                 news_file: Path, root: Path, resume: bool = False):
+        check_private(manifest_path)
+        check_private(accounts_path)
+        self.manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        self.accounts = json.loads(accounts_path.read_text(encoding="utf-8"))
+        if (self.manifest.get("schema") != 1 or self.accounts.get("schema") != 1
+                or self.manifest.get("campaign_id") != campaign_id
+                or self.accounts.get("campaign_id") != campaign_id
+                or self.manifest.get("environment") != self.accounts.get("environment")):
+            raise ValueError("Campaign exchange files are incompatible")
+        account_hash = hashlib.sha256(accounts_path.read_bytes()).hexdigest()
+        if self.manifest.get("accounts_sha256") != account_hash:
+            raise ValueError("Accounts file does not match PREPARE manifest")
+        if max_e2e_tests > self.manifest.get("max_e2e_tests", -1):
+            raise ValueError("TEST cannot raise PREPARE's E2E limit")
+        self.id = campaign_id
+        self.results_path = results_path
+        self.budget_path = budget_path
+        self.budget = load_budget(budget_path, campaign_id, max_e2e_tests)
+        self.root = root
+        self.news_file = news_file
+        self.frontend_url = frontend_url or self.manifest["frontend_url"]
+        self.gateway_url = gateway_url or self.manifest["gateway_url"]
+        self.issuer = self.manifest["issuer_url"]
+        self.cert = (cert_file, key_file) if cert_file and key_file else None
+        if self.manifest["environment"] == "hetzner" and not self.cert:
+            raise ValueError("Hetzner TEST requires the local mTLS certificate and key")
+        if self.cert:
+            check_private(cert_file)
+            check_private(key_file)
+        self.verify = str(ca_file) if ca_file else True
+        if ca_file:
+            check_private(ca_file)
+        if results_path.exists():
+            if not resume:
+                raise ValueError("TEST results already exist; use --resume after inspecting the journal")
+            check_private(results_path)
+            self.results = json.loads(results_path.read_text(encoding="utf-8"))
+            if self.results.get("campaign_id") != campaign_id or self.results.get("schema") != 1:
+                raise ValueError("Results belong to a different campaign")
+        else:
+            self.results = {"schema": 1, "campaign_id": campaign_id,
+                            "environment": self.manifest["environment"], "started_at": utc(),
+                            "accounts_sha256": account_hash,
+                            "checks": [], "orders": {}, "extra_orders": [], "attempts": [],
+                            "outcome": "NOT RUN"}
+        self.results["max_e2e_tests"] = self.budget["limit"]
+        self.results["budget_reserved"] = len(self.budget["reservations"])
+
+    def record(self, case: str, status: str, detail: str, *, order_id: str | None = None) -> None:
+        row = {"id": case, "status": status, "utc": utc(), "detail": detail}
+        if order_id:
+            row["order_id"] = order_id
+        self.results["checks"].append(row)
+        self.results["budget_reserved"] = len(self.budget["reservations"])
+        write_private(self.results_path, self.results)
+
+    def completed(self, case: str) -> bool:
+        return any(row["id"] == case for row in self.results["checks"])
+
+    def ambiguous(self, case: str) -> bool:
+        return any(row["case_id"] == case for row in self.budget["reservations"])
+
+    def token(self, client, alias: str) -> str:
+        account = self.accounts["oauth"][alias]
+        response = client.post(f"{self.issuer.rstrip('/')}/protocol/openid-connect/token",
+                               data={"grant_type": "client_credentials",
+                                     "client_id": account["client_id"],
+                                     "client_secret": account["client_secret"]})
+        if response.status_code != 200:
+            raise RuntimeError(f"Token request failed for {alias}: HTTP {response.status_code}")
+        return response.json()["access_token"]
+
+    def send_order(self, client, *, alias: str, token: str, case_id: str,
+                   text: str, request_id: str | None = None) -> tuple[int, str | None] | None:
+        if self.ambiguous(case_id):
+            self.record(case_id, "BLOCKED", "AMBIGUOUS_E2E_REQUEST; reconcile in CLEANUP")
+            return None
+        attempt = reserve(self.budget_path, self.budget, case_id)
+        if attempt is None:
+            self.record(case_id, "SKIPPED", "E2E_BUDGET_EXHAUSTED")
+            return None
+        if request_id:
+            attempt["request_id"] = request_id
+            save_budget(self.budget_path, self.budget)
+        self.results["attempts"].append({"case_id": case_id,
+                                         "request_id": attempt["request_id"]})
+        write_private(self.results_path, self.results)
+        response = client.post(self.gateway_url + "/orders/publishNew",
+                               headers={"Authorization": f"Bearer {token}",
+                                        "Idempotency-Key": attempt["request_id"]},
+                               json={"text": text, "validation_mode": "LIGHT"})
+        attempt["result"] = f"http-{response.status_code}"
+        save_budget(self.budget_path, self.budget)
+        order_id = response.json().get("order_id") if response.status_code == 202 else None
+        return response.status_code, order_id
+
+    def run_browser(self, alias: str, *, login_only: bool, forbidden: list[str], proxy: str | None,
+                    reservation: dict | None = None) -> dict:
+        account = self.accounts["gui"][alias]
+        artifacts = self.results_path.parent / "evidence" / f"{alias.lower()}-{'read' if login_only else 'write'}"
+        if artifacts.exists() and any(artifacts.iterdir()):
+            raise RuntimeError("Browser artifact directory already exists; refusing ambiguous replay")
+        artifacts.mkdir(mode=0o700, parents=True, exist_ok=True)
+        env = os.environ.copy()
+        env.update({"ASSERMETRY_USERNAME": account["username"],
+                    "ASSERMETRY_PASSWORD": account["password"],
+                    "ASSERMETRY_URL": self.frontend_url,
+                    "ASSERMETRY_CASE_FILE": str(self.root / "tests/data/frontend-e2e/resources/cases/light.json"),
+                    "ASSERMETRY_ARTIFACTS_DIR": str(artifacts),
+                    "ASSERMETRY_RUN_ID": f"{self.id}-{alias.lower()}",
+                    "ASSERMETRY_FORBIDDEN_ORDER_IDS": json.dumps(forbidden),
+                    "ASSERMETRY_LOGIN_ONLY": "true" if login_only else "false",
+                    "ASSERMETRY_SECURITY_MODE": "true"})
+        if proxy:
+            env["ASSERMETRY_PROXY_URL"] = proxy
+        process = subprocess.run(["node", str(self.root / "tests/frontend/e2e/ui-smoke-test.js")],
+                                 cwd=self.root, env=env, capture_output=True, timeout=420, check=False)
+        report_path = artifacts / "report.json"
+        if not report_path.is_file():
+            raise RuntimeError(f"Browser produced no report for {alias}; exit={process.returncode}")
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        self.record(f"GUI-LOGIN-{alias}", "PASS" if process.returncode == 0
+                    and report.get("status") == "PASS" else "FAIL", "Browser OIDC session")
+        orders = report.get("createdResources", {}).get("orderIds", [])
+        if reservation is not None:
+            reservation["result"] = "observed-order" if orders else "unknown"
+            save_budget(self.budget_path, self.budget)
+        if orders:
+            self.results["orders"][alias] = orders[0]
+            self.record(f"GUI-OWN-{alias}", "PASS" if process.returncode == 0
+                        and report.get("status") == "PASS" else "FAIL",
+                        "Browser own-order flow", order_id=orders[0])
+        elif not login_only:
+            self.record(f"GUI-OWN-{alias}", "FAIL", "Browser created no identifiable order")
+        return report
+
+    def run(self) -> dict:
+        import httpx
+
+        if self.results.get("finished_at"):
+            raise ValueError("TEST already finished; resume is for interrupted executions")
+        with ExitStack() as stack:
+            client = stack.enter_context(httpx.Client(timeout=35, verify=self.verify, cert=self.cert))
+            proxy = None
+            if self.manifest["environment"] == "hetzner":
+                host = urlsplit(self.frontend_url).hostname
+                bridge = BrowserBridge(host=host, cert=self.cert[0], key=self.cert[1],
+                                       private_dir=self.results_path.parent)
+                stack.callback(bridge.close)
+                proxy = bridge.url
+                for path in ("/gui/", "/backend/orders/list"):
+                    origin = f"{urlsplit(self.frontend_url).scheme}://{urlsplit(self.frontend_url).netloc}"
+                    without = httpx.get(origin + path, verify=self.verify, follow_redirects=False)
+                    with_cert = client.get(origin + path, follow_redirects=False)
+                    self.record(f"EDGE-{path}", "PASS" if without.status_code == 403
+                                and with_cert.status_code in (200, 302, 401) else "FAIL",
+                                f"without={without.status_code} with={with_cert.status_code}")
+            for alias in self.accounts["oauth"]:
+                if self.completed(f"OAUTH-OWN-{alias}"):
+                    continue
+                token = self.token(client, alias)
+                headers = {"Authorization": f"Bearer {token}"}
+                listing = client.get(self.gateway_url + "/orders/list", headers=headers)
+                self.record(f"OAUTH-LOGIN-{alias}", "PASS" if listing.status_code == 200 else "FAIL",
+                            f"list status={listing.status_code}")
+                admin = client.get(self.gateway_url + "/admin/llm", headers=headers)
+                self.record(f"ADMIN-DENY-{alias}", "PASS" if admin.status_code in (401, 403, 404) else "FAIL",
+                            f"status={admin.status_code}")
+                result = self.send_order(client, alias=alias, token=token,
+                                         case_id=f"OAUTH-OWN-{alias}",
+                                         text=self.news_file.read_text(encoding="utf-8").strip())
+                if result is None:
+                    continue
+                status, order_id = result
+                if order_id:
+                    self.results["orders"][alias] = order_id
+                self.record(f"OAUTH-OWN-{alias}", "PASS" if status == 202 and order_id else "FAIL",
+                            f"create status={status}", order_id=order_id)
+            missing = client.get(self.gateway_url + "/orders/list")
+            self.record("OAUTH-MISSING-TOKEN", "PASS" if missing.status_code in (401, 403) else "FAIL",
+                        f"status={missing.status_code}")
+            invalid = client.get(self.gateway_url + "/orders/list",
+                                 headers={"Authorization": "Bearer invalid.invalid.invalid"})
+            self.record("OAUTH-INVALID-TOKEN", "PASS" if invalid.status_code in (401, 403) else "FAIL",
+                        f"status={invalid.status_code}")
+            oauth_aliases = list(self.accounts["oauth"])
+            if len(oauth_aliases) >= 2:
+                first = self.accounts["oauth"][oauth_aliases[0]]
+                second = self.accounts["oauth"][oauth_aliases[1]]
+                swapped = client.post(f"{self.issuer.rstrip('/')}/protocol/openid-connect/token",
+                                      data={"grant_type": "client_credentials",
+                                            "client_id": first["client_id"],
+                                            "client_secret": second["client_secret"]})
+                self.record("OAUTH-SWAPPED-SECRET", "PASS" if swapped.status_code in (400, 401) else "FAIL",
+                            f"status={swapped.status_code}")
+            for alias in self.accounts["oauth"]:
+                token = self.token(client, alias)
+                denied = client.get(self.gateway_url + "/orders/list?view_all=true",
+                                    headers={"Authorization": f"Bearer {token}"})
+                self.record(f"READ-ALL-DENY-{alias}", "PASS" if denied.status_code == 403 else "FAIL",
+                            f"status={denied.status_code}")
+            for alias in self.accounts["gui"]:
+                if self.completed(f"GUI-OWN-{alias}"):
+                    continue
+                if self.ambiguous(f"GUI-OWN-{alias}"):
+                    self.record(f"GUI-OWN-{alias}", "BLOCKED", "AMBIGUOUS_E2E_REQUEST; reconcile in CLEANUP")
+                    continue
+                attempt = reserve(self.budget_path, self.budget, f"GUI-OWN-{alias}")
+                if attempt is None:
+                    self.record(f"GUI-OWN-{alias}", "SKIPPED", "E2E_BUDGET_EXHAUSTED")
+                else:
+                    self.run_browser(alias, login_only=False, forbidden=[], proxy=proxy, reservation=attempt)
+            if self.accounts["oauth"]:
+                first_alias = next(iter(self.accounts["oauth"]))
+                first_order = self.results["orders"].get(first_alias)
+                initial = next((row for row in self.results["attempts"]
+                                if row["case_id"] == f"OAUTH-OWN-{first_alias}"), None)
+                if first_order and initial:
+                    token = self.token(client, first_alias)
+                    original_text = self.news_file.read_text(encoding="utf-8").strip()
+                    scenarios = (("QUOTA-REPLAY", original_text, initial["request_id"], 202),
+                                 ("QUOTA-CONFLICT", original_text + " Alteración sintética.",
+                                  initial["request_id"], 409),
+                                 ("QUOTA-EXHAUST", original_text, None, 429))
+                    for case, body, request_id, expected in scenarios:
+                        if self.completed(case):
+                            continue
+                        result = self.send_order(client, alias=first_alias, token=token,
+                                                 case_id=case, text=body, request_id=request_id)
+                        if result is None:
+                            continue
+                        status, order_id = result
+                        if order_id and order_id != first_order:
+                            self.results["extra_orders"].append({"alias": first_alias,
+                                                                  "order_id": order_id})
+                        same = order_id == first_order if status == 202 else True
+                        self.record(case, "PASS" if status == expected and same else "FAIL",
+                                    f"status={status} same_original_order={same}")
+                else:
+                    for case in ("QUOTA-REPLAY", "QUOTA-CONFLICT", "QUOTA-EXHAUST"):
+                        if not self.completed(case):
+                            self.record(case, "SKIPPED", "NO_ORIGINAL_OAUTH_ORDER")
+            for alias in self.accounts["gui"]:
+                if self.completed(f"ISO-GUI-{alias}"):
+                    continue
+                forbidden = [order for owner, order in self.results["orders"].items() if owner != alias]
+                report = self.run_browser(alias, login_only=True, forbidden=forbidden, proxy=proxy)
+                self.record(f"ISO-GUI-{alias}",
+                            ("PASS" if report.get("status") == "PASS" else "FAIL") if forbidden else "SKIPPED",
+                            f"foreign orders checked={len(forbidden)}" if forbidden else "NO_FOREIGN_ORDER")
+            for alias in self.accounts["oauth"]:
+                token = self.token(client, alias)
+                if not any(owner != alias for owner in self.results["orders"]):
+                    self.record(f"ISO-{alias}", "SKIPPED", "NO_FOREIGN_ORDER")
+                for owner, order in self.results["orders"].items():
+                    if owner == alias:
+                        continue
+                    response = client.get(self.gateway_url + f"/orders/{order}",
+                                          headers={"Authorization": f"Bearer {token}"})
+                    self.record(f"ISO-{alias}-{owner}", "PASS" if response.status_code in (403, 404) else "FAIL",
+                                f"status={response.status_code}")
+            for case in ("LIFE-ROTATE", "LIFE-SUSPEND-JWT", "LIFE-REACTIVATE",
+                         "QUOTA-ADMIN-SNAPSHOT"):
+                if not self.completed(case):
+                    self.record(case, "BLOCKED", "Requires a prepared public scenario or administrative check")
+            self.results["finished_at"] = utc()
+            self.results["outcome"] = ("PASS" if all(row["status"] == "PASS" for row in self.results["checks"])
+                                       else "NO-GO")
+            write_private(self.results_path, self.results)
+            return self.results

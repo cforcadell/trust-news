@@ -27,6 +27,7 @@ from scripts.security.migrate_s03_owners import (
     validate_apply_request,
 )
 from scripts.security.reconcile_s03_keycloak import request as keycloak_request
+from scripts.security.s03_collections import collection_names
 
 GUI_CLIENT = "TrustNewsWeb"
 PROVISIONER_ATTRIBUTE = "trustnews_s03_gui_provisioner"
@@ -230,7 +231,8 @@ def build_delete_plan(*, context: str, issuer: str, username: str, user: dict | 
                       memberships: list[dict], quota_document: dict | None,
                       orders: list[dict], delete_orders: bool,
                       credentials_valid: bool = True,
-                      provenance: str | None = None) -> dict:
+                      provenance: str | None = None,
+                      collections: dict[str, str] | None = None) -> dict:
     state = "READY"
     subject = user.get("id") if user else None
     alias = f"user_{subject}" if subject else None
@@ -268,7 +270,7 @@ def build_delete_plan(*, context: str, issuer: str, username: str, user: dict | 
     plan = {"schema_version": 1, "operation": "delete", "context": context,
             "issuer": issuer, "username": username, "subject": subject,
             "org_id": org_id, "state": state, "delete_orders": delete_orders,
-            "provenance": provenance,
+            "provenance": provenance, "collections": collections,
             "orders": sorted((str(order.get("order_id")), str(order.get("status")))
                              for order in orders)}
     plan["plan_sha256"] = hashlib.sha256(json.dumps(plan, sort_keys=True,
@@ -428,13 +430,15 @@ def gui_orders(collection, subject: str) -> list[dict]:
 
 def delete_gui_user(args, *, database, client, root: str, issuer: str,
                     repo_root: Path, user: dict | None,
-                    memberships: list[dict], quota_document: dict | None) -> int:
+                    memberships: list[dict], quota_document: dict | None,
+                    collections: dict[str, str]) -> int:
     credentials_path = repo_root / "secrets/clients" / f"gui-{args.username}.json"
-    orders = gui_orders(database["orders"], user["id"]) if user else []
+    order_collection = database[collections["orders"]]
+    orders = gui_orders(order_collection, user["id"]) if user else []
     plan = build_delete_plan(
         context=args.context, issuer=issuer, username=args.username,
         user=user, memberships=memberships, quota_document=quota_document,
-        orders=orders, delete_orders=args.delete_orders,
+        orders=orders, delete_orders=args.delete_orders, collections=collections,
         provenance=(gui_provenance_kind(
             credentials_path, issuer=issuer, username=args.username,
             subject=user["id"],
@@ -452,16 +456,17 @@ def delete_gui_user(args, *, database, client, root: str, issuer: str,
     if keycloak_request(client, "GET", f"{root}/users/{subject}").get("enabled") is not False:
         raise RuntimeError("GUI principal could not be disabled")
     # Check once more after disabling, before deleting any order data.
-    current = gui_orders(database["orders"], subject)
+    current = gui_orders(order_collection, subject)
     if sorted(current, key=lambda row: str(row.get("order_id"))) != sorted(
             orders, key=lambda row: str(row.get("order_id"))):
         raise RuntimeError("GUI orders changed after account disable; review a new plan")
     for order_id in (row["order_id"] for row in orders):
         for name in ("events", "validations", "orders"):
-            database[name].delete_many({"order_id": order_id})
-            if database[name].count_documents({"order_id": order_id}):
+            target = database[collections[name]]
+            target.delete_many({"order_id": order_id})
+            if target.count_documents({"order_id": order_id}):
                 raise RuntimeError("GUI order data remains after deletion")
-    if database["orders"].count_documents({"client_id": f"user_{subject}"}):
+    if order_collection.count_documents({"client_id": f"user_{subject}"}):
         raise RuntimeError("New GUI order appeared during cleanup")
     delete_gui_identity(
         client, root, username=args.username, subject=subject, issuer=issuer,
@@ -667,10 +672,13 @@ def main() -> int:
                 quota_document = (quota_collection.find_one(
                     {"client_id": f"user_{user['id']}"}, {"_id": 0}) if user else None)
                 if args.operation == "delete":
+                    handler = kubectl(args.context, "get", "configmap", "news-handler-config",
+                                      "-n", "apis", "-o", "json")
+                    collections = collection_names(handler.get("data") or {})
                     return delete_gui_user(
                         args, database=database, client=client, root=root, issuer=issuer,
                         repo_root=repo_root, user=user, memberships=rows,
-                        quota_document=quota_document)
+                        quota_document=quota_document, collections=collections)
                 realm_state = keycloak_request(client, "GET", root)
                 if realm_state.get("registrationEmailAsUsername") is True:
                     raise RuntimeError("Realm uses email as username; this username policy cannot provision it")

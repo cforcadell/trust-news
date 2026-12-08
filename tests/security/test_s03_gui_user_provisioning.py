@@ -299,7 +299,8 @@ def test_delete_gui_identity_disables_and_verifies_exact_resources(monkeypatch, 
     assert not gui.gui_provenance_path(path).exists()
 
 
-def test_delete_gui_user_removes_only_terminal_owned_order_before_identity(monkeypatch, tmp_path):
+@pytest.mark.parametrize("order_collection_name", ["orders", "news"])
+def test_delete_gui_user_removes_only_terminal_owned_order_before_identity(monkeypatch, tmp_path, order_collection_name):
     gui.private_credentials_path(tmp_path, "synthetic_user", resume=False)
     user = managed_user(enabled=True)
     subject = user["id"]
@@ -313,10 +314,10 @@ def test_delete_gui_user_removes_only_terminal_owned_order_before_identity(monke
     class Collection:
         def __init__(self, name):
             self.name = name
-            self.rows = [order] if name == "orders" else []
+            self.rows = [order] if name == order_collection_name else []
 
         def find(self, filt, _projection):
-            assert self.name == "orders" and filt == {"client_id": f"user_{subject}"}
+            assert self.name == order_collection_name and filt == {"client_id": f"user_{subject}"}
             return list(self.rows)
 
         def delete_many(self, filt):
@@ -329,13 +330,14 @@ def test_delete_gui_user_removes_only_terminal_owned_order_before_identity(monke
                 return sum(row.get("order_id") == filt["order_id"] for row in self.rows)
             return len(self.rows)
 
-    database = {name: Collection(name) for name in ("orders", "events", "validations")}
+    database = {name: Collection(name) for name in (order_collection_name, "events", "validations")}
+    collections = {"orders": order_collection_name, "events": "events", "validations": "validations"}
     database["s03_memberships"] = object()
     database["clients_quotas"] = object()
     plan = gui.build_delete_plan(context="kind-trust-news", issuer=ISSUER,
         username="synthetic_user", user=user, memberships=[membership],
         quota_document={"client_id": f"user_{subject}"}, orders=[order],
-        delete_orders=True)
+        delete_orders=True, collections=collections)
     args = SimpleNamespace(context="kind-trust-news", username="synthetic_user",
                            delete_orders=True, apply=True, confirm_plan=plan["plan_sha256"])
 
@@ -350,5 +352,11 @@ def test_delete_gui_user_removes_only_terminal_owned_order_before_identity(monke
     assert gui.delete_gui_user(args, database=database, client=object(),
         root="/admin/realms/TrustNews", issuer=ISSUER, repo_root=tmp_path,
         user=user, memberships=[membership],
-        quota_document={"client_id": f"user_{subject}"}) == 0
-    assert events == ["disable", "events", "validations", "orders", "identity"]
+        quota_document={"client_id": f"user_{subject}"}, collections=collections) == 0
+    assert events == ["disable", "events", "validations", order_collection_name, "identity"]
+
+
+def test_order_collection_names_follow_effective_handler_config():
+    assert gui.collection_names({"MONGO_COLLECTION": "news"})["orders"] == "news"
+    with pytest.raises(RuntimeError, match="distinct"):
+        gui.collection_names({"MONGO_COLLECTION": "events"})

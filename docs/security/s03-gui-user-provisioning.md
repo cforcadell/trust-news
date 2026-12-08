@@ -210,7 +210,10 @@ dry-run, sin reintentar la creación.
   --apply --confirm-context default --confirm-plan '<SHA256 revisado>'
 ```
 
-El motor deshabilita primero al usuario y vuelve a comprobar las órdenes. Si
+El motor lee de `apis/news-handler-config` los nombres efectivos de las
+colecciones de órdenes, eventos y validaciones, y los incluye en el hash del
+plan. Así consulta la misma colección que News Handler (por ejemplo, `news`)
+en kind y Hetzner. Deshabilita primero al usuario y vuelve a comprobar las órdenes. Si
 se autorizó `--delete-orders`, elimina por ID exacto sus registros de MongoDB
 `orders`, `events` y `validations`; después elimina membresía, cuota, usuario
 Keycloak, el archivo privado de contraseña si aún existe y el registro de

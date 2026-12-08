@@ -69,6 +69,7 @@ sync_group scripts/security 0750 \
   scripts/security/check_s03_configured_secrets.sh \
   scripts/security/migrate_s03_owners.py \
   scripts/security/provision_s03_gui_user.py \
+  scripts/security/s03_collections.py \
   scripts/security/provision_s03_integration.py \
   scripts/security/provision_s03_organization.py \
   scripts/security/run_s03_campaign.py \

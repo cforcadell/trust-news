@@ -293,13 +293,8 @@ class Campaign:
                    f"configured provider={effective_provider} requested={args.provider_mode}")
         handler = kubectl(args.context, "get", "configmap", "news-handler-config", "-n", "apis", "-o", "json")
         handler_data = handler.get("data") or {}
-        for key, setting, fallback in (("orders", "MONGO_COLLECTION", "orders"),
-                                       ("events", "MONGO_EVENTS_COLLECTION", "events"),
-                                       ("validations", "MONGO_VALIDATIONS_COLLECTION", "validations")):
-            name = handler_data.get(setting, fallback)
-            if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,62}", name):
-                raise RuntimeError(f"Invalid collection name for {key}")
-            self.collection_names[key] = name
+        from scripts.security.s03_collections import collection_names
+        self.collection_names.update(collection_names(handler_data))
         self.check("SETUP-COLLECTIONS", True, "MongoDB collection names read from effective ConfigMap")
         budget = self.state.get("max_e2e_tests", args.max_e2e_tests)
         self.check("SETUP-BUDGET", 0 <= budget <= 15,

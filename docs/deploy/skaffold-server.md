@@ -427,6 +427,8 @@ The discovery should continue to publish:
 https://assermetry.com/auth/realms/TrustNews
 ```
 
+https://assermetry.com/auth/admin/master/console/
+
 Para diagnosticar un servicio interno sin publicarlo, abrir un túnel temporal desde el equipo del operador. Sustituir namespace, servicio y puertos según el caso; el HTTP directo omite Traefik y Cloudflare:
 
 ```bash

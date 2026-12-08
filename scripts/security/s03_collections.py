@@ -5,10 +5,10 @@ import re
 
 def collection_names(handler_data: dict) -> dict[str, str]:
     result = {}
-    for key, setting, fallback in (("orders", "MONGO_COLLECTION", "orders"),
-                                   ("events", "MONGO_EVENTS_COLLECTION", "events"),
-                                   ("validations", "MONGO_VALIDATIONS_COLLECTION", "validations")):
-        name = handler_data.get(setting, fallback)
+    for key, setting in (("orders", "MONGO_COLLECTION"),
+                         ("events", "MONGO_EVENTS_COLLECTION"),
+                         ("validations", "MONGO_VALIDATIONS_COLLECTION")):
+        name = handler_data.get(setting)
         if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,62}", name):
             raise RuntimeError(f"Invalid collection name for {key}")
         result[key] = name

@@ -18,6 +18,26 @@ def load_handler():
     return module
 
 
+def test_news_listing_uses_configured_order_collection():
+    module = load_handler()
+    observed = []
+
+    class Cursor:
+        async def to_list(self, *, length):
+            assert length == 1000
+            return []
+
+    class Collection:
+        def find(self, query, projection):
+            observed.append((query, projection))
+            return Cursor()
+
+    module.orders_collection = Collection()
+    module.db = SimpleNamespace(news=object())
+    assert asyncio.run(module.list_news(client_id="owner", admin=False)) == []
+    assert observed[0][0] == {"client_id": "owner"}
+
+
 class Orders:
     def __init__(self, order):
         self.order = copy.deepcopy(order)

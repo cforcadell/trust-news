@@ -214,7 +214,7 @@ class Campaign:
         self.gateway = None
         self.gateway_url = ""
         self.issuer = ""
-        self.collection_names = {"orders": "orders", "events": "events", "validations": "validations"}
+        self.collection_names = {}
 
     def plan_hash(self) -> str:
         args = self.args

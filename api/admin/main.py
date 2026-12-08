@@ -204,7 +204,7 @@ async def get_validator_type_weights_document() -> dict:
 
 async def resolve_client_id(order_id: str = None, post_id: str = None) -> str:
     """
-    Busca el client_id en la colección de órdenes (orders).
+    Busca el client_id en la colección de órdenes configurada.
     Prioriza la búsqueda por order_id. Si no, usa postId.
     Intenta múltiples formatos de postId (string, int).
     """

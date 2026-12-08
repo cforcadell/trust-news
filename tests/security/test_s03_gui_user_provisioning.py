@@ -357,6 +357,11 @@ def test_delete_gui_user_removes_only_terminal_owned_order_before_identity(monke
 
 
 def test_order_collection_names_follow_effective_handler_config():
-    assert gui.collection_names({"MONGO_COLLECTION": "news"})["orders"] == "news"
+    configured = {"MONGO_COLLECTION": "news", "MONGO_EVENTS_COLLECTION": "events",
+                  "MONGO_VALIDATIONS_COLLECTION": "validations"}
+    assert gui.collection_names(configured)["orders"] == "news"
+    with pytest.raises(RuntimeError, match="Invalid collection name for orders"):
+        gui.collection_names({"MONGO_EVENTS_COLLECTION": "events",
+                              "MONGO_VALIDATIONS_COLLECTION": "validations"})
     with pytest.raises(RuntimeError, match="distinct"):
-        gui.collection_names({"MONGO_COLLECTION": "events"})
+        gui.collection_names({**configured, "MONGO_COLLECTION": "events"})

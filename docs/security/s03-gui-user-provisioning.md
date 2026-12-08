@@ -7,7 +7,12 @@ ni modifica clientes Keycloak. No concede roles administrativos.
 
 El motor crea el usuario deshabilitado en Keycloak, le asigna una contraseña temporal con
 `UPDATE_PASSWORD`, crea su membresía S03 y su cuota de aplicación con la clave `user_<sub>` y solo
-entonces habilita el usuario. La alta comprende la identidad y credenciales iniciales,
+entonces habilita el usuario.
+Las altas nuevas quedan marcadas en Keycloak para que la baja individual pueda
+comprobar su procedencia sin conservar la contraseña temporal. La baja usa el
+mismo módulo con `--operation delete`, plan de solo lectura y hash revisado.
+
+La alta comprende la identidad y credenciales iniciales,
 la membresía/organización y el registro de cuota; no debe considerarse completa si
 cualquiera de estos pasos falla. En el dry-run se deben indicar límites explícitos
 para `news_generation` y `blockchain_validation`; ambos forman parte del hash
@@ -167,6 +172,45 @@ la otra. Registrar el código y el cuerpo sin tokens ni secretos. Una respuesta
 consultas cruzadas; no sustituye las demás pruebas de borde ni la aceptación
 integral. Devolver el maintenance lock al estado operativo acordado al terminar
 la ventana.
+
+### Baja individual verificada (kind y Hetzner)
+
+El menú **Web users → Delete managed user** usa el mismo motor que la CLI. Pide
+el username exacto y si deben borrarse sus órdenes terminales. La campaña S03
+reutiliza la eliminación de identidad; su diario aporta la procedencia de
+cuentas de campañas anteriores que no tienen marca.
+
+Mantener el lock de mantenimiento activo durante la baja. Usar `default` en
+Hetzner o `kind-trust-news` en kind; en ambos casos el contexto se pasa
+explícitamente. Desde `~/trust-news` en Hetzner, o la raíz del checkout en kind:
+
+```bash
+"$HOME/trust-news-ops-venv/bin/python" -m scripts.security.provision_s03_gui_user \
+  --context default --username usuario_de_prueba --operation delete --delete-orders
+```
+
+En kind, sustituir el Python por el entorno local con `httpx` y `pymongo` y
+`default` por `kind-trust-news`. Omitir `--delete-orders` si la cuenta solo se
+usó para login y lecturas. El dry-run muestra estado `READY`, número de órdenes
+terminales y `plan_sha256`; no imprime `sub`, UUID interno ni datos de órdenes.
+Si aparecen órdenes y falta `--delete-orders`, el plan se bloquea. También se
+bloquea si alguna orden aún está activa: esperar su estado final y repetir el
+dry-run, sin reintentar la creación.
+
+```bash
+"$HOME/trust-news-ops-venv/bin/python" -m scripts.security.provision_s03_gui_user \
+  --context default --username usuario_de_prueba --operation delete --delete-orders \
+  --apply --confirm-context default --confirm-plan '<SHA256 revisado>'
+```
+
+El motor deshabilita primero al usuario y vuelve a comprobar las órdenes. Si
+se autorizó `--delete-orders`, elimina por ID exacto sus registros de MongoDB
+`orders`, `events` y `validations`; después elimina membresía, cuota, usuario
+Keycloak y el archivo privado de contraseña si aún existe. Comprueba ausencia
+antes de comunicar `s03_gui_delete=APPLIED`. Un fallo intermedio deja la cuenta
+deshabilitada y requiere un nuevo dry-run para reanudar; no se reutiliza el
+hash anterior. Los mensajes Kafka, logs y objetos externos siguen su propia
+retención y no forman parte de esta baja de identidad y órdenes MongoDB.
 
 ## Registro Hetzner/K3s — 2026-11-15
 

@@ -449,6 +449,8 @@ class Campaign:
         return password
 
     def cleanup(self) -> None:
+        from scripts.security.provision_s03_gui_user import delete_gui_identity
+
         self.state["phase"] = "cleaning"
         self.save()
         for attempt in self.state["attempts"]:
@@ -518,29 +520,23 @@ class Campaign:
                     raise RuntimeError("Test order still active; cleanup is resumable after terminal state")
                 time.sleep(3)
         for alias, row in self.state["users"].items():
-            user = self.lookup_user(row["username"])
             subject = row.get("subject")
+            user = self.lookup_user(row["username"])
             if not row.get("confirmed") or not subject:
                 if user:
                     raise RuntimeError("Unconfirmed GUI principal exists; refusing deletion")
                 continue
             if user and user["id"] != subject:
                 raise RuntimeError("GUI principal subject changed; refusing deletion")
-            quota_state = self.db["clients_quotas"].find_one({"client_id": f"user_{subject}"}) or {}
-            if any((quota_state.get("reserved") or {}).values()):
-                raise RuntimeError("Human quota reservation pending; cleanup paused")
-            self.db["s03_memberships"].delete_many({"issuer": self.issuer, "subject": subject,
-                                                     "org_id": row["org_id"]})
-            self.db["clients_quotas"].delete_one({"client_id": f"user_{subject}"})
-            if (self.db["s03_memberships"].count_documents({"issuer": self.issuer, "subject": subject,
-                                                            "org_id": row["org_id"]})
-                    or self.db["clients_quotas"].count_documents({"client_id": f"user_{subject}"})):
-                raise RuntimeError("GUI Mongo records remain after deletion")
             if user:
-                keycloak_request(self.kc, "DELETE", f"{self.kc_root}/users/{subject}")
-            (ROOT / "secrets/clients" / f"gui-{row['username']}.json").unlink(missing_ok=True)
-            if self.lookup_user(row["username"]):
-                raise RuntimeError("Keycloak user deletion not verified")
+                delete_gui_identity(
+                    self.kc, self.kc_root, username=row["username"], subject=subject,
+                    issuer=self.issuer, org_id=row["org_id"],
+                    membership_collection=self.db["s03_memberships"],
+                    quota_collection=self.db["clients_quotas"],
+                    credentials_path=ROOT / "secrets/clients" / f"gui-{row['username']}.json",
+                    campaign_subject=subject,
+                )
         for alias, row in self.state["integrations"].items():
             integration_id = row["integration_id"]
             org_state = self.db["s03_organizations"].find_one({"org_id": row["org_id"]}) or {}

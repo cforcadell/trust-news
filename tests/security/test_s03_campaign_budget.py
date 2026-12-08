@@ -103,6 +103,8 @@ def test_both_environments_use_the_same_phase_contract(tmp_path):
     args.environment = "kind"
     args.context = "kind-trust-news"
     args.frontend_url = "https://localhost:7443/gui/"
+    validate_phase_args(args)
+    args.frontend_url = "ftp://localhost:7443/gui/"
     with pytest.raises(ValueError, match="reachable from TEST"):
         validate_phase_args(args)
 

@@ -215,7 +215,8 @@ colecciones de órdenes, eventos y validaciones, y los incluye en el hash del
 plan. Así consulta la misma colección que News Handler (por ejemplo, `news`)
 en kind y Hetzner. Deshabilita primero al usuario y vuelve a comprobar las órdenes. Si
 se autorizó `--delete-orders`, elimina por ID exacto sus registros de MongoDB
-`orders`, `events` y `validations`; después elimina membresía, cuota, usuario
+en las colecciones de órdenes, eventos y validaciones configuradas (por ejemplo,
+`news`, `events` y `validations`); después elimina membresía, cuota, usuario
 Keycloak, el archivo privado de contraseña si aún existe y el registro de
 procedencia. Comprueba ausencia
 antes de comunicar `s03_gui_delete=APPLIED`. Un fallo intermedio deja la cuenta

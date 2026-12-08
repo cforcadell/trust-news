@@ -147,9 +147,11 @@ def test_provision_enables_user_only_after_membership(monkeypatch, tmp_path):
         ("PUT", f"/admin/realms/TrustNews/users/{subject}"))
     assert all(not (method == "POST" and "/clients" in path) for method, path in events)
     assert credential_path.exists()
-    assert user_updates[0]["enabled"] is False
-    assert user_updates[0]["attributes"][gui.PROVISIONER_ATTRIBUTE] == [gui.PROVISIONER_VALUE]
-    assert user_updates[1] == {"enabled": True}
+    assert user_updates == [{"enabled": True}]
+    assert gui.gui_provenance_kind(
+        credential_path, issuer=ISSUER, username="synthetic_user",
+        subject=subject, org_id=gui.application_org_id("synthetic_user"),
+        disabled=False) == "journal"
 
 
 def test_privileged_realm_role_blocks_before_membership_or_password(monkeypatch, tmp_path):
@@ -201,9 +203,52 @@ def test_gui_credentials_file_must_belong_to_exact_user(tmp_path):
     assert not gui.gui_credentials_file_valid(path, "synthetic_user", "subject-b")
 
 
-def test_delete_gui_identity_disables_and_verifies_exact_resources(monkeypatch, tmp_path):
+@pytest.mark.parametrize("context", ["kind-trust-news", "default"])
+def test_disabled_partial_run_uses_private_credentials_to_recover(context, tmp_path):
+    user = {**managed_user(), "attributes": {}}
+    org_id = str(uuid.uuid4())
+    membership = {"issuer": ISSUER, "subject": user["id"], "org_id": org_id,
+                  "active": True, "legacy_client_ids": ["user_subject-a"]}
+    path = gui.private_credentials_path(tmp_path, "synthetic_user", resume=False)
+    gui.write_credentials(path, "synthetic_user", "temporary-test-password", "user_subject-a")
+    kind = gui.gui_provenance_kind(path, issuer=ISSUER, username="synthetic_user",
+                                   subject=user["id"], org_id=org_id, disabled=True)
+    assert kind == "legacy_credentials"
+    plan = gui.build_plan(context=context, issuer=ISSUER, username="synthetic_user",
+                          email=None, user=user, memberships=[membership], web_ready=True,
+                          provenance=kind)
+    assert plan["state"] == "RESUME_DISABLED"
+    delete = gui.build_delete_plan(context=context, issuer=ISSUER,
+                                   username="synthetic_user", user=user,
+                                   memberships=[membership], quota_document=None,
+                                   orders=[], delete_orders=False, provenance=kind)
+    assert delete["state"] == "READY"
+    assert gui.build_delete_plan(context=context, issuer=ISSUER,
+                                 username="synthetic_user", user=user,
+                                 memberships=[membership], quota_document=None,
+                                 orders=[], delete_orders=False)["state"] == "BLOCKED_UNMANAGED"
+    gui.write_gui_provenance(path, issuer=ISSUER, username="synthetic_user",
+                              subject=user["id"], org_id=org_id)
+    assert gui.gui_provenance_kind(path, issuer=ISSUER, username="synthetic_user",
+                                   subject=user["id"], org_id=org_id,
+                                   disabled=False) == "journal"
+    assert gui.gui_provenance_kind(path, issuer=ISSUER, username="synthetic_user",
+                                   subject=user["id"], org_id=str(uuid.uuid4()),
+                                   disabled=False) is None
+    assert gui.build_delete_plan(context=context, issuer=ISSUER,
+                                 username="synthetic_user",
+                                 user={**user, "enabled": True},
+                                 memberships=[membership], quota_document=None,
+                                 orders=[], delete_orders=False,
+                                 provenance="legacy_credentials")["state"] == "BLOCKED_UNMANAGED"
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_delete_gui_identity_disables_and_verifies_exact_resources(monkeypatch, tmp_path, legacy):
     events = []
-    user = managed_user(enabled=True)
+    user = managed_user(enabled=not legacy)
+    if legacy:
+        user["attributes"] = {}
     subject = user["id"]
     org_id = str(uuid.uuid4())
     membership = {"issuer": ISSUER, "subject": subject, "org_id": org_id,
@@ -249,10 +294,13 @@ def test_delete_gui_identity_disables_and_verifies_exact_resources(monkeypatch, 
                             subject=subject, issuer=ISSUER, org_id=org_id,
                             membership_collection=Membership(), quota_collection=Quota(),
                             credentials_path=path)
-    assert events == ["disable", "membership", "quota", "delete-user"]
+    assert events == (["membership", "quota", "delete-user"] if legacy else
+                      ["disable", "membership", "quota", "delete-user"])
+    assert not gui.gui_provenance_path(path).exists()
 
 
 def test_delete_gui_user_removes_only_terminal_owned_order_before_identity(monkeypatch, tmp_path):
+    gui.private_credentials_path(tmp_path, "synthetic_user", resume=False)
     user = managed_user(enabled=True)
     subject = user["id"]
     org_id = str(uuid.uuid4())

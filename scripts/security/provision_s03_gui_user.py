@@ -127,6 +127,7 @@ def application_org_id(username: str) -> str:
 def build_plan(*, context: str, issuer: str, username: str, email: str | None,
                user: dict | None, memberships: list[dict], web_ready: bool,
                resume_unmarked_disabled: bool = False,
+               provenance: str | None = None,
                quota_limits: dict[str, int] | None = None,
                quota_document: dict | None = None,
                org_id: str | None = None) -> dict:
@@ -172,7 +173,12 @@ def build_plan(*, context: str, issuer: str, username: str, email: str | None,
                         state = "ALREADY_CONFIGURED"
                 elif user.get("enabled") is not False:
                     state = "BLOCKED_EXISTING_USER"
-                elif memberships or marker == [PROVISIONER_VALUE]:
+                elif memberships and (provenance in {"journal", "legacy_credentials"}
+                                      or marker == [PROVISIONER_VALUE]):
+                    state = "RESUME_DISABLED"
+                elif memberships:
+                    state = "BLOCKED_UNMANAGED"
+                elif provenance == "journal" or marker == [PROVISIONER_VALUE]:
                     state = "RESUME_DISABLED"
                 elif (resume_unmarked_disabled
                       and "UPDATE_PASSWORD" in (user.get("requiredActions") or [])):
@@ -196,6 +202,7 @@ def build_plan(*, context: str, issuer: str, username: str, email: str | None,
         "org_id": effective_org_id,
         "membership_count": len(memberships),
         "resume_unmarked_disabled": resume_unmarked_disabled,
+        "provenance": provenance,
         "quota_limits": quota_limits,
         "quota_matches": quota_matches,
     }
@@ -222,15 +229,18 @@ def print_plan(plan: dict) -> None:
 def build_delete_plan(*, context: str, issuer: str, username: str, user: dict | None,
                       memberships: list[dict], quota_document: dict | None,
                       orders: list[dict], delete_orders: bool,
-                      credentials_valid: bool = True) -> dict:
+                      credentials_valid: bool = True,
+                      provenance: str | None = None) -> dict:
     state = "READY"
     subject = user.get("id") if user else None
     alias = f"user_{subject}" if subject else None
     org_id = memberships[0].get("org_id") if len(memberships) == 1 else None
     if user is None:
         state = "ABSENT" if not memberships and quota_document is None and not orders else "BLOCKED_ORPHAN"
-    elif (user.get("username") != username
-          or (user.get("attributes") or {}).get(PROVISIONER_ATTRIBUTE) != [PROVISIONER_VALUE]):
+    elif (user.get("username") != username or not (
+            provenance == "journal"
+            or (provenance == "legacy_credentials" and user.get("enabled") is False)
+            or (user.get("attributes") or {}).get(PROVISIONER_ATTRIBUTE) == [PROVISIONER_VALUE])):
         state = "BLOCKED_UNMANAGED"
     elif len(memberships) > 1:
         state = "BLOCKED_MEMBERSHIP"
@@ -258,6 +268,7 @@ def build_delete_plan(*, context: str, issuer: str, username: str, user: dict | 
     plan = {"schema_version": 1, "operation": "delete", "context": context,
             "issuer": issuer, "username": username, "subject": subject,
             "org_id": org_id, "state": state, "delete_orders": delete_orders,
+            "provenance": provenance,
             "orders": sorted((str(order.get("order_id")), str(order.get("status")))
                              for order in orders)}
     plan["plan_sha256"] = hashlib.sha256(json.dumps(plan, sort_keys=True,
@@ -275,7 +286,7 @@ def print_delete_plan(plan: dict) -> None:
 
 
 def gui_credentials_file_valid(path: Path, username: str, subject: str) -> bool:
-    if path.parent.parent.is_symlink() or path.parent.is_symlink() or path.is_symlink():
+    if not gui_private_parent_safe(path) or path.is_symlink():
         return False
     if not path.exists():
         return True
@@ -291,6 +302,74 @@ def gui_credentials_file_valid(path: Path, username: str, subject: str) -> bool:
             and saved.get("quota_client_id") == f"user_{subject}")
 
 
+def gui_private_parent_safe(path: Path) -> bool:
+    for directory in (path.parent.parent, path.parent):
+        if directory.is_symlink() or not directory.exists():
+            return False
+        info = directory.lstat()
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
+                or stat.S_IMODE(info.st_mode) != 0o700):
+            return False
+    return True
+
+
+def gui_provenance_path(credentials_path: Path) -> Path:
+    return credentials_path.with_suffix(".provenance.json")
+
+
+def gui_provenance_kind(credentials_path: Path, *, issuer: str, username: str,
+                        subject: str, org_id: str | None, disabled: bool) -> str | None:
+    """Accept exact private journal, or a disabled partial run's credential file."""
+    path = gui_provenance_path(credentials_path)
+    if path.exists() or path.is_symlink():
+        if not gui_private_parent_safe(path) or path.is_symlink():
+            return None
+        info = path.lstat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or stat.S_IMODE(info.st_mode) != 0o600):
+            return None
+        try:
+            saved = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        expected = {"schema": 1, "issuer": issuer, "username": username,
+                    "subject": subject, "org_id": org_id}
+        return "journal" if saved == expected else None
+    if disabled and credentials_path.exists() and gui_credentials_file_valid(
+            credentials_path, username, subject):
+        return "legacy_credentials"
+    return None
+
+
+def write_gui_provenance(credentials_path: Path, *, issuer: str, username: str,
+                         subject: str, org_id: str) -> None:
+    path = gui_provenance_path(credentials_path)
+    kind = gui_provenance_kind(credentials_path, issuer=issuer, username=username,
+                               subject=subject, org_id=org_id, disabled=False)
+    if kind == "journal":
+        return
+    if path.exists() or path.is_symlink():
+        raise RuntimeError("GUI provenance file differs from reviewed identity or is unsafe")
+    data = {"schema": 1, "issuer": issuer, "username": username,
+            "subject": subject, "org_id": org_id}
+    write_private_json(path, data)
+
+
+def write_private_json(path: Path, data: dict) -> None:
+    temporary = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL |
+                 getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, sort_keys=True)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def delete_gui_identity(client, root: str, *, username: str, subject: str,
                         issuer: str, org_id: str | None, membership_collection,
                         quota_collection, credentials_path: Path,
@@ -300,7 +379,10 @@ def delete_gui_identity(client, root: str, *, username: str, subject: str,
     if user is None or user.get("id") != subject or user.get("username") != username:
         raise RuntimeError("GUI principal changed or disappeared before cleanup")
     marker = (user.get("attributes") or {}).get(PROVISIONER_ATTRIBUTE)
-    if marker != [PROVISIONER_VALUE] and campaign_subject != subject:
+    provenance = gui_provenance_kind(
+        credentials_path, issuer=issuer, username=username, subject=subject,
+        org_id=org_id, disabled=user.get("enabled") is False)
+    if marker != [PROVISIONER_VALUE] and campaign_subject != subject and provenance is None:
         raise RuntimeError("GUI principal has no verified provisioning provenance")
     memberships = membership_rows(membership_collection, issuer, subject)
     if len(memberships) > 1 or any(
@@ -314,6 +396,11 @@ def delete_gui_identity(client, root: str, *, username: str, subject: str,
         raise RuntimeError("GUI quota has pending reservations")
     if not gui_credentials_file_valid(credentials_path, username, subject):
         raise RuntimeError("GUI credentials file belongs to another identity or is unsafe")
+    if provenance == "legacy_credentials":
+        if not org_id:
+            raise RuntimeError("GUI provenance has no organization")
+        write_gui_provenance(credentials_path, issuer=issuer, username=username,
+                             subject=subject, org_id=org_id)
     if user.get("enabled") is not False:
         keycloak_request(client, "PUT", f"{root}/users/{subject}", json={"enabled": False})
     observed = keycloak_request(client, "GET", f"{root}/users/{subject}")
@@ -328,6 +415,7 @@ def delete_gui_identity(client, root: str, *, username: str, subject: str,
     keycloak_request(client, "DELETE", f"{root}/users/{subject}")
     if keycloak_user(client, root, username):
         raise RuntimeError("GUI principal remains after deletion")
+    gui_provenance_path(credentials_path).unlink(missing_ok=True)
 
 
 def gui_orders(collection, subject: str) -> list[dict]:
@@ -347,6 +435,11 @@ def delete_gui_user(args, *, database, client, root: str, issuer: str,
         context=args.context, issuer=issuer, username=args.username,
         user=user, memberships=memberships, quota_document=quota_document,
         orders=orders, delete_orders=args.delete_orders,
+        provenance=(gui_provenance_kind(
+            credentials_path, issuer=issuer, username=args.username,
+            subject=user["id"],
+            org_id=memberships[0].get("org_id") if len(memberships) == 1 else None,
+            disabled=user.get("enabled") is False) if user else None),
         credentials_valid=(gui_credentials_file_valid(
             credentials_path, args.username, user["id"]) if user else True))
     print_delete_plan(plan)
@@ -398,19 +491,8 @@ def private_credentials_path(root: Path, username: str, *, resume: bool) -> Path
 
 
 def write_credentials(path: Path, username: str, password: str, alias: str) -> None:
-    temporary = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(temporary, flags, 0o600)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump({"username": username, "temporary_password": password,
-                       "quota_client_id": alias}, handle)
-            handle.write("\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temporary, path)
-    finally:
-        temporary.unlink(missing_ok=True)
+    write_private_json(path, {"username": username, "temporary_password": password,
+                              "quota_client_id": alias})
 
 
 def membership_rows(collection, issuer: str, subject: str) -> list[dict]:
@@ -484,6 +566,9 @@ def provision(client, root: str, username: str, email: str | None, user: dict | 
             context="apply", issuer=issuer, username=username, email=email,
             user=user, memberships=rows, web_ready=True,
             resume_unmarked_disabled=resume_unmarked_disabled,
+            provenance=gui_provenance_kind(
+                credentials_path, issuer=issuer, username=username,
+                subject=subject, org_id=org_id, disabled=user.get("enabled") is False),
             quota_limits=quota_limits, quota_document=quota_document,
             org_id=org_id,
         )
@@ -505,20 +590,16 @@ def provision(client, root: str, username: str, email: str | None, user: dict | 
     if not collection.find_one({"issuer": issuer, "subject": subject, "org_id": org_id,
                                 "active": True, "legacy_client_ids": alias}, {"_id": 1}):
         raise RuntimeError("GUI membership could not be verified")
-    # Verify durable provenance while the account is still disabled.
-    attributes = user.get("attributes") or {}
-    keycloak_request(client, "PUT", f"{root}/users/{subject}", json={
-        "enabled": False, "attributes": {**attributes, PROVISIONER_ATTRIBUTE: [PROVISIONER_VALUE]},
-    })
-    marked = keycloak_request(client, "GET", f"{root}/users/{subject}")
-    if (marked.get("enabled") is not False or
-            (marked.get("attributes") or {}).get(PROVISIONER_ATTRIBUTE) != [PROVISIONER_VALUE]):
-        raise RuntimeError("Disabled realm user lacks its provisioning marker")
+    # Keep durable identity provenance independent from Keycloak User Profile.
+    write_gui_provenance(credentials_path, issuer=issuer, username=username,
+                         subject=subject, org_id=org_id)
+    if gui_provenance_kind(credentials_path, issuer=issuer, username=username,
+                           subject=subject, org_id=org_id, disabled=True) != "journal":
+        raise RuntimeError("GUI provenance could not be verified")
     keycloak_request(client, "PUT", f"{root}/users/{subject}", json={"enabled": True})
     verified = keycloak_request(client, "GET", f"{root}/users/{subject}")
-    if (verified.get("enabled") is not True or
-            (verified.get("attributes") or {}).get(PROVISIONER_ATTRIBUTE) != [PROVISIONER_VALUE]):
-        raise RuntimeError("Realm user was not enabled with its provisioning marker")
+    if verified.get("enabled") is not True:
+        raise RuntimeError("Realm user was not enabled")
     print(f"s03_gui_provision=APPLIED client={GUI_CLIENT} username={username} "
           f"membership=active quota=active "
           f"news_generation_limit={quota_limits['news_generation'] if quota_limits else 'unset'} "
@@ -604,6 +685,12 @@ def main() -> int:
                                   username=args.username, email=args.email,
                                   user=user, memberships=rows, web_ready=web_ready,
                                   resume_unmarked_disabled=args.resume_unmarked_disabled,
+                                  provenance=(gui_provenance_kind(
+                                      repo_root / "secrets/clients" / f"gui-{args.username}.json",
+                                      issuer=issuer, username=args.username,
+                                      subject=user["id"],
+                                      org_id=rows[0].get("org_id") if len(rows) == 1 else args.org_id,
+                                      disabled=user.get("enabled") is False) if user else None),
                                   quota_limits=limits, quota_document=quota_document,
                                   org_id=args.org_id)
                 print_plan(plan)

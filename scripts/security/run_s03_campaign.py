@@ -77,8 +77,8 @@ def load_campaign_spec(path: Path, campaign: str) -> dict:
                 raise ValueError("Invalid OAuth lifetime or actions in campaign spec")
         aliases.add(alias)
         kinds.add(row["kind"])
-    if kinds != {"gui", "oauth"}:
-        raise ValueError("Campaign spec requires GUI and OAuth identities")
+    if "oauth" not in kinds:
+        raise ValueError("Campaign spec requires at least one OAuth identity")
     return spec
 
 

@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "organizations": [
+    {"alias": "A", "news_generation_limit": 2},
+    {"alias": "B", "news_generation_limit": 1}
+  ],
+  "identities": [
+    {"alias": "INT-A1", "kind": "oauth", "org": "A", "news_generation_limit": 1, "expires_in_hours": 24, "actions": ["orders:create", "orders:read", "orders:list", "events:read"]},
+    {"alias": "INT-A2", "kind": "oauth", "org": "A", "news_generation_limit": 1, "expires_in_hours": 24, "actions": ["orders:create", "orders:read", "orders:list", "events:read"]},
+    {"alias": "INT-B1", "kind": "oauth", "org": "B", "news_generation_limit": 1, "expires_in_hours": 24, "actions": ["orders:create", "orders:read", "orders:list", "events:read"]}
+  ]
+}

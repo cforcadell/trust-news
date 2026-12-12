@@ -126,6 +126,23 @@ def test_campaign_spec_is_data_driven_and_rejects_bad_references(tmp_path):
         load_campaign_spec(invalid, "campaign-1")
 
 
+def test_oauth_only_campaign_reuses_the_same_profile_contract(tmp_path):
+    import json
+    from pathlib import Path
+
+    from scripts.security.run_s03_campaign import load_campaign_spec
+
+    profile = Path(__file__).resolve().parents[2] / "docs/security/s03-campaign-oauth-only.json"
+    spec = load_campaign_spec(profile, "campaign-1")
+    assert {row["kind"] for row in spec["identities"]} == {"oauth"}
+    assert len(spec["identities"]) == 3
+    spec["identities"] = []
+    invalid = tmp_path / "invalid.json"
+    invalid.write_text(json.dumps(spec), encoding="utf-8")
+    with pytest.raises(ValueError, match="identities"):
+        load_campaign_spec(invalid, "campaign-1")
+
+
 def test_prepare_uses_profile_values_without_alias_prefix_rules(tmp_path, monkeypatch):
     from argparse import Namespace
 

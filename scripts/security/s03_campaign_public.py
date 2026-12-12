@@ -287,11 +287,12 @@ class PublicCampaign:
                 return self.resume_lifecycle(client)
             proxy = None
             if self.manifest["environment"] == "hetzner":
-                host = urlsplit(self.frontend_url).hostname
-                bridge = BrowserBridge(host=host, cert=self.cert[0], key=self.cert[1],
-                                       private_dir=self.results_path.parent)
-                stack.callback(bridge.close)
-                proxy = bridge.url
+                if self.accounts["gui"]:
+                    host = urlsplit(self.frontend_url).hostname
+                    bridge = BrowserBridge(host=host, cert=self.cert[0], key=self.cert[1],
+                                           private_dir=self.results_path.parent)
+                    stack.callback(bridge.close)
+                    proxy = bridge.url
                 for path in ("/gui/", "/backend/orders/list"):
                     origin = f"{urlsplit(self.frontend_url).scheme}://{urlsplit(self.frontend_url).netloc}"
                     without = httpx.get(origin + path, verify=self.verify, follow_redirects=False)

@@ -184,6 +184,18 @@ unset ASSERMETRY_PASSWORD
 
 Without `ASSERMETRY_CASE_FILE`, it uses `docs/fake_news/news.txt` and Light mode, but that execution is a manual smoke and does not replace the complete synthetic package.
 
+Para releer una orden existente sin publicar otra, usar el runner individual con
+`ASSERMETRY_LOGIN_ONLY=true` y `ASSERMETRY_INSPECT_ORDER_ID=<UUID>` además de
+las credenciales y la URL habituales. El informe guarda solo el código HTTP,
+estado, modo y contadores de esa orden. Esta lectura no altera el presupuesto de
+solicitudes de creación.
+
+Con `ASSERMETRY_LOGIN_ONLY=true` y `ASSERMETRY_SESSION_PROBE=true`, el mismo
+runner fuerza un refresh de la sesión OIDC, comprueba el listado autenticado,
+pulsa «Salir» y espera la pantalla de login. El informe conserva solo el
+resultado del refresh, el código HTTP y la navegación tras logout; no guarda
+tokens. Esta sonda tampoco publica órdenes.
+
 ## Settings
 
 | Variable | Predeterminado | Uso |

@@ -30,6 +30,22 @@ def write_private(path: Path, value: dict) -> None:
     save_budget(path, value)
 
 
+def edge_passes(without_cert, with_cert) -> bool:
+    def api_rejection(response) -> bool:
+        if not response.headers.get("content-type", "").lower().startswith("application/json"):
+            return False
+        try:
+            body = response.json()
+            return isinstance(body, dict) and "detail" in body
+        except ValueError:
+            return False
+
+    if without_cert.status_code != 403 or api_rejection(without_cert):
+        return False
+    return with_cert.status_code in (200, 302, 401) or (with_cert.status_code == 403
+                                                      and api_rejection(with_cert))
+
+
 class PublicCampaign:
     def __init__(self, *, campaign_id: str, manifest_path: Path, accounts_path: Path,
                  results_path: Path, budget_path: Path, max_e2e_tests: int,
@@ -297,8 +313,7 @@ class PublicCampaign:
                     origin = f"{urlsplit(self.frontend_url).scheme}://{urlsplit(self.frontend_url).netloc}"
                     without = httpx.get(origin + path, verify=self.verify, follow_redirects=False)
                     with_cert = client.get(origin + path, follow_redirects=False)
-                    self.record(f"EDGE-{path}", "PASS" if without.status_code == 403
-                                and with_cert.status_code in (200, 302, 401) else "FAIL",
+                    self.record(f"EDGE-{path}", "PASS" if edge_passes(without, with_cert) else "FAIL",
                                 f"without={without.status_code} with={with_cert.status_code}")
             for alias in self.accounts["oauth"]:
                 if self.completed(f"OAUTH-OWN-{alias}"):
@@ -311,6 +326,9 @@ class PublicCampaign:
                 admin = client.get(self.gateway_url + "/admin/llm", headers=headers)
                 self.record(f"ADMIN-DENY-{alias}", "PASS" if admin.status_code in (401, 403, 404) else "FAIL",
                             f"status={admin.status_code}")
+                if listing.status_code != 200:
+                    self.record(f"OAUTH-OWN-{alias}", "BLOCKED", "Authenticated listing failed before write")
+                    continue
                 result = self.send_order(client, alias=alias, token=token,
                                          case_id=f"OAUTH-OWN-{alias}",
                                          text=self.news_file.read_text(encoding="utf-8").strip())
@@ -404,6 +422,11 @@ class PublicCampaign:
                                           headers={"Authorization": f"Bearer {token}"})
                     self.record(f"ISO-{alias}-{owner}", "PASS" if response.status_code in (403, 404) else "FAIL",
                                 f"status={response.status_code}")
+            if any(row["status"] != "PASS" for row in self.results["checks"]):
+                self.results["finished_at"] = utc()
+                self.results["outcome"] = "NO-GO"
+                write_private(self.results_path, self.results)
+                return self.results
             if self.accounts["oauth"]:
                 alias = next(iter(self.accounts["oauth"]))
                 self.results["lifecycle_alias"] = alias

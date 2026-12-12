@@ -75,37 +75,47 @@ if [ "$#" -gt 1 ]; then
   echo "ERROR: expected at most one $gateway_scope_name client scope in realm $realm; found $#" >&2
   exit 1
 fi
-if [ "$#" -eq 1 ]; then
-  "$kcadm" delete "client-scopes/$1" --config "$config" -r "$realm" >/dev/null
+if [ "$#" -eq 0 ]; then
+  scope_json=$(printf '{"name":"%s","protocol":"openid-connect"}' "$gateway_scope_name")
+  "$kcadm" create client-scopes \
+    --config "$config" \
+    -r "$realm" \
+    -f - <<<"$scope_json" \
+    >/dev/null
+  backend_rows="$($kcadm get client-scopes \
+    --config "$config" \
+    -r "$realm" \
+    --fields id,name \
+    --format csv \
+    --noquotes | grep -E ",${gateway_scope_name}$" | cut -d, -f1 || true)"
+  set -- $backend_rows
 fi
-
-scope_json=$(printf '{"name":"%s","protocol":"openid-connect"}' "$gateway_scope_name")
-"$kcadm" create client-scopes \
-  --config "$config" \
-  -r "$realm" \
-  -f - <<<"$scope_json" \
-  >/dev/null
-
-backend_rows="$($kcadm get client-scopes \
-  --config "$config" \
-  -r "$realm" \
-  --fields id,name \
-  --format csv \
-  --noquotes | grep -E ",${gateway_scope_name}$" | cut -d, -f1 || true)"
-set -- $backend_rows
 if [ "$#" -ne 1 ]; then
   echo "ERROR: expected exactly one $gateway_scope_name client scope in realm $realm; found $#" >&2
   exit 1
 fi
 gateway_scope_uuid="$1"
 
-mapper_json=$(printf '{"name":"%s","protocol":"openid-connect","protocolMapper":"oidc-audience-mapper","config":{"included.custom.audience":"%s","access.token.claim":"true","id.token.claim":"false"}}' \
-  "$gateway_scope_name" "$gateway_audience")
-"$kcadm" create "client-scopes/$gateway_scope_uuid/protocol-mappers/models" \
+mapper_rows="$($kcadm get "client-scopes/$gateway_scope_uuid/protocol-mappers/models" \
   --config "$config" \
   -r "$realm" \
-  -f - <<<"$mapper_json" \
-  >/dev/null
+  --fields id,name \
+  --format csv \
+  --noquotes | grep -E ",${gateway_scope_name}$" | cut -d, -f1 || true)"
+set -- $mapper_rows
+if [ "$#" -gt 1 ]; then
+  echo "ERROR: expected at most one $gateway_scope_name audience mapper; found $#" >&2
+  exit 1
+fi
+if [ "$#" -eq 0 ]; then
+  mapper_json=$(printf '{"name":"%s","protocol":"openid-connect","protocolMapper":"oidc-audience-mapper","config":{"included.custom.audience":"%s","access.token.claim":"true","id.token.claim":"false"}}' \
+    "$gateway_scope_name" "$gateway_audience")
+  "$kcadm" create "client-scopes/$gateway_scope_uuid/protocol-mappers/models" \
+    --config "$config" \
+    -r "$realm" \
+    -f - <<<"$mapper_json" \
+    >/dev/null
+fi
 
 scope_state="$($kcadm get "client-scopes/$gateway_scope_uuid" \
   --config "$config" \

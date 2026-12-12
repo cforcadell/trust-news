@@ -90,6 +90,8 @@ sync_group scripts/k8s 0750 \
   scripts/k8s/start-k3s-cluster.sh \
   scripts/k8s/stop-k3s-cluster.sh \
   scripts/k8s/scale_env.sh
+sync_group scripts/k8s/infra 0750 \
+  scripts/k8s/infra/reconcile-keycloak-web-prod.sh
 sync_group docs/security 0640 \
   docs/security/s03-owner-migration.json \
   docs/security/s03-local-services.json \

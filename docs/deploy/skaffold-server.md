@@ -654,12 +654,12 @@ Reconciliation is a requirement of deployment in Hetzner, not an optional manual
 
 - updates and verifies `frontendUrl` of the `TrustNews` realm;
 - verifies `TrustNewsWeb` URLs, redirects, post-logout and Web Origins;
-- create or recreate the client scope `trustnews-gateway-audience`;
-- configura el mapper de audiencia `TrustNewsGateway` en el access token;
-- assigns that default scope to `TrustNewsWeb` and `TrustNewsApi`;
-- Check that the customers and the mapper were applied.
+- creates `trustnews-gateway-audience` and its mapper only when absent, preserving the scope ID and existing client assignments on later deployments;
+- creates the mapper with `TrustNewsGateway` as the access-token audience and checks its configured audience;
+- assigns that default scope to `TrustNewsWeb`; the integration provisioner assigns it to each API client;
+- checks the web client and mapper configuration.
 
-`TrustNewsApi` remains the backend client; `TrustNewsGateway` is the protected resource audience. The script does not create users or roles and does not print credentials.
+`TrustNewsGateway` is the protected resource audience. The script does not create users or roles and does not print credentials. Existing integration clients retain their audience assignment across `infra-prod` and `apis-frontend-prod` rollouts.
 
 Do not run a second manual step after a correct pipeline. If the job fails or a modified configuration needs to be recovered outside the pipeline, run from the root of the repository, with `kubectl` and `python3` available:
 

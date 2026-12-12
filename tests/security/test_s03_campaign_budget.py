@@ -323,6 +323,71 @@ def test_public_lifecycle_checkpoints_keep_token_on_test_host(tmp_path):
     assert not (work / "lifecycle-private.json").exists()
 
 
+def test_edge_gate_accepts_api_auth_rejection_only_after_client_certificate():
+    import httpx
+
+    from scripts.security.s03_campaign_public import edge_passes
+
+    blocked_edge = httpx.Response(403, text="blocked", headers={"content-type": "text/html"})
+    rejected_api = httpx.Response(403, json={"detail": "Not authenticated"})
+    assert edge_passes(blocked_edge, rejected_api)
+    assert edge_passes(blocked_edge, httpx.Response(200))
+    assert not edge_passes(blocked_edge, httpx.Response(403, text="blocked",
+                                                       headers={"content-type": "text/html"}))
+    assert not edge_passes(rejected_api, httpx.Response(200))
+
+
+def test_public_test_stops_before_writes_and_admin_actions_after_login_failure(tmp_path, monkeypatch):
+    import hashlib
+    import httpx
+    from pathlib import Path
+
+    from scripts.security.s03_campaign_public import PublicCampaign, write_private
+
+    root = Path(__file__).resolve().parents[2]
+    work = tmp_path / "private"
+    work.mkdir(mode=0o700)
+    accounts = work / "accounts.json"
+    write_private(accounts, {"schema": 1, "campaign_id": "campaign-1", "environment": "kind",
+                             "gui": {}, "oauth": {"INT-X": {"client_id": "tnapi-test", "client_secret": "disposable"}}})
+    manifest = work / "manifest.json"
+    write_private(manifest, {"schema": 1, "campaign_id": "campaign-1", "environment": "kind",
+                             "max_e2e_tests": 6, "accounts_sha256": hashlib.sha256(accounts.read_bytes()).hexdigest(),
+                             "executor_sha256": hashlib.sha256((root / "scripts/security/run_s03_campaign.py").read_bytes()).hexdigest(),
+                             "issuer_url": "https://example.invalid/auth/realms/test",
+                             "frontend_url": "https://example.invalid/gui/", "gateway_url": "https://example.invalid/backend",
+                             "active_deployment": {"oauth_flag": "true", "candidate_sha": "a" * 40,
+                                                   "images": {"gateway": "sha256:" + "b" * 64}}})
+    runner = PublicCampaign(campaign_id="campaign-1", manifest_path=manifest,
+                            accounts_path=accounts, results_path=work / "test-results.json",
+                            budget_path=work / "e2e-budget.json", max_e2e_tests=6,
+                            frontend_url=None, gateway_url=None, cert_file=None, key_file=None,
+                            ca_file=None, news_file=work / "unused.txt", root=root)
+    monkeypatch.setattr(runner, "token", lambda _client, _alias: "disposable-token")
+    monkeypatch.setattr(runner, "send_order", lambda *_args, **_kwargs: pytest.fail("order write attempted"))
+
+    class Client:
+        def __init__(self, **_kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            pass
+
+        def get(self, url, **_kwargs):
+            return httpx.Response(404 if url.endswith("/admin/llm") else 401)
+
+    monkeypatch.setattr(httpx, "Client", Client)
+    result = runner.run()
+    assert result["outcome"] == "NO-GO"
+    assert any(row["id"] == "OAUTH-OWN-INT-X" and row["status"] == "BLOCKED"
+               for row in result["checks"])
+    assert not (work / "e2e-budget.json").exists()
+    assert not (work / "admin-request.json").exists()
+
+
 def test_admin_action_does_not_repeat_an_uncertain_transition(tmp_path, monkeypatch):
     import json
     from argparse import Namespace

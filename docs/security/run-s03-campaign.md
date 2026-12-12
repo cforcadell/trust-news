@@ -10,6 +10,8 @@ Los directorios privados son `0700` y los ficheros `0600`. El host administrativ
 
 PREPARE lee `--campaign-spec-file`, un perfil JSON versionado con organizaciones, identidades, cuotas y acciones. El [perfil mixto](s03-campaign-example.json) reproduce la campaña A/B y el [perfil solo OAuth](s03-campaign-oauth-only.json) permite probar integraciones sin recrear cuentas GUI. Ambos se sincronizan con los scripts operativos. El motor valida las referencias, IDs, límites, acciones permitidas y presencia de al menos una integración OAuth antes de crear recursos. El perfil queda copiado en el diario administrativo para que CLEANUP conserve el inventario exacto. No contiene secretos. Para mantener los casos de cuota de estos perfiles, la primera integración tiene límite 1; cambiar las cuotas exige revisar las expectativas del TEST.
 
+PREPARE y CLEANUP usan las conexiones administrativas a MongoDB y Keycloak mediante `kubectl port-forward`; no necesitan el certificado cliente mTLS público. Solo TEST recibe `--cert-file` y `--key-file` desde la VM externa.
+
 ## Contrato de evidencia de despliegue
 
 Cada verificación recibe un JSON privado `0600` con el mismo esquema en ambos entornos:

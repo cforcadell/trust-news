@@ -211,8 +211,6 @@ class Campaign:
         self.db = None
         self.kc = None
         self.kc_root = ""
-        self.gateway = None
-        self.gateway_url = ""
         self.issuer = ""
         self.collection_names = {}
 
@@ -302,7 +300,6 @@ class Campaign:
 
 
     def connect(self) -> None:
-        import httpx
         from pymongo import MongoClient
 
         args = self.args
@@ -319,17 +316,6 @@ class Campaign:
         self.stack.callback(self.kc.close)
         realm = self.issuer.rstrip("/").rsplit("/", 1)[-1]
         self.kc_root = f"/admin/realms/{realm}"
-        if args.gateway_url:
-            self.gateway_url = args.gateway_url.rstrip("/")
-        elif args.environment == "kind":
-            gateway_port = start_port_forward(self.stack, args.context, "apis", "gateway", 8500)
-            self.gateway_url = f"http://127.0.0.1:{gateway_port}"
-        else:
-            self.gateway_url = "https://assermetry.com/backend"
-        self.gateway = httpx.Client(base_url=self.gateway_url, timeout=35,
-                                    cert=(str(args.cert_file), str(args.key_file))
-                                    if args.environment == "hetzner" else None)
-        self.stack.callback(self.gateway.close)
 
     def create(self) -> None:
         if self.state["phase"] != "new":

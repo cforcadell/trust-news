@@ -2388,7 +2388,7 @@ async def list_news(
 
     cursor = orders_collection.find(query, {
         "_id": 1, "order_id": 1, "status": 1, "hash_text": 1,
-        "client_id": 1, "created_by_username": 1,
+        "client_id": 1, "created_by_username": 1, "text": 1,
     })
     news_list = await cursor.to_list(length=1000)
 
@@ -2399,6 +2399,8 @@ async def list_news(
         oid = ObjectId(news["_id"])
         news["created_at"] = oid.generation_time.isoformat()
         news.setdefault("created_by_username", None)
+        text = news.pop("text", "")
+        news["text_preview"] = str(text or "")[:100]
         del news["_id"]
 
     return news_list
@@ -2675,6 +2677,7 @@ async def check_order_consistency(
     client_id: str = Query(..., description="ID del cliente"), 
     admin: bool = Query(False, description="Indica si es administrador")
 ):
+    """Orquesta las pruebas de consistencia Order -> IPFS -> Blockchain."""
     # 1. Recuperar la orden para validación
     order = await orders_collection.find_one({"order_id": order_id})
     if not order:
@@ -2683,9 +2686,8 @@ async def check_order_consistency(
     # 2. Validar propiedad de la orden si no es admin
     if not admin and order.get("client_id") != client_id:
         raise HTTPException(status_code=403, detail="Not authorized to access this order")
-    """
-    Orquesta las pruebas de consistencia Order -> IPFS -> Blockchain.
-    """
+    if normalize_validation_mode(order.get("validation_mode")) == ValidationMode.LIGHT:
+        raise HTTPException(status_code=409, detail="Integrity check is available only for BLOCKCHAIN orders")
     logger.info(f"Iniciando checkOrderConsistency para OrderID: {order_id}")
     all_results: List[ConsistencyCheckResult] = []
     order_data = None

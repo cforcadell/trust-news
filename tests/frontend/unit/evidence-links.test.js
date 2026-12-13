@@ -7,7 +7,7 @@ const vm = require('node:vm');
 // Exercise the actual rendering functions without booting the application.
 const source = fs.readFileSync(path.join(__dirname, '../../../web_classic/app/js/app.js'), 'utf8');
 const context = vm.createContext({ URL, t: key => key });
-for (const name of ['escapeHTML', 'safeText', 'compactText', 'validationEvidenceItems', 'validationEvidenceSelection',
+for (const name of ['escapeHTML', 'safeText', 'compactText', 'validationEvidenceItems', 'validationEvidenceGroups', 'validationEvidenceSelection',
     'isGenericEvidenceLabel', 'evidenceUrlHost', 'safeEvidenceUrl',
     'firstEvidenceContextText', 'evidenceDisplayTitle', 'evidenceDecisionText',
     'evidenceSupportsLabel', 'evidenceAcquisitionLabel', 'evidenceValidationResult', 'renderEvidenceValidationBadge',
@@ -63,7 +63,7 @@ test('retrieved evidence is explicitly distinguished from evidence used', () => 
     assert.doesNotMatch(html, /ui\.usedEvidence/);
 });
 
-test('verified evidence used takes precedence over the retrieved collection', () => {
+test('used and retrieved evidence remain separately accessible', () => {
     const html = context.renderEvidenceLinks({
         evidence_used: [{ url: 'https://example.test/used', evidence_text: 'Used text' }],
         evidence_search_response: {
@@ -73,7 +73,8 @@ test('verified evidence used takes precedence over the retrieved collection', ()
 
     assert.ok(html.includes('ui.usedEvidence'));
     assert.ok(html.includes('Used text'));
-    assert.doesNotMatch(html, /Retrieved text/);
+    assert.ok(html.includes('ui.retrievedEvidenceNotUsed'));
+    assert.ok(html.includes('Retrieved text'));
 });
 
 test('retrieved document provenance is visible without making it a verified citation', () => {

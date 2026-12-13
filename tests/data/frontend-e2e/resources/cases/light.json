@@ -15,8 +15,7 @@
     "minimumAssertions": 1,
     "minimumValidations": 1,
     "validatorsPending": 0,
-    "requiredTabs": ["summary", "assertions", "evidence", "process", "technical", "ipfs", "events"],
-    "disabledTabs": ["ipfs"],
+    "requiredTabs": ["summary", "workbench", "process", "audit"],
     "requiredOrderFields": ["order_id", "status", "validation_mode"],
     "allowedHttpFailures": [
       {

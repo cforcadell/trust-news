@@ -77,6 +77,22 @@ test('renders TRUE consensus and FALSE weighted majority as weight, never probab
     assert.doesNotMatch(html.toLowerCase(), /probabilidad|probability|confidence/);
 });
 
+test('workbench consensus shows decision, weights and validator votes without JSON', () => {
+    const context = createContext('es');
+    const html = context.renderConsensusDetail(result('TRUE', 'WEIGHTED_MAJORITY', 'TRUE_WEIGHT_EXCEEDS_FALSE_WEIGHT', {
+        details: [
+            { validator: 'validator-one', result: 'TRUE', effective_weight: 1 },
+            { validator: 'validator-two', result: 'FALSE', effective_weight: 0.5 }
+        ]
+    }));
+    assert.match(html, /Distribución del peso/);
+    assert.match(html, /Votos computados por validador/);
+    assert.match(html, /validator-one/);
+    assert.match(html, /validator-two/);
+    assert.match(html, /width:57\.14%/);
+    assert.doesNotMatch(html, /json-tree|<pre|<section|\"validator\"|\"distribution\"/);
+});
+
 test('explains every inconclusive decision in Spanish', () => {
     const context = createContext('es');
     const tie = context.decisionPresentation(result('UNKNOWN', 'NO_CONSENSUS', 'TRUE_FALSE_WEIGHT_TIE'));

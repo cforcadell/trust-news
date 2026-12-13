@@ -24,18 +24,18 @@ test('waiting for responses is pending; a terminal failure is still an error', (
     assert.equal(context.assertionOutcome({ status: 'VALIDATED_WITH_ERRORS', result }, '1'), 'error');
     assert.equal(context.assertionOutcome({ status: 'VALIDATION_PENDING', result: { verdict: 'TRUE' } }, '1'), 'confirmed');
 });
-test('switching tabs reads the latest evidence and global order state', () => {
+test('switching to Workbench reads the latest assertions and global order state', () => {
     let rendered;
     const context = contextFor(['renderCurrentOrderTab'], {
         currentOrderData: { assertions: [], validations: {} }, currentOrderEvents: [],
         collectOrderAssertions: assertions => assertions,
         renderTabContent: (...args) => { rendered = args; }
     });
-    context.renderCurrentOrderTab('evidence');
+    context.renderCurrentOrderTab('workbench');
     const latest = { assertions: ['new assertion'], validations: { 1: { worker: { approval: true } } } };
     context.currentOrderData = latest;
-    context.renderCurrentOrderTab('evidence');
-    assert.equal(rendered[1], latest.validations);
+    context.renderCurrentOrderTab('workbench');
+    assert.equal(rendered[1][0], 'new assertion');
     assert.equal(rendered[3], latest);
 });
 test('polling selects Process once, preserves navigation, and returns there at timeout', async () => {
@@ -61,7 +61,7 @@ test('polling selects Process once, preserves navigation, and returns there at t
     assert.deepEqual(activated, ['process']);
 });
 
-test('terminal polling awaits a clean final render before activating Summary', async () => {
+test('terminal polling refreshes without clearing and activates Summary while following Process', async () => {
     const calls = [];
     const activated = [];
     const session = { startedAt: Date.now(), followProcess: true, consecutiveErrors: 0, stopped: false };
@@ -84,7 +84,7 @@ test('terminal polling awaits a clean final render before activating Summary', a
 
     assert.deepEqual(calls, [
         { cleanup: false, preferredTabKey: 'process' },
-        { cleanup: true, preferredTabKey: 'summary' }
+        { cleanup: false, preferredTabKey: 'summary' }
     ]);
     assert.deepEqual(activated, ['summary']);
 });

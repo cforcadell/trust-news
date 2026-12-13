@@ -68,6 +68,45 @@ def test_api_timestamp_contract_normalizes_to_utc(value, expected):
     assert module.normalize_api_timestamp(value) == expected
 
 
+def test_news_list_returns_bounded_preview_without_full_text(monkeypatch):
+    module = load_news_handler_module()
+    captured = {}
+    oid = module.ObjectId()
+
+    class Cursor:
+        async def to_list(self, length):
+            assert length == 1000
+            return [{"_id": oid, "order_id": "order-1", "text": "A" * 101,
+                     "hash_text": "digest", "client_id": "client-1"}]
+
+    class Orders:
+        def find(self, query, projection):
+            captured.update(query=query, projection=projection)
+            return Cursor()
+
+    monkeypatch.setattr(module, "orders_collection", Orders())
+    result = asyncio.run(module.list_news(client_id="client-1", admin=False))
+    assert captured["query"] == {"client_id": "client-1"}
+    assert captured["projection"]["text"] == 1
+    assert result[0]["text_preview"] == "A" * 100
+    assert "text" not in result[0]
+    assert result[0]["hash_text"] == "digest"
+
+
+def test_integrity_check_rejects_light_order_before_external_checks(monkeypatch):
+    module = load_news_handler_module()
+
+    class Orders:
+        async def find_one(self, query):
+            assert query == {"order_id": "light-order"}
+            return {"client_id": "client-1", "validation_mode": "LIGHT"}
+
+    monkeypatch.setattr(module, "orders_collection", Orders())
+    with pytest.raises(module.HTTPException) as exc:
+        asyncio.run(module.check_order_consistency("light-order", client_id="client-1", admin=False))
+    assert exc.value.status_code == 409
+
+
 @pytest.mark.parametrize("value", ["04/09/2026 19:16:00", "2026-10-06T14:32:18", "", None, True])
 def test_api_timestamp_contract_rejects_ambiguous_or_unzoned_values(value):
     module = load_news_handler_module()

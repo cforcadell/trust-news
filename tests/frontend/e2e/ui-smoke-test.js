@@ -179,7 +179,7 @@ function normalizeExpected(expected) {
     minimumAssertions: Number(expected.minimumAssertions ?? 1),
     minimumValidations: Number(expected.minimumValidations ?? 1),
     validatorsPending: Number(expected.validatorsPending ?? 0),
-    requiredTabs: expected.requiredTabs || ["summary", "assertions", "evidence", "process", "technical", "events"],
+    requiredTabs: expected.requiredTabs || ["summary", "workbench", "process", "audit"],
     enabledTabs: expected.enabledTabs || [],
     disabledTabs: expected.disabledTabs || [],
     requiredOrderFields: expected.requiredOrderFields || ["order_id", "status", "validation_mode"],
@@ -766,6 +766,7 @@ async function run() {
   await delay(300);
 
   const tabByKey = new Map((tabs || []).map(tab => [tab.key, tab]));
+  addCheck("exactly-four-detail-tabs", tabs?.length === 4, { actual: tabs?.length });
   for (const key of EXPECTED.requiredTabs) {
     addCheck(`required-tab:${key}`, tabByKey.has(key), { expected: "present" });
   }
@@ -775,6 +776,10 @@ async function run() {
   for (const key of EXPECTED.disabledTabs) {
     addCheck(`disabled-tab:${key}`, tabByKey.has(key) && tabByKey.get(key).disabled, { expected: "disabled" });
   }
+  await evaluate("document.querySelector('#orderTabs [data-tab-key=\"audit\"]')?.click()");
+  const hasIpfsAudit = await evaluate("Array.from(document.querySelectorAll('#tabContent .audit-sections > details > summary')).some(node => node.textContent.trim() === 'IPFS')");
+  addCheck("ipfs-audit-mode", hasIpfsAudit === (VALIDATION_MODE === "BLOCKCHAIN"), { actual: hasIpfsAudit, mode: VALIDATION_MODE });
+  await evaluate("document.querySelector('#orderTabs [data-tab-key=\"summary\"]')?.click()");
   for (const field of EXPECTED.requiredOrderFields) {
     addCheck(`required-order-field:${field}`, hasNonEmptyValue(order, field), { expected: "non-empty" });
   }

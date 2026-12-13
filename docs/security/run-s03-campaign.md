@@ -56,6 +56,8 @@ python -m scripts.security.run_s03_campaign --phase verify-on "${ADMIN[@]}" \
 
 Solo `VERIFY_ON PASS` permite copiar `manifest.json` y `accounts.json` a la VM de TEST. Usar el canal autorizado, sin copiar `admin-state.json` ni los JSON de despliegue. En Hetzner el canal documentado es SCP por el puerto 2222. TEST requiere el mismo archivo ejecutor versionado que PREPARE; el manifiesto vincula su hash y las credenciales desechables.
 
+Para cada orden aceptada con HTTP 202, TEST consulta su detalle durante un plazo acotado y exige al menos una aserción. Un estado terminal de fallo, un detalle inaccesible o el vencimiento del plazo detienen nuevas altas y dejan `NO-GO`; las reservas ya registradas no se liberan. El HTTP 202 acredita la recepción de la solicitud, no la generación ni la validación.
+
 ```bash
 python -m scripts.security.run_s03_campaign --environment '<ENTORNO>' \
   --phase test --campaign-id '<ID_CAMPAÑA>' --work-dir '<TRABAJO_TEST>' \

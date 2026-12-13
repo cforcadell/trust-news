@@ -6,6 +6,7 @@ import json
 import hashlib
 import os
 import subprocess
+import time
 from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
@@ -13,6 +14,12 @@ from urllib.parse import urlsplit
 
 from scripts.security.s03_campaign_budget import load_budget, reserve, save_budget
 from scripts.security.s03_mtls_browser_proxy import BrowserBridge
+
+ASSERTIONS_TIMEOUT_SECONDS = 600
+ASSERTIONS_POLL_SECONDS = 3
+FAILED_ORDER_STATUSES = {"ASSERTIONS_NOT_AVAILABLE", "NO_VALIDATORS_AVAILABLE", "QUOTA_EXCEEDED",
+                         "BLOCKCHAIN_ERROR", "FAILED", "ERROR"}
+COMPLETED_ORDER_STATUSES = {"VALIDATED", "VALIDATED_WITH_ERRORS", "VALIDATED_AUTOMATICALLY"}
 
 
 def utc() -> str:
@@ -252,6 +259,30 @@ class PublicCampaign:
         order_id = response.json().get("order_id") if response.status_code == 202 else None
         return response.status_code, order_id
 
+    def wait_for_assertions(self, client, *, alias: str, token: str, order_id: str) -> bool:
+        """Follow an accepted order until assertions appear or generation fails."""
+        deadline = time.monotonic() + ASSERTIONS_TIMEOUT_SECONDS
+        while True:
+            response = client.get(self.gateway_url + f"/orders/{order_id}",
+                                  headers={"Authorization": f"Bearer {token}"})
+            if response.status_code != 200:
+                self.record(f"ASSERTIONS-{alias}", "FAIL", f"detail status={response.status_code}")
+                return False
+            order = response.json()
+            status = str(order.get("status") or "UNKNOWN").upper()
+            assertions = order.get("assertions")
+            count = len(assertions) if isinstance(assertions, list) else 0
+            if status in FAILED_ORDER_STATUSES or order.get("assertions_error"):
+                self.record(f"ASSERTIONS-{alias}", "FAIL", f"order status={status} count={count}")
+                return False
+            if count:
+                self.record(f"ASSERTIONS-{alias}", "PASS", f"order status={status} count={count}")
+                return True
+            if status in COMPLETED_ORDER_STATUSES or time.monotonic() >= deadline:
+                self.record(f"ASSERTIONS-{alias}", "FAIL", f"order status={status} count=0 or timeout")
+                return False
+            time.sleep(ASSERTIONS_POLL_SECONDS)
+
     def run_browser(self, alias: str, *, login_only: bool, forbidden: list[str], proxy: str | None,
                     reservation: dict | None = None) -> dict:
         account = self.accounts["gui"][alias]
@@ -337,8 +368,15 @@ class PublicCampaign:
                 status, order_id = result
                 if order_id:
                     self.results["orders"][alias] = order_id
-                self.record(f"OAUTH-OWN-{alias}", "PASS" if status == 202 and order_id else "FAIL",
+                created = status == 202 and bool(order_id)
+                self.record(f"OAUTH-OWN-{alias}", "PASS" if created else "FAIL",
                             f"create status={status}", order_id=order_id)
+                if not created or not self.wait_for_assertions(client, alias=alias, token=token,
+                                                               order_id=order_id):
+                    self.results["finished_at"] = utc()
+                    self.results["outcome"] = "NO-GO"
+                    write_private(self.results_path, self.results)
+                    return self.results
             missing = client.get(self.gateway_url + "/orders/list")
             self.record("OAUTH-MISSING-TOKEN", "PASS" if missing.status_code in (401, 403) else "FAIL",
                         f"status={missing.status_code}")

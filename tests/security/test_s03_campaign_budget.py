@@ -388,6 +388,64 @@ def test_public_test_stops_before_writes_and_admin_actions_after_login_failure(t
     assert not (work / "admin-request.json").exists()
 
 
+def test_public_test_stops_after_accepted_order_without_assertions(tmp_path, monkeypatch):
+    import hashlib
+    import httpx
+    from pathlib import Path
+
+    from scripts.security.s03_campaign_public import PublicCampaign, write_private
+
+    root = Path(__file__).resolve().parents[2]
+    work = tmp_path / "private"
+    work.mkdir(mode=0o700)
+    accounts = work / "accounts.json"
+    write_private(accounts, {"schema": 1, "campaign_id": "campaign-1", "environment": "kind",
+                             "gui": {}, "oauth": {alias: {"client_id": alias, "client_secret": "disposable"}
+                                                 for alias in ("INT-A", "INT-B")}})
+    manifest = work / "manifest.json"
+    write_private(manifest, {"schema": 1, "campaign_id": "campaign-1", "environment": "kind",
+                             "max_e2e_tests": 6, "accounts_sha256": hashlib.sha256(accounts.read_bytes()).hexdigest(),
+                             "executor_sha256": hashlib.sha256((root / "scripts/security/run_s03_campaign.py").read_bytes()).hexdigest(),
+                             "issuer_url": "https://example.invalid/auth/realms/test",
+                             "frontend_url": "https://example.invalid/gui/", "gateway_url": "https://example.invalid/backend",
+                             "active_deployment": {"oauth_flag": "true", "candidate_sha": "a" * 40,
+                                                   "images": {"gateway": "sha256:" + "b" * 64}}})
+    runner = PublicCampaign(campaign_id="campaign-1", manifest_path=manifest,
+                            accounts_path=accounts, results_path=work / "test-results.json",
+                            budget_path=work / "e2e-budget.json", max_e2e_tests=6,
+                            frontend_url=None, gateway_url=None, cert_file=None, key_file=None,
+                            ca_file=None, news_file=root / "tests/data/frontend-e2e/resources/cases/light-news.txt",
+                            root=root)
+    monkeypatch.setattr(runner, "token", lambda _client, _alias: "disposable-token")
+    writes = []
+    monkeypatch.setattr(runner, "send_order", lambda _client, *, alias, **_kwargs:
+                        (writes.append(alias) or (202, "order-1")))
+
+    class Client:
+        def __init__(self, **_kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            pass
+
+        def get(self, url, **_kwargs):
+            if url.endswith("/orders/order-1"):
+                return httpx.Response(200, json={"status": "ASSERTIONS_NOT_AVAILABLE",
+                                                 "assertions": [], "assertions_error": {"attempts": 3}})
+            return httpx.Response(404 if url.endswith("/admin/llm") else 200)
+
+    monkeypatch.setattr(httpx, "Client", Client)
+    result = runner.run()
+    assert result["outcome"] == "NO-GO"
+    assert writes == ["INT-A"]
+    assert any(row["id"] == "ASSERTIONS-INT-A" and row["status"] == "FAIL"
+               for row in result["checks"])
+    assert not (work / "admin-request.json").exists()
+
+
 def test_admin_action_does_not_repeat_an_uncertain_transition(tmp_path, monkeypatch):
     import json
     from argparse import Namespace

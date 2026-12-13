@@ -1,6 +1,6 @@
-# Incidencias y alcance de v0.0.13
+# Incidencias y estado del repositorio
 
-**Estado: v0.0.13 desplegada en Hetzner; validación funcional y aceptación pendientes.** «Incluido» significa que la implementación forma parte del código candidato; no significa que la incidencia esté resuelta en Hetzner ni que la calidad factual esté aceptada. Los resultados recientes son [SMART, 31-10](../tests/data/evaluation/artifacts/e2e-20261031-181209/report.md) y [DIRECT, 01-11](../tests/data/evaluation/artifacts/e2e-20261101-101658/report.md). Ambos manifiestos indican `da356fdf` y árbol sucio. [detalle de v0.0.13](releases/v0.0.13.md) define el alcance y sus anexos. La propuesta independiente de generación en dos etapas sigue sin ejecutar.
+**Estado al 13-12-2026:** esta tabla conserva el inventario de v0.0.13 y añade el estado observable del checkout. «Incluido» significa implementación en código, no aceptación en Hetzner. [v0.0.13d](releases.md#v0013d--integraciones-oauth-y-cuotas-idempotentes) está marcada released con alcance acotado; los bloqueos siguen en [backlog.md](backlog.md). Las campañas SMART y DIRECT históricas usaron `da356fdf` con árbol sucio y no acreditan el código actual. La generación en dos etapas sigue sin implementar.
 
 ## Management
 
@@ -8,20 +8,20 @@ States: **Open → In progress → Pending validation → Solved**. **Mitigated*
 
 Gravity: **P0** Critical/loss commitment of datos/indisponibilidad; **P1** Safety, flow or incorrect essential result; **P2** Degradation with alternative; **P3** Cosmetics. Work order and blocking are decided separately. 005–008 move from historical P0 to P1 by functional impact: continuing blocking the cloud of 13, except for validating 008. Its urgency is not reduced.
 
-| ID | Gravedad | Incluido en v0.0.13 | Estado al entrar en Deploying |
+| ID | Gravedad | Alcance de v0.0.13 | Estado actual y siguiente puerta |
 | --- | --- | --- | --- |
 | 001 | P1 | Sí: refresco seguro y fusión de eventos de validadores | Pendiente prueba concurrente y 3×3 en Kind/Hetzner |
 | 002 | — | Resuelto históricamente | Solved desde 2026-08-19 |
-| 003–004 | P1 | No: endurecimiento de CA K3s y SSH en CI | Abiertas; adelantadas a P0 de v0.0.13b; cierre verificable antes del siguiente pipeline privilegiado |
+| 003–004 | P1 | No: endurecimiento de CA K3s y SSH en CI | Implementación en checkout: CA/nombre TLS y `known_hosts` fijado; pendiente aceptación del preflight y SHA efectivo |
 | 005–006 | P1 | Sí: fechas UTC/ISO y presentación terminal | Pendiente matriz de navegador LIGHT/BLOCKCHAIN |
 | 007–008 | P1 | Sí: consensus-v2 y exclusión de errores del voto | Pendiente matriz de empate, timeout y reintento en destino |
-| 009–010 | P1 | No: revisión humana obligatoria e informe reutilizable | Abiertas para v0.0.14 |
+| 009–010 | P1 | No: revisión humana obligatoria e informe reutilizable | Abiertas; alcance del rediseño frontend v0.0.14 |
 | 011–012 | P1 | Sí: aislamiento por propietario y validación JWT | Pendiente evidencia con dos identidades y tokens negativos |
 | 013–014 | P1 | Sí: citas canónicas y resumen de orden parcial | Pendiente prueba completa de ruta y navegador en destino |
 | 015–016 | P1 | Sí: Source Router y regresión local estricta | Pendiente proveedores externos, despliegue y navegador |
 | 017 | P1 | Sí: runner, corpus, visor y trazas | Abierta: SMART 19/22 y DIRECT 12/22 e2e estrictos; gold sin homologar |
 | 018–019 | P1 | Sí: enlaces saneados y contadores/polling corregidos localmente | Pendiente enlace en navegador y matriz de llegadas/duplicados/errores |
-| 020 | P2 | Parcial: detección estricta de overflow | Abierta: faltan corrección y prueba móvil/ES/EN |
+| 020 | P2 | Parcial: detección estricta de overflow | Abierta; corrección y prueba móvil/ES/EN en v0.0.14 |
 | 021 | P1 | Parcial: origen, metadatos, filtro oficial y motor de adquisición | Abierta: primarias inaccesibles, copias y política documental |
 | 022 | P2 | Sí: taxonomía y route-v2 | Pendiente realineación y métricas de caché en Hetzner |
 | 023 | P1 | Sí: registro BLOCKCHAIN v2 por CID | Pendiente prueba en destino |
@@ -30,7 +30,7 @@ Gravity: **P0** Critical/loss commitment of datos/indisponibilidad; **P1** Safet
 | 026 | P1 | Sí: motor DIRECT medible; corrección de recuperación no incluida | Abierta: 88/139 descargas útiles y primarias inaccesibles |
 | 027 | P1 | Parcial: polling y diagnóstico | Abierta: una orden DIRECT quedó DOCUMENT_CREATED tras timeout de sondeo |
 
-**La inclusión en la release no cierra una incidencia.** Las P1 abiertas y el aplazamiento de 003/004 condicionan la aceptación. La revisión y el modo de extracción deben quedar identificados y verificados en los pods. Una campaña corta después de cada corrección y el lote completo posterior deben conservar manifiesto, órdenes y trazas. La comparación SMART/DIRECT no aísla la adquisición: la temperatura y la versión de configuración observada de generación también cambiaron.
+**La inclusión en una release no cierra una incidencia.** Las P1 abiertas y la aceptación operativa de 003/004 condicionan el GO. La revisión y el modo de extracción deben quedar identificados en los pods. Una campaña corta después de cada corrección y el lote completo posterior deben conservar manifiesto, órdenes y trazas. La comparación SMART/DIRECT no aísla la adquisición: también cambiaron temperatura y versión de configuración.
 
 ## Incidencias previas, revisadas
 
@@ -50,13 +50,13 @@ remains active; the fixture must still fail soon if configuration is missing (01
 
 ### ISSUE-003 - IC does not authenticate the K3s API with its CA
 
-- **Confirmado:** `.gitlab-ci.yml` conserva `--insecure-skip-tls-verify=true`.
-- **Close:** verify the K3s API CA and TLS name and reject a wrong CA or server name before deployment. Objetivo adelantado de v0.0.16 a **v0.0.13b, P0/S01** según [la ficha histórica](releases/v0.0.13b.md). Sigue abierta: no ejecutar otro pipeline privilegiado con verificación omitida; demostrar rechazo antes de acciones sobre el clúster.
+- **Implementado en el checkout:** `.gitlab-ci.yml` entrega `K3S_CA_B64` a `scripts/ci/prepare-kube-access.sh`, que fija la CA en kubeconfig, elimina `insecure-skip-tls-verify` y comprueba la configuración resultante.
+- **Pendiente de aceptación:** demostrar en el preflight del SHA candidato el rechazo de CA o nombre TLS erróneos antes de acciones sobre el clúster y cotejarlo con el despliegue. El objetivo P0/S01 adelantado se conserva en [la ficha histórica](releases/v0.0.13b.md).
 
 ### ISSUE-004 - CI does not set the server SSH key
 
-- ** Confirmed:** `.gitlab-ci.yml` feeds `known_hosts` from `ssh-keyscan`.
-- **Close:** pin the independently verified host key, reject a missing or changed key and document rotation. Objetivo adelantado de v0.0.16 a **v0.0.13b, P0/S01** según [la ficha histórica](releases/v0.0.13b.md). Sigue abierta: verificar la identidad antes de otro pipeline privilegiado y probar fallo con clave ausente/cambiada.
+- **Implementado en el checkout:** CI exige `HETZNER_SSH_KNOWN_HOSTS_B64`; `prepare-kube-access.sh` verifica la entrada del host y usa `StrictHostKeyChecking=yes` con el archivo aportado.
+- **Pendiente de aceptación:** cotejar la clave con una huella verificada fuera del canal SSH, demostrar fallo con clave ausente o cambiada y documentar la rotación en el preflight del SHA candidato.
 
 ### ISSUE-005 - Dates, time zones and time states inconsistent with the results GUI
 
@@ -98,14 +98,14 @@ count, final status and absence of voto/evidencia; try individual retry without 
 
 - **Advance:** `renderEditableAssertionsTable` allows editing texto/categoria,
 add and delete. It remains available to publish directly; the human revision path is not guaranteed or covered by regression.
-- **Close at 14:** human path text → extraction → revision → confirmation
+- **Close at v0.0.14:** human path text → extraction → revision → confirmation
 → validation; explicit automatic API. Test units, dates, denial, composite statements and context; do not confuse category with truthfulness.
 
 ### ISSUE-010 - Result does not present main evidence or reusable report
 
 - **Advance:**There are Evidences, Fragments and Link-by-Validator tabs.
 The main summary by statement and the reusable report are missing.
-- **Close on 14:** original text, verdict, source, date, fragment and
+- **Close in v0.0.14:** original text, verdict, source, date, fragment and
 Visible and exportable limitations. Differentiate Blockchain traceability from factual evidence; use "Check Content" consistently.
 
 ## Hallazgos nuevos — 2026-09-05
@@ -216,7 +216,7 @@ Complete validation requests, calculates pending as the maximum between the pers
 
 - **Reproduced:** 847 px document with 390 px viewport in LIGHT and
 BLOCKCHAIN; navigation occupies much of the screen and the warning comes out of the visible width. In Spanish, "valid", "errors" and "Publish News" appear.
-- **Close:** without horizontal page scroll at 390 px, compact navigation,
+- **Objetivo v0.0.14:** without horizontal page scroll at 390 px, compact navigation,
 Content warnings and accessible result; ES/EN complete and consistent actions. Validate keyboard and focus, not just viewport size.
 
 ## Hallazgos nuevos — 2026-09-11

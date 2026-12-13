@@ -1,66 +1,94 @@
-# Uso del ejecutor de campaña S03
+# Campaña S03 en fases separadas
 
-El motor `scripts/security/run_s03_campaign.py` se lanza desde el checkout de la VM del portátil. Crea tres usuarios `TrustNewsWeb`, tres integraciones OAuth y dos organizaciones desechables; comprueba autenticación, propiedad, cuotas y ciclo de vida OAuth; y borra por identificadores exactos los registros de Keycloak y MongoDB que creó. El diario privado permite reanudar únicamente la limpieza. El informe de seguridad está en `report.md` y `report.json`.
+El mismo ejecutor se usa en `kind` y Hetzner: `prepare`, despliegue externo ON, `verify-on`, `test`, `cleanup`, despliegue externo OFF y `verify-off`. `prepare`, `verify-on`, `cleanup` y `verify-off` se ejecutan en el host con contexto Kubernetes. `test` se ejecuta en una VM sin kubeconfig, acceso MongoDB ni Keycloak Admin. No existe la fase `all`. El motor no lanza pipelines ni aplica cambios de configuración para activar OAuth.
 
-## Requisitos y límites
+## Presupuesto y ficheros
 
-- Python del entorno operativo con `httpx` y `pymongo`, Node.js 22+, Chrome, `kubectl` con el contexto elegido y los motores S03 del mismo SHA. Ejecutar desde la raíz del checkout. No usar identidades históricas ni organizaciones compartidas.
-- Directorio de estado bajo `secrets/campaigns/<campaña>/`, propiedad del operador y modo `0700`. Contiene IDs técnicos y puede contener artefactos de navegador: no publicarlo. El informe puede ir a `tests/data/frontend-e2e/artifacts/<campaña>/`; ambos árboles están ignorados por Git. No reutilizar un nombre de campaña tras `--apply`.
-- `--plan` consulta el runtime y calcula un hash sin crear identidades ni órdenes. `--apply --confirm-plan <hash>` crea y prueba; el hash debe coincidir con el plan revisado. `--cleanup-only` reanuda el borrado exacto sin repetir órdenes. La limpieza se intenta también cuando falla una prueba. Un estado ambiguo deja `NO-GO` y conserva el diario para reconciliación.
-- En `kind`, `--provider-mode mock` exige que el ConfigMap efectivo declare un proveedor simulado. Si declara uno real, se requiere `--provider-mode real`, un límite monetario autorizado y un máximo explícito de intentos. El contador registra cada POST antes de enviarlo, incluidos rechazos, replays y timeouts; el valor total no puede superar 15. El valor USD declarado es una **puerta de autorización**, no una lectura de factura: cotejar el coste del proveedor antes de afirmar que se respetó el presupuesto. El informe no inventa costes ausentes.
-- En Hetzner, el operador genera únicamente el certificado cliente de Cloudflare y deja certificado y clave privada en la VM bajo `secrets/pkis/`. El programa recibe **rutas**, nunca el contenido de la clave. No se necesita token ni API de Cloudflare: el motor no consulta ni modifica certificados o reglas. Se requieren dos comandos versionados/aprobados para activar y revertir OAuth mediante el pipeline; los ejecuta como listas JSON de argumentos, sin shell.
-- `sync-scripts` instala desde el SHA del pipeline el ejecutor, su puente mTLS, el runner Chrome, los casos LIGHT y esta guía en el host Hetzner. No copia `secrets/`, credenciales, certificados ni estado. La campaña sigue ejecutándose desde la VM; la copia remota es un artefacto operativo versionado, no una ejecución remota.
+`--max-e2e-tests` admite 0–15 por campaña. Cada petición que podría crear una orden reserva una plaza antes de enviarse; timeout y resultado incierto mantienen la reserva. El límite por campaña no amplía el presupuesto agregado autorizado. `--resume` conserva el presupuesto y no repite una escritura incierta.
 
-## Lanzamiento en kind
+Los directorios privados son `0700` y los ficheros `0600`. El host administrativo conserva `admin-state.json`, `deployment-on.json`, `deployment-off.json`, `cleanup-results.json` y `final-report.json`. A TEST se transfieren solo `manifest.json` y `accounts.json`; TEST devuelve `test-results.json` y, durante las transiciones de ciclo de vida, `admin-request.json`. El host devuelve `admin-response.json` a TEST. `e2e-budget.json` y `lifecycle-private.json` permanecen en TEST; este último contiene un JWT temporal y nunca se transfiere. Ningún JSON de campaña se sube a Git. El certificado cliente Cloudflare y su clave solo están en la VM de TEST.
 
-Elegir un nombre nuevo. Este ejemplo autoriza como máximo nueve POST de generación para esa campaña. El límite monetario de 0,50 USD es el presupuesto **total de la validación kind** acordado para esta sesión: antes de reintentar, descontar todos los intentos y el gasto de campañas anteriores. El script limita los POST de cada campaña, pero no puede leer por sí solo el gasto agregado del proveedor. El artículo sintético es el caso LIGHT versionado.
+PREPARE lee `--campaign-spec-file`, un perfil JSON versionado con organizaciones, identidades, cuotas y acciones. El [perfil mixto](s03-campaign-example.json) reproduce la campaña A/B y el [perfil solo OAuth](s03-campaign-oauth-only.json) permite probar integraciones sin recrear cuentas GUI. Ambos se sincronizan con los scripts operativos. El motor valida las referencias, IDs, límites, acciones permitidas y presencia de al menos una integración OAuth antes de crear recursos. El perfil queda copiado en el diario administrativo para que CLEANUP conserve el inventario exacto. No contiene secretos. Para mantener los casos de cuota de estos perfiles, la primera integración tiene límite 1; cambiar las cuotas exige revisar las expectativas del TEST.
 
-```bash
-cd /home/adminu/blockchain/tfm
-CAMPAIGN=s03-kind-aaaammdd-01
-COMMON=(--environment kind --context kind-trust-news --campaign "$CAMPAIGN" \
-  --state-dir "secrets/campaigns/$CAMPAIGN" \
-  --report-dir "tests/data/frontend-e2e/artifacts/$CAMPAIGN" \
-  --provider-mode real --max-real-attempts 9 --max-cost-usd 0.50)
+PREPARE y CLEANUP usan las conexiones administrativas a MongoDB y Keycloak mediante `kubectl port-forward`; no necesitan el certificado cliente mTLS público. Solo TEST recibe `--cert-file` y `--key-file` desde la VM externa.
 
-./.venv/bin/python -m scripts.security.run_s03_campaign "${COMMON[@]}"
-# Revisar CAMPAIGN_PLAN sha256=... y el estado de los preflights.
-./.venv/bin/python -m scripts.security.run_s03_campaign "${COMMON[@]}" \
-  --apply --confirm-plan '<SHA256_DEL_PLAN>'
+## Contrato de evidencia de despliegue
+
+Cada verificación recibe un JSON privado `0600` con el mismo esquema en ambos entornos:
+
+```json
+{
+  "schema": 1,
+  "environment": "kind",
+  "candidate_sha": "<SHA completo de 40 o 64 hexadecimales>",
+  "deployment_id": "<identificador del despliegue externo>",
+  "images": {
+    "gateway": "sha256:<64 hexadecimales>",
+    "admin": "sha256:<64 hexadecimales>",
+    "news-handler": "sha256:<64 hexadecimales>",
+    "generate-asertions": "sha256:<64 hexadecimales>"
+  }
+}
 ```
 
-Si kind dispone de un proveedor realmente simulado, sustituir el modo por `--provider-mode mock --max-mock-attempts 30` y dejar `--max-real-attempts 0 --max-cost-usd 0`. El script excluye completamente los controles `EDGE-*` en `kind`.
+En Hetzner, el operador obtiene el SHA, identificador y digests del pipeline y `build.json` del candidato aprobado; en kind, del despliegue local versionado. El motor coteja los cuatro digests con los `imageID` de todos los pods Ready, las variables efectivas de OAuth y Blockchain de los contenedores aplicables y los ConfigMaps. El SHA es una declaración del artefacto externo: debe cotejarse además con la procedencia del pipeline o build local antes de entregar el JSON. No incluir tokens ni claves.
 
-## Lanzamiento en Hetzner desde la VM
+## Secuencia común
 
-Preparar previamente los dos candidatos/SHA aprobados y dos archivos privados `0600` que contengan **listas JSON de argumentos**, uno para el pipeline OAuth ON y otro para OAuth OFF. Cada comando debe desplegar el perfil `apis-frontend-prod` con Blockchain OFF y fallar si el SHA o el rollout no coincide con lo aprobado. El script comprueba los flags efectivos, pero no crea commits ni hace push. Las rutas de certificado/clave se solicitan como argumentos; no copiar la clave al host Hetzner.
-
-```bash
-cd /home/adminu/blockchain/tfm
-CAMPAIGN=s03-hetzner-aaaammdd-01
-COMMON=(--environment hetzner --context default --campaign "$CAMPAIGN" \
-  --state-dir "secrets/campaigns/$CAMPAIGN" \
-  --report-dir "tests/data/frontend-e2e/artifacts/$CAMPAIGN" \
-  --provider-mode real --max-real-attempts 15 --max-cost-usd '<PRESUPUESTO_APROBADO>' \
-  --cert-file 'secrets/pkis/<certificado-cliente>.pem' \
-  --key-file 'secrets/pkis/<clave-cliente>.pem' \
-  --activate-command-file 'secrets/campaigns/<comando-oauth-on>.json' \
-  --rollback-command-file 'secrets/campaigns/<comando-oauth-off>.json')
-
-./.venv/bin/python -m scripts.security.run_s03_campaign "${COMMON[@]}"
-./.venv/bin/python -m scripts.security.run_s03_campaign "${COMMON[@]}" \
-  --apply --confirm-plan '<SHA256_DEL_PLAN>'
-```
-
-La prueba pública emula clientes normales: las peticiones HTTP y Chrome presentan el certificado y la clave al hostname público mediante el puente local de un solo hostname. El script no consulta ni modifica Cloudflare; el certificado y su configuración deben estar previamente habilitados. La clave permanece local y nunca llega al servidor.
-
-## Reanudar limpieza y leer el resultado
-
-Usar los mismos argumentos de entorno, contexto, campaña, estado y credenciales operativas, añadiendo `--cleanup-only`. Este modo no crea cuentas ni órdenes. En Hetzner ejecuta también el comando de rollback OAuth. El certificado queda intacto para su gestión independiente.
+Sustituir `<ENTORNO>` por `kind` o `hetzner`, `<CONTEXTO>` por el contexto administrativo correspondiente y `<TRABAJO>` por un directorio privado nuevo. PREPARE acepta el valor OAuth efectivo existente (ON u OFF) y lo guarda en `admin-state.json`; no cambia la configuración. Blockchain debe permanecer OFF. `VERIFY ON` exige que OAuth esté efectivamente ON antes de TEST. En kind, PREPARE admite URLs HTTP(S) locales; para una VM TEST en otro host, las rutas deben ser alcanzables desde esa VM.
 
 ```bash
-./.venv/bin/python -m scripts.security.run_s03_campaign "${COMMON[@]}" --cleanup-only
-cat "tests/data/frontend-e2e/artifacts/$CAMPAIGN/report.md"
+ADMIN=(--environment '<ENTORNO>' --context '<CONTEXTO>' \
+  --campaign-id '<ID_CAMPAÑA>' --work-dir '<TRABAJO>' --max-e2e-tests 0 \
+  --campaign-spec-file docs/security/s03-campaign-example.json)
+# En kind añadir --frontend-url y --gateway-url correspondientes al Ingress.
+python -m scripts.security.run_s03_campaign --phase prepare "${ADMIN[@]}"
+# Revisar el plan y la capacidad de borrado antes de aplicar:
+python -m scripts.security.run_s03_campaign --phase prepare "${ADMIN[@]}" --apply
 ```
 
-`PLAN_RESULT READY` solo acredita el preflight de lectura. `CAMPAIGN_RESULT PASS` exige que el borrado por ID termine y que los controles ejecutados pasen; `NO-GO` incluye controles `FAILED` o `BLOCKED`, limpieza incompleta o dudas sobre recursos persistentes. `--cleanup-only` escribe `cleanup-report.md` y muestra `CLEANUP_RESULT PASS` sin sustituir el informe E2E anterior. Si el proveedor es real y el script no puede leer la factura, `COST-BILLING=BLOCKED`: el máximo monetario declarado no se presenta como gasto observado. Los mensajes Kafka ya publicados, logs, backups y facturación del proveedor no se pueden borrar selectivamente mediante este script; deben figurar como residuos sujetos a retención y cotejo.
+PREPARE termina con `WAITING_FOR_DEPLOYMENT`. Si falla parcialmente, conservar `admin-state.json` y ejecutar CLEANUP; no repetir altas. Después ejecutar **fuera del motor** el despliegue versionado ON: GitLab en Hetzner o el procedimiento local en kind. Comprobar sus logs y procedencia, preparar `deployment-on.json` y ejecutar:
+
+```bash
+python -m scripts.security.run_s03_campaign --phase verify-on "${ADMIN[@]}" \
+  --deployment-evidence-file '<TRABAJO>/deployment-on.json'
+```
+
+Solo `VERIFY_ON PASS` permite copiar `manifest.json` y `accounts.json` a la VM de TEST. Usar el canal autorizado, sin copiar `admin-state.json` ni los JSON de despliegue. En Hetzner el canal documentado es SCP por el puerto 2222. TEST requiere el mismo archivo ejecutor versionado que PREPARE; el manifiesto vincula su hash y las credenciales desechables.
+
+Para cada orden aceptada con HTTP 202, TEST consulta su detalle durante un plazo acotado y exige al menos una aserción. Un estado terminal de fallo, un detalle inaccesible o el vencimiento del plazo detienen nuevas altas y dejan `NO-GO`; las reservas ya registradas no se liberan. El HTTP 202 acredita la recepción de la solicitud, no la generación ni la validación.
+
+```bash
+python -m scripts.security.run_s03_campaign --environment '<ENTORNO>' \
+  --phase test --campaign-id '<ID_CAMPAÑA>' --work-dir '<TRABAJO_TEST>' \
+  --max-e2e-tests 0
+```
+
+En Hetzner añadir `--cert-file` y `--key-file` apuntando a los ficheros privados del certificado cliente mTLS en la VM TEST; TLS valida con la CA indicada o el almacén del sistema. En kind, TEST permite TLS autofirmado solo en ese entorno y puede usar el Ingress local. TEST no recibe `--context`. Si se interrumpe, usar `--resume` con los mismos archivos y presupuesto; no reenviar una creación ambigua.
+
+TEST termina primero con `TEST_RESULT WAITING_ADMIN` y escribe `admin-request.json`. Copiar ese archivo y la versión actual de `test-results.json` al host administrativo. Revisar la acción y ejecutar en ese host:
+
+```bash
+python -m scripts.security.run_s03_campaign --phase admin-action "${ADMIN[@]}" --apply
+```
+
+El motor usa el plan/hash del provisionador S03 para la integración desechable identificada en la petición, registra la acción antes de aplicarla y escribe `admin-response.json` privado. Copiar esa respuesta a la VM TEST y repetir el comando TEST con `--resume`. El mismo intercambio se repite para `rotate`, `suspend` y `reactivate`; TEST valida la credencial antigua, el JWT emitido antes de suspensión y la credencial nueva. Para que el JWT siga vigente, completar la transición de suspensión con prontitud. Si una acción queda `started` sin resultado `applied`, no repetirla automáticamente: inspeccionar Keycloak y el diario privado. Si TEST termina con `NO-GO`, continuar con CLEANUP. `admin-response.json` de rotación contiene solo la nueva credencial desechable y debe mantenerse en el canal privado, sin incluirla en informes.
+
+Devolver `test-results.json` al host administrativo y ejecutar CLEANUP incluso si TEST falló o no empezó:
+
+```bash
+python -m scripts.security.run_s03_campaign --phase cleanup "${ADMIN[@]}" --apply
+```
+
+Si CLEANUP falla, contener el acceso con el candidato OFF y reanudar el borrado desde el diario privado cuando se resuelva la causa. Después del despliegue externo OFF, crear `deployment-off.json` con la misma estructura y ejecutar:
+
+```bash
+python -m scripts.security.run_s03_campaign --phase verify-off "${ADMIN[@]}" \
+  --deployment-evidence-file '<TRABAJO>/deployment-off.json'
+```
+
+`verify-off` puede registrar la contención aunque el borrado siga pendiente; el informe final solo se emite tras CLEANUP y OFF verificados. La revocación del certificado de prueba Cloudflare y la comprobación pública de su rechazo pertenecen al operador: el motor no administra Cloudflare. Restos en Kafka, logs, backups o facturación se registran según su política de retención.
+
+## Límites de la aceptación
+
+El campo `outcome=PASS` del informe final se limita a las fases automatizadas. `security_decision` queda `PENDING_EXTERNAL_GATES` hasta integrar la aceptación de todos los componentes, backups, TLS, Cloudflare y revocación del certificado; cualquier fallo automatizado produce `NO-GO`. `verify-on` y `verify-off` comprueban cuatro cargas críticas. No ejecutar tráfico real en Hetzner hasta validar este intercambio distribuido en kind, revisar candidatos ON/OFF y acreditar los preflights del despliegue.

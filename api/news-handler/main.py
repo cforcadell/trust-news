@@ -117,7 +117,7 @@ BLOCKCHAIN_ENABLED = os.getenv("BLOCKCHAIN_ENABLED", "false").strip().lower() in
 
 MONGO_URI = build_mongo_uri_from_env()
 MONGO_DBNAME = os.getenv("MONGO_DBNAME", "newsdb")
-MONGO_COLLECTION = os.getenv("MONGO_COLLECTION", "orders")
+MONGO_COLLECTION = os.getenv("MONGO_COLLECTION", "news")
 MONGO_EVENTS_COLLECTION = os.getenv("MONGO_EVENTS_COLLECTION", "events")
 MONGO_VALIDATIONS_COLLECTION = os.getenv("MONGO_VALIDATIONS_COLLECTION", "validations")
 MONGO_CONFIG_COLLECTION = os.getenv("MONGO_CONFIG_COLLECTION", "config")
@@ -2386,7 +2386,7 @@ async def list_news(
     query = {} if admin else {"client_id": client_id}
     
 
-    cursor = db.news.find(query, {
+    cursor = orders_collection.find(query, {
         "_id": 1, "order_id": 1, "status": 1, "hash_text": 1,
         "client_id": 1, "created_by_username": 1,
     })

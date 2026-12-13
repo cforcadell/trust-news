@@ -39,13 +39,15 @@ def main():
         parser.error("--minutes must be between 1 and 1440")
     if not os.getenv("MONGO_URI") and not (os.getenv("MONGO_APP_USER") and os.getenv("MONGO_APP_PWD")):
         parser.error("MongoDB credentials must be supplied through the News Handler environment")
+    if not os.getenv("MONGO_COLLECTION") or not os.getenv("MONGO_EVENTS_COLLECTION"):
+        parser.error("MONGO_COLLECTION and MONGO_EVENTS_COLLECTION must come from the News Handler environment")
 
     now = datetime.now(timezone.utc)
     counts = {"eligible": 0, "already_expired": 0, "missing_start": 0, "updated": 0, "conflict": 0}
     with MongoClient(build_mongo_uri_from_env(), serverSelectionTimeoutMS=5000) as client:
         db = client[os.getenv("MONGO_DBNAME", "newsdb")]
-        orders = db[os.getenv("MONGO_COLLECTION", "orders")]
-        events = db[os.getenv("MONGO_EVENTS_COLLECTION", "events")]
+        orders = db[os.environ["MONGO_COLLECTION"]]
+        events = db[os.environ["MONGO_EVENTS_COLLECTION"]]
         cursor = orders.find(
             {"status": "VALIDATION_PENDING", "validation_deadline_at": {"$exists": False}},
             {"order_id": 1, "validation_started_at": 1, "validation_revision": 1},

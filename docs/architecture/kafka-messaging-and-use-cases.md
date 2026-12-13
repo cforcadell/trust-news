@@ -9,7 +9,7 @@ Assermetry uses Kafka as an asynchronic bus between microservices. The main patt
 3. The microservice publishes a response or event.
 4. news-handler consumes responses, updates MongoDB and advances the order status.
 
-The main order collection is maintained in MongoDB, usually orders. Events are also recorded in events for traceability.
+The main order collection is maintained in MongoDB using News Handler's `MONGO_COLLECTION` (`news` in the current manifests). Events use `MONGO_EVENTS_COLLECTION` (`events` in the current manifests).
 
 ## Services involved
 

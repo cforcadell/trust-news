@@ -201,23 +201,34 @@ def _guided_fields_and_apply(family, operation):
             args += [flag, value]
         module = "scripts.security.provision_s03_organization"
     elif family == "gui":
-        suggestion = suggested_id(context, "web", python)
-        if not suggestion:
-            return
-        username = field_default("OpenID username", suggestion)
-        if not username:
-            return
-        org_id = str(uuid.uuid4())
-        args += ["--username", username, "--org-id", org_id]
-        email = field("Optional email")
-        if email:
-            args += ["--email", email]
-        for flag, label in (("--news-generation-limit", "News generation limit"),
-                            ("--blockchain-validation-limit", "Blockchain validation limit")):
-            value = field_default(label, "9999")
-            if value is None or not value.isdecimal():
+        if operation == "delete":
+            username = field("Exact OpenID username to delete")
+            if not username:
                 return
-            args += [flag, value]
+            args += ["--username", username, "--operation", "delete"]
+            delete_orders = field_default("Delete this user's terminal orders (yes/no)", "no")
+            if delete_orders is None or delete_orders.lower() not in {"yes", "no"}:
+                return
+            if delete_orders.lower() == "yes":
+                args.append("--delete-orders")
+        else:
+            suggestion = suggested_id(context, "web", python)
+            if not suggestion:
+                return
+            username = field_default("OpenID username", suggestion)
+            if not username:
+                return
+            org_id = str(uuid.uuid4())
+            args += ["--username", username, "--org-id", org_id]
+            email = field("Optional email")
+            if email:
+                args += ["--email", email]
+            for flag, label in (("--news-generation-limit", "News generation limit"),
+                                ("--blockchain-validation-limit", "Blockchain validation limit")):
+                value = field_default(label, "9999")
+                if value is None or not value.isdecimal():
+                    return
+                args += [flag, value]
         module = "scripts.security.provision_s03_gui_user"
     else:
         if operation == "create":
@@ -277,11 +288,14 @@ def app():
         if family < 0 or family == 2:
             return
         if family == 0:
-            selected = menu("Web users", ["Create / resume", "List / inspect", "Back"])
+            selected = menu("Web users", ["Create / resume", "List / inspect",
+                                          "Delete managed user", "Back"])
             if selected == 0:
                 guided("gui", "create")
             elif selected == 1:
                 inventory("web")
+            elif selected == 2:
+                guided("gui", "delete")
         else:
             ops = ["Create integration", "List integrations", "Create organization", "List organizations",
                    "Change integration limits", "Rotate secret", "Suspend integration",

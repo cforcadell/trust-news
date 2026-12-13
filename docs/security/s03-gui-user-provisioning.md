@@ -7,7 +7,12 @@ ni modifica clientes Keycloak. No concede roles administrativos.
 
 El motor crea el usuario deshabilitado en Keycloak, le asigna una contraseña temporal con
 `UPDATE_PASSWORD`, crea su membresía S03 y su cuota de aplicación con la clave `user_<sub>` y solo
-entonces habilita el usuario. La alta comprende la identidad y credenciales iniciales,
+entonces habilita el usuario.
+Las altas nuevas guardan un registro privado de procedencia para que la baja
+individual pueda comprobarla sin conservar la contraseña temporal. La baja usa el
+mismo módulo con `--operation delete`, plan de solo lectura y hash revisado.
+
+La alta comprende la identidad y credenciales iniciales,
 la membresía/organización y el registro de cuota; no debe considerarse completa si
 cualquiera de estos pasos falla. En el dry-run se deben indicar límites explícitos
 para `news_generation` y `blockchain_validation`; ambos forman parte del hash
@@ -19,7 +24,7 @@ el username para mantener estable el plan dry-run/apply. Las membresías
 existentes conservan su `org_id`; no se recalcula ni migra. Antes de escribir,
 rechaza nombres existentes ajenos al motor, membresías inactivas o conflictivas
 y configuración S03/Web incompleta. Si se interrumpe con una membresía S03
-válida, el usuario deshabilitado puede reanudarse y recibirá una nueva
+válida y procedencia verificable, el usuario deshabilitado puede reanudarse y recibirá una nueva
 contraseña temporal. Si el proceso se corta antes de crear la membresía, solo
 se puede reanudar con `--resume-unmarked-disabled`, tras confirmar que ese
 usuario fue creado por el intento fallido. El plan exige además que siga
@@ -156,9 +161,12 @@ confirmar `mode=quota_only quota=active`; después se puede verificar en
 `clients_quotas` que `status=Active`, los límites coinciden y el consumo inicial
 es cero, sin imprimir el `client_id`.
 
-Entregar la contraseña temporal al titular por un canal privado y retirarla del
-host cuando haya cambiado la contraseña. La clave `quota_client_id` del archivo
-privado identifica la cuota para futuras operaciones de administración. Aunque
+Entregar la contraseña temporal al titular por un canal privado y retirar el
+archivo de credenciales del host cuando haya cambiado la contraseña. El motor
+conserva por separado `secrets/clients/gui-<username>.provenance.json` (modo
+0600), que vincula issuer, usuario, subject y organización y permite una baja
+posterior sin depender del perfil de atributos de Keycloak. No retirar este
+registro hasta que la baja termine. Aunque
 el alta establezca límites, S05 sigue pendiente: usar solo topes aprobados y
 mantener supervisión de gasto en las pruebas.
 Para la prueba S03, iniciar sesión con cada cuenta y buscar por ID una orden de
@@ -167,6 +175,54 @@ la otra. Registrar el código y el cuerpo sin tokens ni secretos. Una respuesta
 consultas cruzadas; no sustituye las demás pruebas de borde ni la aceptación
 integral. Devolver el maintenance lock al estado operativo acordado al terminar
 la ventana.
+
+### Baja individual verificada (kind y Hetzner)
+
+El menú **Web users → Delete managed user** usa el mismo motor que la CLI. Pide
+el username exacto y si deben borrarse sus órdenes terminales. La campaña S03
+reutiliza la eliminación de identidad; su diario aporta la procedencia de
+cuentas de campañas anteriores. Para un alta parcial hecha con la versión que
+dependía de una marca Keycloak, el motor acepta el archivo privado de
+credenciales solo si la cuenta está deshabilitada y el username y alias de cuota
+coinciden exactamente. Antes de borrar ese archivo, crea el registro de
+procedencia duradero. Si faltan ambos, la baja queda bloqueada.
+
+Mantener el lock de mantenimiento activo durante la baja. Usar `default` en
+Hetzner o `kind-trust-news` en kind; en ambos casos el contexto se pasa
+explícitamente. Desde `~/trust-news` en Hetzner, o la raíz del checkout en kind:
+
+```bash
+"$HOME/trust-news-ops-venv/bin/python" -m scripts.security.provision_s03_gui_user \
+  --context default --username usuario_de_prueba --operation delete --delete-orders
+```
+
+En kind, sustituir el Python por el entorno local con `httpx` y `pymongo` y
+`default` por `kind-trust-news`. Omitir `--delete-orders` si la cuenta solo se
+usó para login y lecturas. El dry-run muestra estado `READY`, número de órdenes
+terminales y `plan_sha256`; no imprime `sub`, UUID interno ni datos de órdenes.
+Si aparecen órdenes y falta `--delete-orders`, el plan se bloquea. También se
+bloquea si alguna orden aún está activa: esperar su estado final y repetir el
+dry-run, sin reintentar la creación.
+
+```bash
+"$HOME/trust-news-ops-venv/bin/python" -m scripts.security.provision_s03_gui_user \
+  --context default --username usuario_de_prueba --operation delete --delete-orders \
+  --apply --confirm-context default --confirm-plan '<SHA256 revisado>'
+```
+
+El motor lee de `apis/news-handler-config` los nombres efectivos de las
+colecciones de órdenes, eventos y validaciones, y los incluye en el hash del
+plan. Así consulta la misma colección que News Handler (por ejemplo, `news`)
+en kind y Hetzner. Deshabilita primero al usuario y vuelve a comprobar las órdenes. Si
+se autorizó `--delete-orders`, elimina por ID exacto sus registros de MongoDB
+en las colecciones de órdenes, eventos y validaciones configuradas (por ejemplo,
+`news`, `events` y `validations`); después elimina membresía, cuota, usuario
+Keycloak, el archivo privado de contraseña si aún existe y el registro de
+procedencia. Comprueba ausencia
+antes de comunicar `s03_gui_delete=APPLIED`. Un fallo intermedio deja la cuenta
+deshabilitada y requiere un nuevo dry-run para reanudar; no se reutiliza el
+hash anterior. Los mensajes Kafka, logs y objetos externos siguen su propia
+retención y no forman parte de esta baja de identidad y órdenes MongoDB.
 
 ## Registro Hetzner/K3s — 2026-11-15
 

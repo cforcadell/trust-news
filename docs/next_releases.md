@@ -1,29 +1,25 @@
 # Next versions
 
-This document contains only versions after the current version. The current local development is [v0.0.13c](version.md); release history is in [releases.md](releases.md).
-
-Actualización del 21-11-2026: **v0.0.13c es el desarrollo local de generación y cierre de órdenes; v0.0.13d hereda el alcance P1 antes del acceso autónomo de v0.0.14**. Las demos de v0.0.13b siguen sujetas a sus puertas en Hetzner y al límite de mTLS, gasto supervisado y hasta dos organizaciones. Ningún cambio se considera implantado por aparecer en este roadmap.
-
-S04 (segmentación), S05 (cuotas idempotentes), S06 (estado/vigencia), S07b (identidad, ACL y eventos Kafka), S08→S09, S10, OAuth API y S11/S12 completos pasan de la planificación anterior de v0.0.13c a v0.0.13d. Siguen pendientes y bloquean el acceso autónomo. S07a cubre el transporte Kafka cifrado y superó en kind los E2E técnico y funcional; su aceptación en Hetzner sigue pendiente.
+Este documento contiene los hitos posteriores a [v0.0.13d](releases.md#v0013d--integraciones-oauth-y-cuotas-idempotentes), marcada como released por decisión de planificación. El trabajo sin implementar o sin aceptación integral está en [backlog.md](backlog.md); released no equivale a GO para clientes ni a despliegue de todos los controles.
 
 ## Summary
 
 | Version | Objective | Main exit criterion |
 | --- | --- | --- |
-| v0.0.13d | Seguridad para acceso autónomo limitado | P1 diferidos, recuperación y aceptación integral en Hetzner |
-| v0.0.14 | Beta closed by invitation | Hasta dos clientes autónomos, dos evaluaciones y un candidato para piloto |
-| v0.0.15 | Pilot with design partners | A pilot with evidence of value and explicit decision of continuity |
-| v0.0.16 | Production preparation | Hardening and recovery demonstrated; risks resolved or accepted |
+| v0.0.14 | Rediseño frontend | Flujos GUI coherentes, accesibles y probados en escritorio y móvil |
+| v0.0.15 | Beta closed by invitation | Hasta dos clientes autónomos, dos evaluaciones y un candidato para piloto |
+| v0.0.16 | Pilot with design partners | A pilot with evidence of value and explicit decision of continuity |
+| v0.0.17 | Production preparation | Hardening and recovery demonstrated; risks resolved or accepted |
 | v0.9.0 | Release Candidate | Full regression and formal decision GO/NO-GO |
 | v1.0.0 | Controlled production | Repeatable case, contractual commitment and accepted transaction |
 
-## v0.0.13d — Seguridad para acceso autónomo limitado
+## v0.0.14 — Rediseño frontend
 
-**Planificada.** Cierra S04, S05, S06, S07b, S08→S09, S10, OAuth API y S11/S12 completos con evidencias Hetzner sobre candidato exacto. S08 restaura antes de S09; S03 ya exige verificación criptográfica y S10 endurece JWKS. [Alcance y puertas](releases.md#v0013d--seguridad-para-acceso-autónomo-limitado). Su GO prepara la puerta propia de v0.0.14; no abre acceso autónomo ni retira mTLS.
+**Planificada.** Rediseñar de forma transversal la GUI existente: navegación, jerarquía visual, formularios, estados de orden, revisión de aserciones, evidencias y resultados. Conservar acciones, rutas, permisos, datos de auditoría y flujos OIDC; unificar componentes y patrones compartidos para escritorio y móvil. Incluir accesibilidad, teclado, foco, ES/EN y las incidencias [009, 010 y 020](issues.md). Validar los recorridos LIGHT y SMART con pruebas de navegador y sin ampliar el acceso autónomo. Las puertas técnicas y operativas pendientes siguen en [backlog.md](backlog.md).
 
-## v0.0.14 - Beta closed by invitation
+## v0.0.15 - Beta closed by invitation
 
-**Prerequisito:** cerrar v0.0.13d y la aceptación funcional requerida. El corte de mTLS exige ventana y rollback propios.
+**Prerequisito:** cerrar los bloqueos de acceso autónomo de [backlog.md](backlog.md) y la aceptación funcional requerida. El corte de mTLS exige ventana y rollback propios.
 
 ### Objective
 
@@ -102,7 +98,7 @@ certificate of endorsement retains administrative access.
 - Two external evaluations completed and one design candidate identified
 partner with problem, metric and possible pilot.
 
-## v0.0.15 - Pilot with design partners
+## v0.0.16 - Pilot with design partners
 
 ### Objective
 
@@ -119,7 +115,7 @@ in the components concerned.
 - Laterance measurement, cost per validation, perceived quality, repetition and
 support load.
 
-This hardening is limited to the components affected by the pilot. Pipeline identity belongs to `v0.0.13b`; P1 segmentation and autonomous admission belong to `v0.0.13d`. The pilot verifies they remain effective. General supply-chain hardening remains at `v0.0.16`. Geth must pass its security activation gate before any ON use, including a pilot.
+This hardening is limited to the components affected by the pilot. Pipeline identity belongs to `v0.0.13b`; P1 segmentation and autonomous admission remain in [backlog.md](backlog.md). The pilot verifies they remain effective. General supply-chain hardening remains at `v0.0.17`. Geth must pass its security activation gate before any ON use, including a pilot.
 
 Disposable data can accept risk of loss. Data to be stored requires minimal backup before entering; irreplaceable data are not supported until a standalone restoration is demonstrated.
 
@@ -129,13 +125,13 @@ The reputation of validators and dedicated LLM is only incorporated if the pilot
 
 At least one pilot ends up with evidence of value and an explicit decision to continue, change the product or stop the use case.
 
-## v0.0.16 - Production preparation
+## v0.0.17 - Production preparation
 
 ### Objective
 
 Converting the validated platform with customers into a service that can be operated. It is a stabilization version and does not incorporate commercial functionalities except those necessary to close a production risk.
 
-Los controles P0 de [v0.0.13b](releases/v0.0.13b.md) y P1 de [v0.0.13d](releases.md#v0013d--seguridad-para-acceso-autónomo-limitado) son prerrequisitos. Los apartados siguientes verifican su continuidad y completan P2 y la preparación productiva. Si un control ya cerrado regresa, se bloquea la promoción.
+Los controles P0 de [v0.0.13b](releases/v0.0.13b.md) y los P1 abiertos de [backlog.md](backlog.md) son prerrequisitos. Los apartados siguientes verifican su continuidad y completan P2 y la preparación productiva. Si un control ya cerrado regresa, se bloquea la promoción.
 
 ### Identity Hardening
 
@@ -166,8 +162,8 @@ and virtual hosts of the PRC.
 - Only publish modules and methods consumed by the application.
 - Keep RPC as `ClusterIP`, no Ingress or NodePort.
 - Check that the CNI applies `NetworkPolicy`.
-- Implement progressive `default-deny` with minimal allowables, including DNS.
-- Aislar Geth, MongoDB, PostgreSQL, Kafka, IPFS, panels and services
+- Revalidar el `default-deny` y las reglas mínimas de S04, incluido DNS.
+- Verificar aislamiento de Geth, MongoDB, PostgreSQL, Kafka, IPFS, panels and services
   administrativos.
 - Prove that an unauthorized pod cannot reach sensitive services.
 
@@ -187,11 +183,11 @@ multinode infrastructure; a replica in a node is not presented as HA.
 
 ### Backups, restoration and operation
 
-- Create external MongoDB and PostgreSQL encryption backups from Keycloak.
+- Revalidar las copias externas cifradas de MongoDB y Keycloak/PostgreSQL exigidas por S08.
 - Support genesis, keystores, Ethereum credentials, contract, ABI,
 categories, Kubernet secrets, CI/CD variables, API keys and OIDC secrets.
 - Check hash, date, size, encryption and readability outside the cluster.
-- Restore MongoDB and Keycloak in an isolated destination and check login and
+- Repetir la restauración aislada de MongoDB y Keycloak y comprobar login y
   recuentos.
 - Check the address and bytecode of the contract against the baseline.
 - Rehearsing application rollback, manifests, configuration, images and data.

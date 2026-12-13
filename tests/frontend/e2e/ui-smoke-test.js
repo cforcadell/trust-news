@@ -25,9 +25,12 @@ const FRONTEND_URL = process.env.ASSERMETRY_URL || "https://localhost:7443/gui/"
 const USERNAME = process.env.ASSERMETRY_USERNAME;
 const PASSWORD = process.env.ASSERMETRY_PASSWORD;
 const LOGIN_ONLY = process.env.ASSERMETRY_LOGIN_ONLY === "true";
+const ORDER_ID_PATTERN = /^[0-9a-f-]{36}$/i;
+const INSPECT_ORDER_ID = String(process.env.ASSERMETRY_INSPECT_ORDER_ID || "").trim();
+const SESSION_PROBE = process.env.ASSERMETRY_SESSION_PROBE === "true";
 const FORBIDDEN_ORDER_IDS = (() => {
   const parsed = JSON.parse(process.env.ASSERMETRY_FORBIDDEN_ORDER_IDS || "[]");
-  if (!Array.isArray(parsed) || parsed.some(id => !/^[0-9a-f-]{36}$/i.test(id))) {
+  if (!Array.isArray(parsed) || parsed.some(id => !ORDER_ID_PATTERN.test(id))) {
     throw new Error("ASSERMETRY_FORBIDDEN_ORDER_IDS debe ser una lista de UUID.");
   }
   return parsed;
@@ -188,6 +191,12 @@ function normalizeExpected(expected) {
 function validateConfiguration() {
   if (!USERNAME || !PASSWORD) {
     throw new Error("Faltan ASSERMETRY_USERNAME y/o ASSERMETRY_PASSWORD.");
+  }
+  if (INSPECT_ORDER_ID && (!LOGIN_ONLY || !ORDER_ID_PATTERN.test(INSPECT_ORDER_ID))) {
+    throw new Error("ASSERMETRY_INSPECT_ORDER_ID requiere ASSERMETRY_LOGIN_ONLY=true y un UUID válido.");
+  }
+  if (SESSION_PROBE && !LOGIN_ONLY) {
+    throw new Error("ASSERMETRY_SESSION_PROBE requiere ASSERMETRY_LOGIN_ONLY=true.");
   }
   if (!new Set(["LIGHT", "BLOCKCHAIN"]).has(VALIDATION_MODE)) {
     throw new Error("ASSERMETRY_VALIDATION_MODE debe ser LIGHT o BLOCKCHAIN.");
@@ -592,6 +601,48 @@ async function run() {
 
   if (LOGIN_ONLY) {
     await checkForbiddenOrders();
+    if (INSPECT_ORDER_ID) {
+      const inspected = await evaluate(`(async () => {
+        const response = await fetch('/backend/orders/${INSPECT_ORDER_ID}', {
+          headers: { Authorization: 'Bearer ' + keycloak.token },
+        });
+        if (!response.ok) return { httpStatus: response.status };
+        const order = await response.json();
+        return {
+          httpStatus: response.status,
+          orderId: order.order_id,
+          status: order.status,
+          validationMode: order.validation_mode,
+          validatorsPending: order.validators_pending,
+          assertionCount: Array.isArray(order.assertions) ? order.assertions.length : null,
+          validationCount: Array.isArray(order.validations) ? order.validations.length : null,
+        };
+      })()`);
+      report.inspectedOrder = inspected;
+      addCheck("existing-order-readable",
+        inspected.httpStatus === 200 && inspected.orderId === INSPECT_ORDER_ID,
+        { actual: inspected.httpStatus });
+    }
+    if (SESSION_PROBE) {
+      const session = await evaluate(`(async () => {
+        const refreshed = await keycloak.updateToken(-1);
+        const response = await fetch('/backend/orders/list', {
+          headers: { Authorization: 'Bearer ' + keycloak.token },
+        });
+        return { refreshed, listStatus: response.status };
+      })()`);
+      report.sessionProbe = { ...session, logoutLoginVisible: false };
+      addCheck("session-refresh", session.refreshed === true && session.listStatus === 200,
+        { refreshed: session.refreshed, listStatus: session.listStatus });
+      await evaluate(`(() => { document.querySelector('#btn-logout').click(); return true; })()`);
+      try {
+        await waitFor("document.querySelector('#kc-form-login')", 45000);
+        report.sessionProbe.logoutLoginVisible = true;
+      } catch (_) {
+        report.sessionProbe.logoutLoginVisible = false;
+      }
+      addCheck("session-logout", report.sessionProbe.logoutLoginVisible);
+    }
     finalizeDiagnostics();
     report.finishedAt = new Date().toISOString();
     report.durationMs = Date.parse(report.finishedAt) - Date.parse(report.startedAt);

@@ -1,6 +1,6 @@
 # Releases
 
-Este documento distingue versiones desplegadas, desarrollo local y siguientes hitos. Una entrada planificada o sin commit no acredita implementación en Hetzner/K3s. La ficha actual es [v0.0.13c](version.md) y el roadmap está en [next_releases.md](next_releases.md).
+Este documento contiene solo las versiones liberadas, hasta v0.0.13d. El estado de una release se distingue de su etiquetado Git y de la aceptación operativa para clientes. La ficha [v0.0.13c](version.md) conserva su fotografía histórica; las versiones no liberadas están en [next_releases.md](next_releases.md) y el trabajo pendiente en [backlog.md](backlog.md).
 
 ## v0.0.13b — Plataforma de demos controladas
 
@@ -25,19 +25,15 @@ No hay etiqueta local ni promoción comprobada a ambas ramas `main`. Antes de et
 - Corrección local sin commit para v0.0.13c: reserva, consumo y liberación atómicos de cuota humana de generación; supresión del segundo cargo Kafka y reglas compartidas de identidad y transición con las cuotas de integraciones. [Evidencia kind y límites](security/cuotas-kind-validacion-2026-12-01.md). Es un adelanto parcial de S05; falta cotejar su inclusión en un candidato y aceptarlo en Hetzner.
 - **GO/NO-GO:** requiere candidato de un solo SHA, preflights y verificación efectiva en Hetzner/K3s; mantiene NO-GO para clientes mientras sigan abiertas las puertas de demos v0.0.13b. No habilita acceso autónomo.
 
-## v0.0.13d — Seguridad para acceso autónomo limitado
+## v0.0.13d — Integraciones OAuth y cuotas idempotentes
 
-**Estado: planificada; es el alcance antes asignado a v0.0.13c y sus paquetes siguen sin aceptación.** Hito entre v0.0.13c y beta cerrada v0.0.14. Conserva motores compartidos y completa las barreras que las demos guiadas compensan operativamente:
+**Estado: released por decisión de planificación del 13-12-2026; no consta etiqueta local `v0.0.13d` ni aceptación integral del candidato.** El alcance se limita a lo implementado en el repositorio y a la evidencia registrada. Released no es GO para clientes, beta ni producción.
 
-- S04: segmentación declarativa default-deny con enforcement probado; S05: completar y aceptar las cuotas por organización e integración, concurrencia, replay, límites y contabilidad de gasto más allá de la corrección humana adelantada en v0.0.13c; S06: estado/vigencia y revocación de organizaciones, usuarios y clientes; S07b: identidad, ACL y política de eventos Kafka.
-- S08: copia cifrada externa y restauración aislada MongoDB/Keycloak, **antes** de S09: migración reproducible de MongoDB 4.4 a versión soportada con retorno ensayado. S10 completa caché, rotación y fallo acotado de JWKS sobre el verificador S03.
-- S11/S12 completos: contrato de borde, aislamiento, gasto, bajas, mensajería, recuperación y regresión LIGHT/SMART sobre SHA/digests exactos. Los hallazgos P0 requieren contención inmediata; no esperan esta versión.
-- OAuth para integraciones API: [diseño](architecture/designs/oauth-api-integrations-design.md) e [implementación local](security/s03-api-integrations.md) de clientes nuevos por integración, asociación S03, cuota y ciclo de vida. `TrustNewsApi` queda destinado a retirada; `TrustNewsWeb` y el login GUI permanecen fuera del cambio. Activación, despliegue y aceptación pendientes.
-- **GO:** todos los P1 anteriores implementados y aceptados en Hetzner, con recuperación, operación y riesgos residuales documentados. Este GO acredita preparación para la puerta propia de v0.0.14; no abre acceso autónomo. La estimación histórica 178–314 h correspondía al alcance integral anterior y debe reestimarse para el trabajo restante.
-
-## v0.0.14 — Beta cerrada por invitación
-
-**Estado: planificada y condicionada a v0.0.13d y aceptación funcional aplicable.** Acceso autónomo de hasta dos clientes, retirada controlada del mTLS general con gate de rutas y mTLS administrativo conservados, revocación probada y aceptación propia. [Alcance y aceptación](next_releases.md#v0014---beta-closed-by-invitation). Esta entrada no autoriza abrir el acceso ni indica cambios aplicados al borde.
+- Motor S03 de integraciones API: cliente nuevo por integración, asociación con organización, acciones autorizadas, cuota, ciclo de vida y aislamiento; `TrustNewsWeb` conserva el login GUI. `TrustNewsApi` se rechaza para integraciones nuevas, pero su retirada efectiva requiere cotejo en el entorno. [Contrato](security/s03-api-integrations.md).
+- Cuotas idempotentes para generación humana y OAuth con reserva, consumo o liberación y operación asociada a la orden. El código y las pruebas locales cubren el doble cargo; la aceptación de concurrencia, replay, fallos y gasto permanece en [backlog.md](backlog.md).
+- CI con CA K3s aportada y verificación de nombre TLS, `known_hosts` aportado y `StrictHostKeyChecking=yes`; la configuración antigua descrita en ISSUE-003/004 ya no corresponde al checkout. Su aceptación operativa exige preflight y evidencias del SHA desplegado.
+- Campaña OAuth Hetzner del 13-12: una orden LIGHT llegó a `VALIDATED` y se verificó la baja exacta de dos recursos desechables, según [registro operativo](../working.md). Replay, aislamiento cruzado, rotación y el ciclo OFF quedaron fuera de ese resultado. El overlay productivo declara OAuth ON; su estado efectivo y procedencia de imágenes requieren cotejo al promover.
+- S04, el cierre integral de S05/S06/S07b/S08→S09/S10, S11/S12 y la aceptación restante de OAuth pasan a [backlog.md](backlog.md). No forman parte del alcance released.
 
 ## v0.0.13 — Estabilización funcional
 
@@ -55,7 +51,7 @@ No hay etiqueta local ni promoción comprobada a ambas ramas `main`. Antes de et
 
 - `assermetry.com` was published using Cloudflare with strict TLS and the
 Hetzner's origin limited to its verified networks.
-- The mTLS general temporary condition was maintained as `v0.0.14` and mTLS protection
+- The mTLS general temporary condition was maintained for the later beta gate (now `v0.0.15`) and mTLS protection
 Permanent Administrative Office of Keycloak.
 - OIDC was aligned with the canonical issuer and log login, session were checked,
   renovación del token y logout.
@@ -68,7 +64,7 @@ and allowed both access to be recovered by disableting it.
 Restarts, nine `Bound` PVC and observability available.
 - `ISSUE-001` remains mitigated and its resolution is moved to `v0.0.13`.
 - Controlled revocation of a disposable administrative certificate
-will be done in `v0.0.14`.
+is now scheduled for `v0.0.15`.
 
 [Detalle completo del cierre de v0.0.12](releases/v0.0.12.md).
 

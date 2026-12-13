@@ -1,14 +1,13 @@
 # Documentación de Assermetry
 
-La referencia para el alcance, estado y puertas de la versión en curso es
-[version.md](version.md). Hetzner/K3s es preproducción; los nombres técnicos
+El alcance liberado más reciente está en [v0.0.13d](releases.md#v0013d--integraciones-oauth-y-cuotas-idempotentes) y las puertas pendientes en [backlog.md](backlog.md). [version.md](version.md) conserva la fotografía fechada de v0.0.13c. Hetzner/K3s es preproducción; los nombres técnicos
 `-prod` de perfiles y overlays no acreditan producción. Las pruebas en kind no
 acreditan el mismo resultado en Hetzner.
 
 ## Guías vigentes
 
-- **Estado y planificación:** [versión actual v0.0.13c](version.md),
-  [archivo v0.0.13b](releases/v0.0.13b.md), [roadmap desde v0.0.13d](next_releases.md), [historial de releases](releases.md),
+- **Estado y planificación:** [releases hasta v0.0.13d](releases.md),
+  [archivo v0.0.13b](releases/v0.0.13b.md), [roadmap desde v0.0.14](next_releases.md), [backlog](backlog.md),
   [incidencias funcionales](issues.md) y [bitácora operativa](../working.md).
 - **Despliegue:** [kind local](deploy/skaffold-local.md),
   [Hetzner/K3s](deploy/skaffold-server.md), [procedimientos comunes](deploy/k8s-common.md),
@@ -19,7 +18,7 @@ acreditan el mismo resultado en Hetzner.
   [diseño S02](architecture/designs/s02-design.md), [diseño S03](architecture/designs/s03-design.md),
   [S03 en Skaffold](security/s03-skaffold.md),
   [migración de propietarios](security/s03-owner-migration.md),
-  [alta GUI y cuotas](security/s03-gui-user-provisioning.md) y
+  [alta GUI y cuotas](security/s03-gui-user-provisioning.md), [integraciones OAuth](security/s03-api-integrations.md), [campaña S03](security/run-s03-campaign.md) y
   [Kafka TLS S07a](security/s07a-kafka-tls.md).
 - **Pruebas:** [catálogo y selección de suites](tests/tests.md),
   [E2E de navegador](../tests/frontend/e2e/README.md),

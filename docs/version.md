@@ -1,8 +1,10 @@
 # v0.0.13c — Generación y cierre de órdenes
 
+> Archivo histórico: fotografía del 03-12-2026. Para el estado vigente consultar [releases.md](releases.md), [backlog.md](backlog.md) y [next_releases.md](next_releases.md). Las referencias de estado y configuración que siguen describen aquella fecha.
+
 **Estado local al 03-12-2026: `postTFM` en `2eab4fb33644fb800f8c10d9e412f698903f0077`, con la corrección de cuotas aún sin commit. NO-GO para abrir a clientes.** El operador indica que v0.0.13c ya está publicada en GitLab y GitHub; la etiqueta y su SHA no están en las referencias locales y la consulta de ambos remotos falló por DNS. Por ello, esta ficha no atribuye la corrección a la release publicada ni acredita su despliegue en Hetzner/K3s. La evidencia histórica de despliegue `722c1d57` tampoco acredita este árbol.
 
-El [registro de v0.0.13b](releases/v0.0.13b.md) conserva el alcance de demos controladas y sus puertas pendientes. Esta versión incorpora el trabajo posterior de `postTFM` y el cierre de validaciones por plazo incluido en `43ef063`. El alcance que antes figuraba como v0.0.13c (S04, S05, S06, S07b, S08→S09, S10, OAuth autónomo y S11/S12 completos) pasa a [v0.0.13d](releases.md#v0013d--seguridad-para-acceso-autónomo-limitado).
+El [registro de v0.0.13b](releases/v0.0.13b.md) conserva el alcance de demos controladas y sus puertas pendientes. Esta versión incorpora el trabajo posterior de `postTFM` y el cierre de validaciones por plazo incluido en `43ef063`. El alcance integral que entonces se asignó a v0.0.13d está ahora en [backlog.md](backlog.md); la release v0.0.13d quedó limitada a [lo implementado](releases.md#v0013d--integraciones-oauth-y-cuotas-idempotentes).
 
 ## Base de Git y contenido
 
@@ -39,4 +41,4 @@ El [diseño de OAuth para integraciones API](architecture/designs/oauth-api-inte
 
 Antes de actualizar una publicación de v0.0.13c: cotejar sus tags y SHA reales en GitLab y GitHub, revisar el diff posterior, fijar un SHA candidato, ejecutar preflights sobre él, verificar render, configuración e imágenes efectivos en Hetzner/K3s, probar cuotas y cierre por plazo con datos desechables, y registrar la decisión GO/NO-GO. Esta ficha no acredita esos pasos.
 
-[v0.0.13d](releases.md#v0013d--seguridad-para-acceso-autónomo-limitado) conserva los P1 diferidos antes de la beta cerrada v0.0.14. La v0.0.13c no habilita OAuth autónomo, retirada de mTLS, beta ni producción.
+La planificación posterior está en [backlog.md](backlog.md) y [next_releases.md](next_releases.md). La v0.0.13c no habilitó retirada de mTLS, beta ni producción.

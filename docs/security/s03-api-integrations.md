@@ -1,6 +1,6 @@
 # S03 — integraciones API con cliente propio
 
-**Estado:** implementación local sin despliegue ni aceptación E2E. `S03_INTEGRATIONS_ENABLED=false` en los overlays local y productivo. No habilitar acceso autónomo por la presencia de este código. [Diseño y contrato](../architecture/designs/oauth-api-integrations-design.md).
+**Estado:** implementación incluida en [v0.0.13d](../releases.md#v0013d--integraciones-oauth-y-cuotas-idempotentes), con campañas parciales en kind y Hetzner. El overlay local declara `S03_INTEGRATIONS_ENABLED=false` y el productivo `true`; confirmar el valor efectivo en cada despliegue. La aceptación integral sigue en [backlog.md](../backlog.md). [Diseño y contrato](../architecture/designs/oauth-api-integrations-design.md).
 
 ## Identidad y alcance
 
@@ -71,4 +71,4 @@ Antes de cambiar `S03_INTEGRATIONS_ENABLED` a `true`, probar en kind y después 
 - login, refresh, logout, rutas y cuotas GUI con `TrustNewsWeb` sin regresión;
 - reconciliación de reservas pendientes y eventos Kafka sin doble cobro, además de rollback y observabilidad sin secretos.
 
-La aceptación de MongoDB/Kafka, los límites de gasto y el corte de `TrustNewsApi` **no se han ejecutado** por esta implementación local. Mantener NO-GO para clientes hasta completar las puertas de v0.0.13d y la decisión explícita de release.
+La aceptación integral de MongoDB/Kafka, los límites de gasto y el corte de `TrustNewsApi` sigue pendiente. Mantener NO-GO para clientes hasta completar las [puertas del backlog](../backlog.md) y registrar la decisión operativa.

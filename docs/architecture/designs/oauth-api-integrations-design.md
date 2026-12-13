@@ -1,6 +1,6 @@
 # OAuth para integraciones API — identidad propia por integración
 
-**Estado:** diseño con implementación local en el árbol de trabajo; retirada efectiva de `TrustNewsApi`, aceptación y despliegue pendientes. `S03_INTEGRATIONS_ENABLED=false` por defecto. **Hito:** v0.0.13d, antes de habilitar acceso autónomo. No acredita el GO de v0.0.13b ni el de v0.0.13c. [Alta y mantenimiento](../../security/s03-api-integrations.md).
+**Estado:** diseño implementado en el alcance [v0.0.13d](../../releases.md#v0013d--integraciones-oauth-y-cuotas-idempotentes); retirada efectiva de `TrustNewsApi` y aceptación integral pendientes. El valor por defecto del código es `false`; los overlays local y productivo declaran valores distintos. [Alta y mantenimiento](../../security/s03-api-integrations.md) · [puertas pendientes](../../backlog.md).
 
 ## Alcance y punto de partida
 

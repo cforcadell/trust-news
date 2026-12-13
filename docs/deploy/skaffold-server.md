@@ -6,7 +6,7 @@ Runbook operating the Hetzner environment. This document contains only:
 - repeatable deployment, verification and recovery procedures;
 - the next steps that have not yet been implemented.
 
-El estado y las puertas de la versión actual están en [`version.md`](../version.md), el roadmap en [`next_releases.md`](../next_releases.md), la historia de versiones en [`releases.md`](../releases.md) y las incidencias en [`issues.md`](../issues.md). Los procedimientos comunes están en [`k8s-common.md`](k8s-common.md).
+El alcance liberado está en [`releases.md`](../releases.md), las puertas abiertas en [`backlog.md`](../backlog.md), el roadmap en [`next_releases.md`](../next_releases.md) y las incidencias en [`issues.md`](../issues.md). Los procedimientos comunes están en [`k8s-common.md`](k8s-common.md).
 
 Hetzner/K3s es actualmente **preproducción**. Los nombres `-prod` son identificadores técnicos de perfiles y overlays; no acreditan producción. Esta guía sirve también para otro K3s después de adaptar dominio, issuer, Ingress, certificados y comprobaciones de CI al destino.
 
@@ -60,7 +60,7 @@ The five custom rules are occupied and retain this order:
 | ---: | --- | --- |
 | 1 | `Maintenance lock - assermetry.com` | Selective; check it before each window |
 | 2 | `Permanent mTLS - administration` | Active and permanent |
-| 3 | `Temporary mTLS gate - assermetry.com` | Activate to `v0.0.14` |
+| 3 | `Temporary mTLS gate - assermetry.com` | Mantener hasta la transición de `v0.0.15` |
 | 4 | `Permanent block - non-public resources` | Activa |
 | 5 | `Permanent block - unexpected backend methods` | Activa |
 
@@ -88,7 +88,7 @@ As long as the time rule is active:
 - a valid certificate allows for continuation until subsequent checks;
 - a revoked certificate must be rejected.
 
-In `v0.0.14`, only the time rule will be removed. MTLS is not removed from the hostname and the administrative rule, including `/backend/admin/llm` and `/backend/admin/llm/*`, is not removed.
+En `v0.0.15` se prevé retirar la condición temporal de mTLS. La regla administrativa, incluidos `/backend/admin/llm` y `/backend/admin/llm/*`, permanece.
 
 In that same window the time rule is replaced by a permanent `default deny` rule of paths. `/` and `/gui` single redirects do not consume Custom Rules slots. If the maintenance lock is retained, the final composition still occupies five rules: lock, administrative mTLS, non-public resources, Gateway methods and `default deny`. If the lock is removed by a separate operational decision, four remain; the previous three permanent rules alone do not block routes such as `/wp-admin/` in Cloudflare.
 
@@ -779,7 +779,7 @@ kubectl get pvc -n infra
 kubectl get pvc -n blockchain
 ```
 
-Active PVC destructive restorations are prohibited. Según [la planificación vigente](../releases.md#v0013d--seguridad-para-acceso-autónomo-limitado), S08 se prepara desde ahora y una copia y restauración demostrada son necesarias antes de conservar datos; su cierre y la migración MongoDB se planifican en v0.0.13d. Las demos solo admiten datos desechables mientras esa puerta no esté superada.
+Active PVC destructive restorations are prohibited. Según el [backlog vigente](../backlog.md), S08 exige copia externa cifrada y restauración aislada antes de conservar datos; S09 migra MongoDB después de esa prueba. Las demos solo admiten datos desechables mientras esa puerta no esté superada.
 
 ---
 

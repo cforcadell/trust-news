@@ -15,10 +15,7 @@ problem:
 > available sources of knowledge, rather than relying on a single
 > general-purpose AI model?**
 
-Version `v0.0.13` was reported deployed in Hetzner with LIGHT/SMART and
-blockchain disabled; its acceptance remains pending. The current local
-development is [v0.0.13c](docs/version.md), which has no final commit, tag or
-verified Hetzner deployment. See the [release history](docs/releases.md).
+The latest documented release scope is [v0.0.13d](docs/releases.md#v0013d--integraciones-oauth-y-cuotas-idempotentes). Hetzner/K3s remains preproduction; the recorded OAuth campaign completed one LIGHT order, while the full admission and recovery gates remain open. See the [backlog](docs/backlog.md) and [future roadmap](docs/next_releases.md).
 
 Assermetry is currently a research and product-validation prototype. It is not
 yet a production fact-checking service, and its automated results should not be
@@ -671,10 +668,11 @@ acceptance are still pending. Deployment alone does not establish factual
 quality or a release tag.
 Versioned documentation:
 
-- [Current local version](docs/version.md)
+- [Latest release scope](docs/releases.md#v0013d--integraciones-oauth-y-cuotas-idempotentes)
 - [v0.0.13 deployment record](docs/releases/v0.0.13.md)
 - [Release history](docs/releases.md)
 - [Future roadmap](docs/next_releases.md)
+- [Open work and acceptance gates](docs/backlog.md)
 - [Known issues](docs/issues.md)
 
 Planned progression:
@@ -684,11 +682,12 @@ Planned progression:
 | `v0.0.12` | Closed | Cloudflare perimeter, controlled access and administrative protection |
 | `v0.0.13` | Deployed; acceptance pending | Functional stabilization and repeatable private demo |
 | `v0.0.13b` | Work recorded; demo acceptance pending | [Controlled demos](docs/releases/v0.0.13b.md), with mTLS and supervised spending |
-| `v0.0.13c` | Local development; uncommitted deadline closure | [Generation and order completion](docs/version.md) |
-| `v0.0.13d` | Planned | [P1 security and autonomous access preparation](docs/releases.md#v0013d--seguridad-para-acceso-autónomo-limitado) |
-| `v0.0.14` | Planned | Closed beta by invitation |
-| `v0.0.15` | Planned | Design-partner pilot with explicit success criteria |
-| `v0.0.16` | Planned | Production hardening, recovery and operational readiness |
+| `v0.0.13c` | Released scope; [dated record](docs/version.md) | Generation and order completion |
+| `v0.0.13d` | Released scope; acceptance gates open | [OAuth integrations and idempotent quotas](docs/releases.md#v0013d--integraciones-oauth-y-cuotas-idempotentes) |
+| `v0.0.14` | Planned | [Frontend redesign](docs/next_releases.md#v0014--rediseño-frontend) |
+| `v0.0.15` | Planned | Closed beta by invitation |
+| `v0.0.16` | Planned | Design partner pilot with explicit success criteria |
+| `v0.0.17` | Planned | Production hardening, recovery and operational readiness |
 | `v0.9.0` | Planned | Release Candidate and formal GO/NO-GO decision |
 | `v1.0.0` | Planned | Controlled production after technical and product acceptance |
 
@@ -817,9 +816,9 @@ then inspect live pods and logs with `kubectl`.
 - `assermetry.com` is proxied by Cloudflare with strict origin TLS; the Hetzner
   origin accepts application HTTPS only from verified Cloudflare networks.
 - A temporary general mTLS rule protects non-administrative routes through
-  `v0.0.13`. Its controlled removal is planned for `v0.0.14`.
+  `v0.0.13d`. Its controlled removal is planned for `v0.0.15`.
 - The frontend is namespaced under `/gui/`; the edge redirects the root and
-  restricts public paths. The planned `v0.0.14` cutover removes the temporary
+  restricts public paths. The planned `v0.0.15` cutover removes the temporary
   general mTLS condition while retaining path restrictions.
 - Keycloak administrative routes retain permanent mTLS and still require
   Keycloak authentication after the certificate check.
@@ -862,7 +861,7 @@ Important limitations include:
 - Blockchain guarantees integrity of recorded information, not factual
   correctness.
 - Access remains controlled while external evaluation is prepared.
-- [`ISSUE-001`](docs/issues.md#issue-001---carrera-de-inicializacion-en-la-cache-de-validadores-light)
+- [`ISSUE-001`](docs/issues.md#issue-001---initialization-race-in-the-light-validator-cache)
   has a refresh and event-merge implementation included; concurrent validation
   in the target environments remains pending.
 - Memory headroom and rollout scheduling remain under observation, and the

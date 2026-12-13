@@ -12,7 +12,7 @@ The shared procedures are in [`k8s-common.md`](k8s-common.md), the current versi
 4. Para validar Secrets en kind, ejecutar `bash scripts/check_configured_secrets.sh --phase infra` tras desplegar infraestructura y `bash scripts/check_configured_secrets.sh --phase apis` tras desplegar APIs. La fase `infra` solo requiere el Secret del broker; `apis` comprueba además la CA que crea el overlay de APIs y que coincide con la del broker. Se puede repetir ambas comprobaciones cuando las dos fases estén desplegadas.
 5. Abrir Traefik en loopback de la VM, tunelizar `7443` por SSH desde el host y alinear el cliente web OIDC antes del primer login. Comprobar `https://localhost:7443/gui/` y las rutas autenticadas. La aceptación local del camino declarativo S03 quedó cerrada el 13-11-2026 según confirmación del operador; esta evidencia no acredita Hetzner/K3s.
 
-En un **clúster existente**, revisar contexto, PVC, CA y archivos locales; no recrear kind ni regenerar material criptográfico en un redespliegue normal. Las campañas [E2E](#92-matriz-funcional) son opcionales y no acreditan K3s.
+En un **clúster existente**, revisar contexto, PVC, CA y archivos locales; no recrear kind ni regenerar material criptográfico en un redespliegue normal. Las campañas [E2E](#92-functional-matrix) son opcionales y no acreditan K3s.
 
 ---
 

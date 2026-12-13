@@ -281,7 +281,7 @@ The mapper must have:
 
 The Gateway accepts tokens only with `aud` containing `TrustNewsGateway` and with `azp` or `client_id` equal to one of the permitted customers. After changing Keycloak you must request new tokens; existing tokens are not updated.
 
-En Hetzner/K3s de preproducción, el pipeline `infra-prod` aplica y valida estas URLs con el script idempotente documentado en [`skaffold-server.md`](skaffold-server.md#65-alineación-idempotente-de-keycloak). Usar ese mismo script para una recuperación manual.
+En Hetzner/K3s de preproducción, el pipeline `infra-prod` aplica y valida estas URLs con el script idempotente documentado en [`skaffold-server.md`](skaffold-server.md#65-keycloak-idepotent-alignment). Usar ese mismo script para una recuperación manual.
 
 Para obtener un token local sin recurrir a TLS inseguro, abrir temporalmente el
 puerto HTTP interno de Keycloak solo en loopback dentro de la VM y ejecutar la
@@ -450,4 +450,4 @@ Mongo Express:
 kubectl port-forward --address 127.0.0.1 -n infra svc/mongo-express 8081:8081
 ```
 
-This shared procedure links the listener to loopback. The exception for accessing from the host of the local VM is defined in [`skaffold-local.md`](skaffold-local.md#11-acceso-desde-el-host-de-la-vm); it does not apply to production.
+This shared procedure links the listener to loopback. The exception for accessing from the host of the local VM is defined in [`skaffold-local.md`](skaffold-local.md#11-access-from-vm-host); it does not apply to production.

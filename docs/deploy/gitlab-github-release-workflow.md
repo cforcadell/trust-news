@@ -145,7 +145,7 @@ From an authorized client with a valid temporary mTLS certificate, verify `https
 
 Do not disable TLS validation. As long as the time rule is still active, verification requests include `--cert <cert.pem>` and `--key <key.pem>`.
 
-If Cloudflare needs to be isolated during a diagnosis, use the Tráfik tunnel of [`skaffold-server.md`](skaffold-server.md#43-diagnostico-por-tunel), preserving hostname, SNI and validation of the source CA. That check is complementary and does not replace the public border test.
+If Cloudflare needs to be isolated during a diagnosis, use the Tráfik tunnel of [`skaffold-server.md`](skaffold-server.md#43-tunnel-diagnosis), preserving hostname, SNI and validation of the source CA. That check is complementary and does not replace the public border test.
 
 See also:
 

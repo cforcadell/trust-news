@@ -74,3 +74,26 @@ test('timeouts and success without an ID are ambiguous, recoverable and never re
         assert.ok(buttons.every(button => !button.disabled));
     }
 });
+
+test('review button keeps its label for sizing and returns to idle after loading', () => {
+    const button = {
+        dataset: {}, classList: { toggle: (key, value) => { button[key] = value; } },
+        setAttribute: (key, value) => { button[key] = value; }
+    };
+    const context = vm.createContext({
+        document: { getElementById: id => id === 'btn-generateAssertions' && button },
+        safeText: value => value, t: key => key
+    });
+    const pos = source.indexOf('function setAssertionsButtonLoading(');
+    vm.runInContext(source.slice(pos, source.indexOf('\n}', pos) + 2), context);
+    context.setAssertionsButtonLoading(true);
+    assert.equal(button.dataset.label, 'sections.generateAssertions');
+    assert.match(button.innerHTML, /messages.generatingAssertions/);
+    assert.equal(button['aria-busy'], 'true');
+    assert.equal(button.disabled, true);
+    context.setAssertionsButtonLoading(false);
+    assert.equal(button.innerHTML, 'sections.generateAssertions');
+    assert.equal(button.disabled, false);
+    assert.equal(button['is-loading'], false);
+    assert.equal(button['aria-busy'], 'false');
+});

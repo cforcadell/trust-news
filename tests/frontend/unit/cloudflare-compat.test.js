@@ -64,3 +64,15 @@ test('all four owner-provided Cloudflare BLOCK expressions remain documented sep
     assert.match(cloudflare, /cf\.tls_client_auth\.cert_revoked/);
     assert.match(cloudflare, /"GET" "HEAD" "POST" "OPTIONS" "PUT"/);
 });
+
+test('navigation icons are local and keep translated names when collapsed', () => {
+    const symbols = new Set(Array.from(html.matchAll(/<symbol id="(icon-[\w-]+)" viewBox="0 0 24 24">/g), m => m[1]));
+    for (const [, ref] of (html + js).matchAll(/<use href="([^"]+)"/g)) {
+        assert.ok(ref.startsWith('#') && symbols.has(ref.slice(1)), ref);
+    }
+    const items = html.match(/<button class="nav-btn[^\n]+/g);
+    assert.ok(items.length > 0);
+    for (const item of items) {
+        assert.match(item, /data-i18n-aria-label="(nav\.\w+)"><svg class="icon" aria-hidden="true">.*<span data-i18n="\1">/);
+    }
+});

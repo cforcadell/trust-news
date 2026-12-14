@@ -135,3 +135,13 @@ test('no support does not imply contradiction and full evidence stays accessible
     assert.ok(html.includes(context.safeText(quote)));
     assert.equal(context.evidenceSupportsLabel(null), '');
 });
+
+test('untitled source uses its host once and keeps the full URL after the extract', () => {
+    const html = context.renderEvidenceLinks({ evidence_used: [{
+        url: 'https://example.test/document', quote: 'Pasaje de la fuente', published_at: '2026-03-10'
+    }] });
+    assert.match(html, />example\.test<svg class="icon" aria-hidden="true"><use href="#icon-external"/);
+    assert.match(html, /class="evidence-byline">2026-03-10</);
+    assert.ok(html.indexOf('Pasaje de la fuente') < html.indexOf('class="evidence-url"'));
+    assert.match(html, /<summary>URL<\/summary>https:\/\/example\.test\/document/);
+});

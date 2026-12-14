@@ -55,6 +55,7 @@ function clearSessionView() {
     resetPublishedOrderView();
     TABLE_FILTERS_ORDERS = {};
     document.querySelectorAll("main input, main textarea").forEach(field => { field.value = ""; });
+    document.getElementById("characterCount").textContent = "";
     document.querySelectorAll(".table-shell, .dynamic-panel, .dynamic-content, .details-shell").forEach(panel => {
         panel.replaceChildren();
         delete panel._fullData;
@@ -279,10 +280,10 @@ function showSection(sectionId, reset = true, updateHistory = true) {
     }
     activeSection.classList.add("active");
     document.querySelectorAll('.nav-btn').forEach(btn => {
-        btn.classList.remove('active');
-        if (btn.dataset.section === sectionId) {
-            btn.classList.add('active');
-        }
+        const active = btn.dataset.section === (sectionId === "order" ? "orders" : sectionId);
+        btn.classList.toggle("active", active);
+        if (active) btn.setAttribute("aria-current", "page");
+        else btn.removeAttribute("aria-current");
     });
     if (["consistency", "ipfs", "tx", "blocks", "contract"].includes(sectionId)) {
         document.getElementById("audit-nav").open = true;
@@ -639,8 +640,9 @@ function setAssertionsButtonLoading(loading) {
     button.disabled = loading;
     button.classList.toggle("is-loading", loading);
     button.setAttribute("aria-busy", String(loading));
+    button.dataset.label = t("sections.generateAssertions");
     button.innerHTML = loading
-        ? `<span class="button-spinner" aria-hidden="true"></span>${safeText(t("messages.generatingAssertions"))}`
+        ? `<span><span class="button-spinner" aria-hidden="true"></span>${safeText(t("messages.generatingAssertions"))}</span>`
         : safeText(t("sections.generateAssertions"));
 }
 
@@ -1209,11 +1211,11 @@ function renderGlobalOrderStatus(order) {
     if (!order?.order_id) return "";
     const summary = buildVerificationSummary(order, currentOrderEvents);
     return `<div class="order-global-status" role="status">
-        <span><b>${safeText(t("ui.orderId"))}</b> <code>${safeText(order.order_id)}</code></span>
+        <strong>${safeText(t(orderValidationPending(order) ? "ui.provisionalResult" : "ui.result"))}: ${safeText(summary.statusLabel)}</strong>
         ${renderStatusBadge(order.status)}
         <span><b>${safeText(t("ui.mode"))}</b> ${safeText(order.validation_mode || "BLOCKCHAIN")}</span>
         <span><b>${safeText(t("ui.date"))}</b> ${formatAnyDate(order.created_at || order.created)}</span>
-        <span>${safeText(t(orderValidationPending(order) ? "ui.provisionalResult" : "ui.result"))}: ${safeText(summary.statusLabel)}</span>
+        <span class="order-reference"><b>${safeText(t("ui.orderId"))}</b> <code>${safeText(order.order_id)}</code></span>
         <span class="status-value" data-status="${safeText(order.status)}"></span></div>`;
 }
 
@@ -1881,7 +1883,7 @@ function renderOrderWorkbench(container, assertions, orderData) {
             }).join("") || `<p class="empty-state">${safeText(t("ui.noData"))}</p>`}</div>
         </div>
         <div class="workbench-detail">
-            ${selected ? `<div class="workbench-detail-actions"><strong>${safeText(t("ui.assertionNumber", { number: selected.id }))}</strong><button type="button" class="workbench-close btn-tertiary" id="workbenchBack" aria-label="${safeText(t("ui.backToAssertions"))}" title="${safeText(t("ui.backToAssertions"))}"><span>${safeText(t("ui.backToAssertions"))}</span> ×</button></div>` : `<p class="empty-state">${safeText(t("ui.noData"))}</p>`}
+            ${selected ? `<div class="workbench-detail-actions"><strong>${safeText(t("ui.assertionNumber", { number: selected.id }))}</strong><button type="button" class="workbench-close btn-tertiary" id="workbenchBack" aria-label="${safeText(t("ui.backToAssertions"))}" title="${safeText(t("ui.backToAssertions"))}"><svg class="icon" aria-hidden="true"><use href="#icon-back"/></svg><span>${safeText(t("ui.backToAssertions"))}</span></button></div>` : `<p class="empty-state">${safeText(t("ui.noData"))}</p>`}
             <div class="workbench-detail-body">
                 <div class="workbench-subtabs" role="tablist" aria-label="${safeText(t("ui.workbench"))}">
                     ${[["validators", "ui.validatorsSubtab"], ["evidence", "ui.evidenceSubtab"], ["consensus", "ui.consensusSubtab"]].map(([key, label]) => `<button type="button" role="tab" data-workbench-tab="${key}" aria-selected="${workbenchState.subtab === key}">${safeText(t(label))}</button>`).join("")}
@@ -2156,7 +2158,7 @@ function renderTechnicalDetails(container, data) {
             rendered = typeof value === "object" && value !== null ? `<pre class="event-payload-pre">${safeText(JSON.stringify(value, null, 2))}</pre>` : safeText(value ?? "N/A");
         }
         if (["order_id", "cid", "post_id", "postId", "tx_hash", "hash_text"].includes(key) && value) {
-            rendered += ` <button type="button" class="copy-id-button" data-copy-value="${safeText(value)}">${safeText(t("ui.copy"))}</button>`;
+            rendered += ` <button type="button" class="copy-id-button" data-copy-value="${safeText(value)}"><svg class="icon" aria-hidden="true"><use href="#icon-copy"/></svg>${safeText(t("ui.copy"))}</button>`;
         }
         return `<tr><th>${safeText(key)}</th><td>${rendered}</td></tr>`;
     }).join("");
@@ -2286,7 +2288,7 @@ function renderEventsTable(container, events) {
             </table>
             <div class="pagination">
                 <button id="prevPage" class="px-3 py-1 bg-gray-700 rounded disabled:opacity-50">⟵ ${t("ui.previous").replace("‹ ", "")}</button>
-                <span class="text-sm text-gray-300">${t("ui.pageOf", { page, total: totalPages })}</span>
+                <span>${t("ui.pageOf", { page, total: totalPages })}</span>
                 <button id="nextPage" class="px-3 py-1 bg-gray-700 rounded disabled:opacity-50">${t("ui.next").replace(" ›", "")} ⟶</button>
             </div>
         `;
@@ -2920,6 +2922,7 @@ function clearNewsForm() {
     if (newsUrl) newsUrl.value = "";
     if (newsText) {
         newsText.value = "";
+        newsText.dispatchEvent(new Event("input"));
         newsText.focus();
     }
     if (assertionsContainer) assertionsContainer.innerHTML = "";
@@ -2963,6 +2966,7 @@ async function importarNoticia() {
         if (!text) throw new Error("La importación no devolvió texto utilizable.");
 
         newsText.value = text;
+        newsText.dispatchEvent(new Event("input"));
         const fetchedUrl = String(data?.url || "").trim();
         if (fetchedUrl) document.getElementById('newsUrl').value = fetchedUrl;
         alertMessage("Noticia importada correctamente", "success");
@@ -3559,9 +3563,20 @@ function initializeApp() {
             applyTheme(value);
         });
     }
+    const editor = document.getElementById("newsText");
+    const updateCount = () => {
+        const length = Array.from(editor.value).length;
+        document.getElementById("characterCount").textContent = t(length === 1 ? "ui.oneCharacter" : "ui.characterCount", {
+            count: length.toLocaleString(window.I18N.getLanguage())
+        });
+    };
+    editor.addEventListener("input", updateCount);
+    window.addEventListener("trustnews:languagechange", updateCount);
+    updateCount();
+
     const sidebarToggle = document.getElementById("sidebarToggle");
     const updateSidebarLabel = () => {
-        sidebarToggle.textContent = t(document.body.classList.contains("sidebar-collapsed") ? "nav.expand" : "nav.collapse");
+        sidebarToggle.querySelector("span").textContent = t(document.body.classList.contains("sidebar-collapsed") ? "nav.expand" : "nav.collapse");
     };
     window.addEventListener("trustnews:languagechange", updateSidebarLabel);
     if (localStorage.getItem("assermetry.sidebarCollapsed") === "true") document.body.classList.add("sidebar-collapsed");
@@ -3841,7 +3856,7 @@ function renderTableData(container, data) {
     const pageData = filteredData.slice(start, start + TABLE_PAGE_SIZE_ORDERS);
 
     const headerLabels = {
-        order_id: "Order ID",
+        order_id: t("ui.orderId"),
         created_by_username: t("ui.createdBy"),
         client_id: "Client ID",
         validation_mode: t("ui.mode"),
@@ -3859,7 +3874,7 @@ function renderTableData(container, data) {
             let val = row[k] !== undefined ? row[k] : "N/A";
 
             if (k === "order_id" && val !== "N/A") {
-                return `<td><a class="order-id-link" href="#" data-order-id="${safeText(val)}" onclick="event.preventDefault(); navigateToOrderDetails(this.dataset.orderId)">#${shortValue(val, 20)} ↗</a></td>`;
+                return `<td><a class="order-id-link" href="#" data-order-id="${safeText(val)}" onclick="event.preventDefault(); navigateToOrderDetails(this.dataset.orderId)">${shortValue(val, 20)}</a></td>`;
             }
 
             if (k === "status") {
@@ -3916,11 +3931,11 @@ function renderTableData(container, data) {
         <div class="pagination">
             <button onclick="goToTablePage(1)" ${TABLE_PAGE_ORDERS === 1 ? "disabled" : ""}>${t("ui.firstPage")}</button>
             <button onclick="changeTablePage(-1)" ${TABLE_PAGE_ORDERS === 1 ? "disabled" : ""}>${t("ui.previous")}</button>
-            <span class="vote-pill vote-true">${t("ui.pageOf", { page: TABLE_PAGE_ORDERS, total: totalPages })}</span>
+            <span>${t("ui.pageOf", { page: TABLE_PAGE_ORDERS, total: totalPages })}</span>
             <button onclick="changeTablePage(1)" ${TABLE_PAGE_ORDERS === totalPages ? "disabled" : ""}>${t("ui.next")}</button>
             <button onclick="goToTablePage(${totalPages})" ${TABLE_PAGE_ORDERS === totalPages ? "disabled" : ""}>${t("ui.lastPage")}</button>
         </div>
-        <p style="color:var(--text-secondary);font-size:.82rem;margin:10px 0 0;">${t("ui.showingOrders", { shown: pageData.length, total: totalItems })}</p>
+        <p class="table-result-count">${t("ui.showingOrders", { shown: pageData.length, total: totalItems })}</p>
     `;
     container._fullData = data;
     if (isOrdersContainer) labelTableCells(container);
@@ -4334,7 +4349,8 @@ function renderEvidenceLinks(info = {}) {
         const supports = evidenceSupportsLabel(src.supports);
         const publication = typeof src.published_at === "string" && /^\d{4}-\d{2}-\d{2}(T|$)/.test(src.published_at)
             && Number.isFinite(Date.parse(src.published_at)) ? src.published_at.slice(0, 10) : "";
-        const byline = [safeUrl && evidenceUrlHost(safeUrl), publication, supports].filter(Boolean).join(" · ");
+        const host = safeUrl && evidenceUrlHost(safeUrl);
+        const byline = [host !== title && host, publication, supports].filter(Boolean).join(" · ");
         const contextId = src.context_id || src.selected_chunk_id || "";
         const chunkId = src.chunk_id || (Array.isArray(src.included_chunk_ids) ? src.included_chunk_ids.join(", ") : "");
         const meta = [
@@ -4348,11 +4364,11 @@ function renderEvidenceLinks(info = {}) {
         ].filter(Boolean).join(" · ");
         return `
             <li>
-                <div class="evidence-title">${safeUrl ? `<a href="${safeText(safeUrl)}" target="_blank" rel="noopener noreferrer">${safeText(title)}</a>` : safeText(title)}</div>
+                <div class="evidence-title">${safeUrl ? `<a href="${safeText(safeUrl)}" target="_blank" rel="noopener noreferrer">${safeText(title)}<svg class="icon" aria-hidden="true"><use href="#icon-external"/></svg></a>` : safeText(title)}</div>
                 ${byline ? `<div class="evidence-byline">${safeText(byline)}</div>` : ""}
-                ${url ? `<details class="evidence-url"><summary>URL</summary>${safeText(url)}</details>` : ""}
                 ${excerpt ? `<div class="evidence-reason"><strong>${t("ui.excerpt")}:</strong> ${safeText(excerpt)}</div>` : ""}
                 ${reason ? `<div class="evidence-reason"><strong>${t("ui.rationale")}:</strong> ${safeText(reason)}</div>` : ""}
+                ${url ? `<details class="evidence-url"><summary>URL</summary>${safeText(url)}</details>` : ""}
                 ${meta ? `<div class="evidence-meta">${safeText(meta)}</div>` : ""}
             </li>
         `;
@@ -4523,7 +4539,7 @@ function renderValidatorValidationsByOrder(container, groupedOrders) {
         <div class="pagination">
             <button onclick="goToValidatorValidationsPage(1)" ${VALIDATOR_VALIDATIONS_PAGE === 1 ? "disabled" : ""}>${t("ui.firstPage")}</button>
             <button onclick="goToValidatorValidationsPage(${VALIDATOR_VALIDATIONS_PAGE - 1})" ${VALIDATOR_VALIDATIONS_PAGE === 1 ? "disabled" : ""}>${t("ui.previous")}</button>
-            <span class="vote-pill vote-true">${t("ui.pageOf", { page: VALIDATOR_VALIDATIONS_PAGE, total: totalPages })}</span>
+            <span>${t("ui.pageOf", { page: VALIDATOR_VALIDATIONS_PAGE, total: totalPages })}</span>
             <button onclick="goToValidatorValidationsPage(${VALIDATOR_VALIDATIONS_PAGE + 1})" ${VALIDATOR_VALIDATIONS_PAGE === totalPages ? "disabled" : ""}>${t("ui.next")}</button>
             <button onclick="goToValidatorValidationsPage(${totalPages})" ${VALIDATOR_VALIDATIONS_PAGE === totalPages ? "disabled" : ""}>${t("ui.lastPage")}</button>
         </div>
@@ -4600,7 +4616,7 @@ function renderValidatorsTable(validators) {
         <table class="compact-table visual-orders-table">
             <thead>
                 <tr>
-                    <th>Validator Hash</th>
+                    <th>${t("ui.validatorHash")}</th>
                     <th>${t("ui.name")}</th>
                     <th>${t("ui.type")}</th>
                     <th>${t("ui.provider")}</th>
@@ -4617,7 +4633,7 @@ function renderValidatorsTable(validators) {
                     const validator = v.validator || "";
                     return `
                         <tr>
-                            <td><a href="#" onclick="event.preventDefault(); showValidatorDetail('${validatorHashForJs(validator)}')">${shortValue(validator, 18)}</a></td>
+                            <td><a class="order-id-link" href="#" onclick="event.preventDefault(); showValidatorDetail('${validatorHashForJs(validator)}')">${shortValue(validator, 18)}</a></td>
                             <td>${safeText(cfg.name || "-")}</td>
                             <td>${safeText(validatorTypeLabel(cfg.type))}</td>
                             <td>${safeText(cfg.provider || "-")}</td>
@@ -4681,7 +4697,7 @@ async function showValidatorDetail(validatorHash) {
                 <h3>${t("ui.validatorConfig")}</h3>
                 <table class="compact-table">
                     <tbody>
-                        <tr><th>Validator Hash</th><td>${safeText(data.validator || validatorHash)}</td></tr>
+                        <tr><th>${t("ui.validatorHash")}</th><td>${safeText(data.validator || validatorHash)}</td></tr>
                         <tr><th>${t("ui.ipfsConfig")}</th><td>${safeText(data.ipfs_hash || "-")}</td></tr>
                         <tr><th>${t("ui.name")}</th><td>${safeText(cfg.name || "-")}</td></tr>
                         <tr><th>${t("ui.type")}</th><td>${safeText(validatorTypeLabel(cfg.type))}</td></tr>

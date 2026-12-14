@@ -25,10 +25,28 @@
     <script src="/auth/js/keycloak.js"></script>
 </head>
 <body>
+<svg class="icon-library" aria-hidden="true" width="0" height="0">
+    <symbol id="icon-new" viewBox="0 0 24 24"><path d="M5 5h14v14H5z M12 8v8M8 12h8"/></symbol>
+    <symbol id="icon-list" viewBox="0 0 24 24"><path d="M8 5h13M8 12h13M8 19h13M3 5h1M3 12h1M3 19h1"/></symbol>
+    <symbol id="icon-validators" viewBox="0 0 24 24"><path d="M12 2l8 3v6q0 7-8 11-8-4-8-11V5z M8 12l3 3 5-6"/></symbol>
+    <symbol id="icon-audit" viewBox="0 0 24 24"><path d="M15 17H4V3h13v6M7 7h6M7 11h3M19 15a4 4 0 1 1-8 0 4 4 0 1 1 8 0M18 18l4 4"/></symbol>
+    <symbol id="icon-file" viewBox="0 0 24 24"><path d="M5 3h9l5 5v13H5z M14 3v6h5M9 13h6M9 17h4"/></symbol>
+    <symbol id="icon-transfer" viewBox="0 0 24 24"><path d="M3 7h17l-4-4M21 17H4l4 4"/></symbol>
+    <symbol id="icon-block" viewBox="0 0 24 24"><path d="M12 2l9 5v10l-9 5-9-5V7z M3 7l9 5 9-5M12 12v10"/></symbol>
+    <symbol id="icon-code" viewBox="0 0 24 24"><path d="M7 7l-5 5 5 5M17 7l5 5-5 5M14 4l-4 16"/></symbol>
+    <symbol id="icon-settings" viewBox="0 0 24 24"><path d="M3 6h4m4 0h10M3 12h11m4 0h3M3 18h4m4 0h10M7 4h4v4H7zM14 10h4v4h-4zM7 16h4v4H7z"/></symbol>
+    <symbol id="icon-panel" viewBox="0 0 24 24"><path d="M3 4h18v16H3z M9 4v16M16 9l-3 3 3 3"/></symbol>
+    <symbol id="icon-menu" viewBox="0 0 24 24"><path d="M3 5h18M3 12h18M3 19h18"/></symbol>
+    <symbol id="icon-close" viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19"/></symbol>
+    <symbol id="icon-user" viewBox="0 0 24 24"><path d="M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M4 21a8 6 0 0 1 16 0"/></symbol>
+    <symbol id="icon-back" viewBox="0 0 24 24"><path d="M20 12H4l7-7M4 12l7 7"/></symbol>
+    <symbol id="icon-copy" viewBox="0 0 24 24"><path d="M9 9h12v12H9z M5 15H3V3h12v2"/></symbol>
+    <symbol id="icon-external" viewBox="0 0 24 24"><path d="M14 3h7v7M21 3L11 13M10 5H4v15h15v-6"/></symbol>
+</svg>
 <div id="auth-gate" role="status" aria-live="polite">Assermetry</div>
 
 <aside id="sidebar">
-    <button class="mobile-menu-toggle btn-secondary" id="closeMenu" aria-label="Cerrar" data-i18n-aria-label="ui.close" type="button">×</button>
+    <button class="mobile-menu-toggle btn-secondary" id="closeMenu" aria-label="Cerrar" data-i18n-aria-label="ui.close" type="button"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button>
     <div id="sidebar-header" class="sidebar-header">
         <div class="brand-mark" aria-hidden="true">
             <img src="img/assermetry_favicon.svg" alt="">
@@ -40,37 +58,36 @@
     </div>
 
     <nav class="sidebar-nav" aria-label="Principal" data-i18n-aria-label="nav.mainNavigation">
-        <button class="nav-btn active" data-section="news" onclick="showSection('news')"><span aria-hidden="true">＋</span><span data-i18n="nav.newVerification">Nueva verificación</span></button>
-        <button class="nav-btn" data-section="orders" onclick="showSection('orders')"><span aria-hidden="true">▤</span><span data-i18n="nav.orders">Verificaciones</span></button>
-        <button class="nav-btn" data-section="validators" onclick="showSection('validators')"><span aria-hidden="true">◇</span><span data-i18n="nav.validators">Validadores</span></button>
+        <button class="nav-btn active" data-section="news" onclick="showSection('news')" data-i18n-aria-label="nav.newVerification"><svg class="icon" aria-hidden="true"><use href="#icon-new"/></svg><span data-i18n="nav.newVerification">Nueva verificación</span></button>
+        <button class="nav-btn" data-section="orders" onclick="showSection('orders')" data-i18n-aria-label="nav.orders"><svg class="icon" aria-hidden="true"><use href="#icon-list"/></svg><span data-i18n="nav.orders">Verificaciones</span></button>
+        <button class="nav-btn" data-section="validators" onclick="showSection('validators')" data-i18n-aria-label="nav.validators"><svg class="icon" aria-hidden="true"><use href="#icon-validators"/></svg><span data-i18n="nav.validators">Validadores</span></button>
         <details class="nav-group" id="audit-nav">
-            <summary><span aria-hidden="true">◫</span><span data-i18n="nav.audit">Auditoría</span></summary>
+            <summary data-i18n-aria-label="nav.audit"><svg class="icon" aria-hidden="true"><use href="#icon-audit"/></svg><span data-i18n="nav.audit">Auditoría</span></summary>
             <div class="nav-group-items">
-                <button class="nav-btn" data-section="ipfs" onclick="showSection('ipfs')"><span aria-hidden="true">◎</span><span data-i18n="nav.ipfs">Documentos IPFS</span></button>
-                <button class="nav-btn" data-section="tx" onclick="showSection('tx')"><span aria-hidden="true">↗</span><span data-i18n="nav.tx">Transacciones</span></button>
-                <button class="nav-btn" data-section="blocks" onclick="showSection('blocks')"><span aria-hidden="true">▦</span><span data-i18n="nav.blocks">Bloques</span></button>
-                <button class="nav-btn" data-section="contract" onclick="showSection('contract')"><span aria-hidden="true">⌘</span><span data-i18n="nav.contract">Smart contracts</span></button>
+                <button class="nav-btn" data-section="ipfs" onclick="showSection('ipfs')" data-i18n-aria-label="nav.ipfs"><svg class="icon" aria-hidden="true"><use href="#icon-file"/></svg><span data-i18n="nav.ipfs">Documentos IPFS</span></button>
+                <button class="nav-btn" data-section="tx" onclick="showSection('tx')" data-i18n-aria-label="nav.tx"><svg class="icon" aria-hidden="true"><use href="#icon-transfer"/></svg><span data-i18n="nav.tx">Transacciones</span></button>
+                <button class="nav-btn" data-section="blocks" onclick="showSection('blocks')" data-i18n-aria-label="nav.blocks"><svg class="icon" aria-hidden="true"><use href="#icon-block"/></svg><span data-i18n="nav.blocks">Bloques</span></button>
+                <button class="nav-btn" data-section="contract" onclick="showSection('contract')" data-i18n-aria-label="nav.contract"><svg class="icon" aria-hidden="true"><use href="#icon-code"/></svg><span data-i18n="nav.contract">Smart contracts</span></button>
             </div>
         </details>
         <div id="llm-admin-nav" class="nav-group" style="display:none">
             <span class="nav-group-label" data-i18n="nav.administration">Administración</span>
-            <button class="nav-btn" data-section="llm-config" onclick="showSection('llm-config')"><span aria-hidden="true">⚙</span><span data-i18n="nav.llmConfiguration">Configuración LLM</span></button>
+            <button class="nav-btn" data-section="llm-config" onclick="showSection('llm-config')" data-i18n-aria-label="nav.llmConfiguration"><svg class="icon" aria-hidden="true"><use href="#icon-settings"/></svg><span data-i18n="nav.llmConfiguration">Configuración LLM</span></button>
         </div>
     </nav>
-    <button id="sidebarToggle" class="sidebar-toggle" type="button">Contraer menú</button>
+    <button id="sidebarToggle" class="sidebar-toggle" type="button"><svg class="icon" aria-hidden="true"><use href="#icon-panel"/></svg><span>Contraer menú</span></button>
 </aside>
 
 <main id="main">
     <header class="top-header">
         <div class="header-title">
-            <span class="eyebrow">ASSERMETRY</span>
             <h1 data-i18n="header.title">Verificación de contenido</h1>
         </div>
         <div class="header-actions">
             <div id="statusBar" role="status" class="status-toast"></div>
-            <button id="mobileMenuToggle" class="mobile-menu-toggle btn-secondary" type="button" aria-controls="sidebar" aria-expanded="false" data-i18n="nav.menu">Menú</button>
+            <button id="mobileMenuToggle" class="mobile-menu-toggle btn-secondary" type="button" aria-controls="sidebar" aria-expanded="false" data-i18n-aria-label="nav.menu" aria-label="Menú"><svg class="icon" aria-hidden="true"><use href="#icon-menu"/></svg></button>
             <details class="account-menu" id="accountMenu">
-                <summary data-i18n="ui.account">Mi cuenta</summary>
+                <summary><svg class="icon" aria-hidden="true"><use href="#icon-user"/></svg><span data-i18n="ui.account">Mi cuenta</span></summary>
                 <div class="account-options">
                     <label class="language-control"><span data-i18n="header.language">Idioma</span><select id="languageSelector" aria-label="Idioma" data-i18n-aria-label="header.language"><option value="es">Castellano</option><option value="en">English</option></select></label>
                     <label class="theme-control"><span data-i18n="ui.theme">Tema</span><select id="themeSelector" data-i18n-aria-label="ui.theme"><option value="system" data-i18n="ui.themeSystem">Sistema</option><option value="light" data-i18n="ui.themeLight">Claro</option><option value="dark" data-i18n="ui.themeDark">Oscuro</option></select></label>
@@ -99,7 +116,10 @@
                         <button id="btn-importarNew" class="btn-secondary" data-i18n="sections.importNews">Importar Noticia</button>
                     </div>
 
-                    <label class="field-label" for="newsText" data-i18n="ui.contentToVerify">Contenido a verificar</label>
+                    <div class="editor-heading">
+                        <label class="field-label" for="newsText" data-i18n="ui.contentToVerify">Contenido a verificar</label>
+                        <span id="characterCount"></span>
+                    </div>
                     <textarea id="newsText" placeholder="Escribe la noticia aquí para publicar, o el texto a buscar." data-i18n-placeholder="sections.newsText"></textarea>
 
                     <div class="validation-mode-panel">
@@ -125,8 +145,8 @@
 
                     <p class="action-help" data-i18n="ui.actionHelp"></p>
                     <div class="action-bar sticky-actions">
-                        <button id="btn-generateAssertions" class="btn-secondary" data-i18n="sections.generateAssertions">Generar Aserciones</button>
                         <button id="btn-publishNew" class="btn-primary" data-i18n="sections.publishNews">Publicar Noticia</button>
+                        <button id="btn-generateAssertions" class="btn-secondary" data-i18n="sections.generateAssertions">Generar Aserciones</button>
                         <button id="btn-clearNews" class="btn-tertiary" data-i18n="sections.clearNews">Limpiar noticia</button>
                     </div>
                 </div>
@@ -162,7 +182,7 @@
         <section id="order" class="card page-card detail-page">
             <h2 class="visually-hidden" data-i18n="ui.verificationDetail">Detalle de verificación</h2>
             <div class="order-search-header">
-                <button type="button" class="btn-tertiary order-back-button" onclick="showSection('orders', false)" data-i18n="ui.backToSearch">← Volver al buscador</button>
+                <button type="button" class="btn-tertiary order-back-button" onclick="showSection('orders', false)"><svg class="icon" aria-hidden="true"><use href="#icon-back"/></svg><span data-i18n="ui.backToSearch">Volver al buscador</span></button>
                 <details id="orderSearch">
                     <summary data-i18n="sections.searchOrder">Buscar por ID</summary>
                     <div id="orderTopBar" class="input-group search-row">
@@ -223,7 +243,7 @@
                     <p data-i18n="sections.validatorsHelp">Listado de validadores activos y detalle de sus validaciones.</p>
                 </div>
                 <div class="toolbar">
-                    <button id="btn-listValidators" class="btn-secondary" data-i18n="sections.refreshValidators">Refrescar Validadores</button>
+                    <button id="btn-listValidators" class="btn-secondary" data-i18n="sections.refreshValidators">Actualizar validadores</button>
                 </div>
             </div>
             <div id="validatorsTableContainer" class="table-shell"></div>
@@ -237,7 +257,7 @@
                     <h2 data-i18n="llm.configurationTitle">Configuración LLM</h2>
                     <p data-i18n="llm.configurationHelp">Gestiona modelos en caliente y consulta alternativas recomendadas. Las credenciales permanecen en el deployment.</p>
                 </div>
-                <div class="toolbar"><button id="btn-refresh-llm-config" class="btn-secondary" data-i18n="llm.refresh">↻ Refrescar</button></div>
+                <div class="toolbar"><button id="btn-refresh-llm-config" class="btn-secondary" data-i18n="llm.refresh">Actualizar</button></div>
             </div>
             <div class="llm-admin-tabs" role="tablist" aria-label="Administración LLM" data-i18n-aria-label="llm.administrationLabel">
                 <button type="button" class="llm-admin-tab active" data-llm-tab="configuration" role="tab" aria-selected="true" data-i18n="llm.configurationTab">Configuración</button>

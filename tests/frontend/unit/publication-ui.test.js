@@ -59,3 +59,18 @@ test('quota rejection has a distinct message and creates no poll', async () => {
     await context.submitPublication('/orders/publishNew', { text: 'synthetic' });
     assert.deepEqual(actions, [['alert', 'ui.quotaReached']]);
 });
+
+test('timeouts and success without an ID are ambiguous, recoverable and never retried', async () => {
+    for (const response of [new DOMException('timeout', 'AbortError'), { ok: false, status: 504 }, { ok: true, status: 200, json: async () => ({}) }]) {
+        let calls = 0;
+        const { context, actions, buttons } = contextFor(async () => {
+            calls++;
+            if (response instanceof Error) throw response;
+            return response;
+        });
+        await context.submitPublication('/orders/publishNew', { text: 'example' });
+        assert.deepEqual(actions, [['alert', 'ui.publicationUnconfirmed']]);
+        assert.equal(calls, 1);
+        assert.ok(buttons.every(button => !button.disabled));
+    }
+});

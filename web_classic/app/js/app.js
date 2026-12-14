@@ -48,7 +48,19 @@ const keycloak = new Keycloak({
     realm: 'TrustNews',
     clientId: 'TrustNewsWeb'
 });
-keycloak.onAuthLogout = () => document.documentElement.classList.remove('app-ready');
+function clearSessionView() {
+    document.documentElement.classList.remove("app-ready");
+    stopOrderPolling();
+    clearNewsForm();
+    resetPublishedOrderView();
+    TABLE_FILTERS_ORDERS = {};
+    document.querySelectorAll("main input, main textarea").forEach(field => { field.value = ""; });
+    document.querySelectorAll(".table-shell, .dynamic-panel, .dynamic-content, .details-shell").forEach(panel => {
+        panel.replaceChildren();
+        delete panel._fullData;
+    });
+}
+keycloak.onAuthLogout = clearSessionView;
 
 window.addEventListener('pagehide', () => document.documentElement.classList.remove('app-ready'));
 window.addEventListener('pageshow', event => {
@@ -96,6 +108,7 @@ function alertMessage(message, type = 'info', duration = 3000) {
 
 // Variable global para almacenar la última orden cargada
 let currentOrderData = {};
+let orderViewRevision = 0;
 let currentOrderEvents = [];
 let restoringHistoryState = false;
 let assertionsGenerationInProgress = false;
@@ -141,6 +154,8 @@ function setMobileMenu(open) {
     document.getElementById("mobileMenuToggle")?.setAttribute("aria-expanded", String(expanded));
     const sidebar = document.getElementById("sidebar");
     if (sidebar) sidebar.inert = mobile && !expanded;
+    document.querySelectorAll(".header-actions, .content-wrapper").forEach(element => { element.inert = expanded; });
+    if (expanded) document.getElementById("closeMenu").focus();
 }
 
 // =========================================================
@@ -252,7 +267,8 @@ function mapVeredict(v) {
 // SECCIÓN Y NAVEGACIÓN
 // =========================================================
 function showSection(sectionId, reset = true, updateHistory = true) {
-    if (sectionId === "news") reset = false; // El borrador sólo se borra mediante su acción explícita.
+    // Los borradores y filtros se conservan al navegar dentro de la sesión.
+    if (sectionId === "news" || sectionId === "orders") reset = false;
     const sections = document.querySelectorAll("section");
     sections.forEach(sec => sec.classList.remove("active"));
 
@@ -392,6 +408,9 @@ function formatPollingEventDate(value) {
 }
 
 function resetPublishedOrderView() {
+    orderViewRevision++;
+    articleSize.disconnect();
+    workbenchState.orderId = null;
     currentOrderData = {};
     currentOrderEvents = [];
     ["orderTabs", "fixedDetailsContainer", "orderOriginalText", "tabContent"].forEach(id => {
@@ -495,7 +514,11 @@ async function runOrderPollingCycle(session) {
                     document.getElementById("order")?.classList.contains("active")
                     && document.querySelector("#orderTabs .activeTab")?.dataset.tabKey === "process"
                     && String(currentOrderData?.order_id) === String(session.orderId));
-                await loadOrderById(session.orderId, false, { preferredTabKey: viewingProcess ? "summary" : null });
+                const finalLoad = await loadOrderById(session.orderId, false, {
+                    background: true, preferredTabKey: viewingProcess ? "summary" : null,
+                    isCurrent: () => String(currentOrderData.order_id) === String(session.orderId)
+                });
+                if (finalLoad?.stale) return;
                 if (viewingProcess) activateOrderTab("summary");
                 else alertMessage(t("ui.verificationCompleted"), "success", 7000);
             } else {
@@ -861,7 +884,7 @@ async function submitPublication(endpoint, payload) {
         });
         if (!response?.ok) throw createFrontendRequestError("publication", response?.status);
         const data = await response.json();
-        if (!data?.order_id) throw createFrontendRequestError("invalid-response", response.status);
+        if (!data?.order_id) throw createFrontendRequestError("invalid-response");
         showSection("order");
         document.getElementById("orderId").value = data.order_id;
         updateAppHistory({ section: "order", inputId: "orderId", value: data.order_id }, true);
@@ -872,7 +895,8 @@ async function submitPublication(endpoint, payload) {
         // Una respuesta ambigua puede haber creado la orden: nunca repetir automáticamente.
         console.error("Publication could not be confirmed", error);
         const key = error?.status === 429 ? "ui.quotaReached"
-            : error?.status ? "ui.publicationRejected" : "ui.publicationUnconfirmed";
+            : error?.status >= 400 && error.status < 500 && error.status !== 408
+                ? "ui.publicationRejected" : "ui.publicationUnconfirmed";
         alertMessage(t(key), "error", 6500);
         return null;
     } finally {
@@ -977,14 +1001,14 @@ async function listOrders() {
         if (!res.ok) throw new Error("Error al obtener la lista de órdenes.");
 
         const data = await res.json();
-
+        if (viewAll !== (CAN_VIEW_ALL_ORDERS && Boolean(chkViewAll?.checked))) return;
         const tabs = document.getElementById("listOrderTabs");
         const detailsContainer = document.getElementById("listFixedDetailsContainer");
         const tabContent = document.getElementById("listTabContent");
         tabs.innerHTML = detailsContainer.innerHTML = tabContent.innerHTML = "";
 
         renderTableData(tabContent, data);
-        alertMessage(t("messages.ordersLoaded", { count: data.length }), 'primary');
+        document.getElementById("statusBar").classList.remove("show");
 
     } catch (e) {
         alertMessage(t("messages.listOrdersError"), 'error');
@@ -995,7 +1019,8 @@ async function listOrders() {
 async function findOrder() {
     const orderId = document.getElementById("orderId").value.trim();
     if (!orderId) return alertMessage(t("messages.enterOrderId"), 'error');
-    await loadOrderById(orderId, true);
+    const result = await loadOrderById(orderId, true);
+    if (result?.stale) return;
     updateAppHistory({ section: "order", inputId: "orderId", value: orderId });
 }
 
@@ -1015,27 +1040,26 @@ async function loadOrderById(orderId, cleanup = true, options = {}) {
         ? window.setTimeout(() => ownedController.abort(), POLLING_REQUEST_TIMEOUT_MS)
         : null;
 
-    if (cleanup && !background) stopOrderPolling();
+    if (cleanup && !background) {
+        stopOrderPolling();
+        if (String(currentOrderData.order_id) !== String(orderId)) resetPublishedOrderView();
+        else orderViewRevision++;
+    }
 
     if (cleanup) {
         tabs.innerHTML = '';
-        const originalText = document.getElementById("orderOriginalText");
-        if (originalText) {
-            originalText.innerHTML = '';
-            delete originalText.dataset.orderId;
-        }
         if (orderSection) {
             delete orderSection.dataset.renderedOrderId;
             delete orderSection.dataset.renderedOrderStatus;
         }
-    }
-
-    if (cleanup) {
         detailsContainer.innerHTML = `<div class="p-4 text-center text-gray-400">${safeText(t("messages.loadingOrder", { orderId }))}</div>`;
     }
 
+    const revision = orderViewRevision;
+    const stale = () => revision !== orderViewRevision || (background && options.isCurrent && !options.isCurrent());
     try {
         const res = await fetchWithAuth(`${API}/orders/${orderId}`, requestOptions);
+        if (stale()) return { ok: false, stale: true };
 
         if (!res) throw createFrontendRequestError("authentication");
 
@@ -1064,7 +1088,7 @@ async function loadOrderById(orderId, cleanup = true, options = {}) {
         let data;
         if (res.status !== 304) {
             data = await res.json();
-            if (background && options.isCurrent && !options.isCurrent()) return { ok: false, stale: true };
+            if (stale()) return { ok: false, stale: true };
         } else {
             data = currentOrderData;
             if (!data.order_id) return { ok: false, status: res.status };
@@ -1076,9 +1100,12 @@ async function loadOrderById(orderId, cleanup = true, options = {}) {
             eventsData = [];
             try {
                 const resEv = await fetchWithAuth(`${API}/orders/${orderId}/events`, requestOptions);
-                if (resEv.ok) eventsData = await resEv.json();
+                if (resEv.ok) {
+                    const events = await resEv.json();
+                    if (Array.isArray(events)) eventsData = events;
+                }
             } catch(e){ console.error("Error cargando eventos:", e); }
-            if (background && options.isCurrent && !options.isCurrent()) return { ok: false, stale: true };
+            if (stale()) return { ok: false, stale: true };
             currentOrderData = data;
             currentOrderEvents = eventsData;
 
@@ -1133,6 +1160,13 @@ async function loadOrderById(orderId, cleanup = true, options = {}) {
             }
         }
 
+        if (cleanup && !background) {
+            document.getElementById("orderSearch").open = false;
+            if (orderSection?.classList.contains("active")) {
+                orderSection.scrollIntoView({ block: "start" });
+                tabs.querySelector(".activeTab")?.focus({ preventScroll: true });
+            }
+        }
         detailsContainer.innerHTML = renderGlobalOrderStatus(data);
         renderSharedOrderOriginalText(data);
         if (orderSection) {
@@ -1141,6 +1175,7 @@ async function loadOrderById(orderId, cleanup = true, options = {}) {
         }
         return { ok: true, data };
     } catch (error) {
+        if (stale()) return { ok: false, stale: true };
         if (!background) {
             currentOrderData = {};
             currentOrderEvents = [];
@@ -1182,19 +1217,43 @@ function renderGlobalOrderStatus(order) {
         <span class="status-value" data-status="${safeText(order.status)}"></span></div>`;
 }
 
+const articleSize = new ResizeObserver(entries => {
+    for (const { target } of entries) {
+        const toggle = target.nextElementSibling;
+        if (target.clientHeight && toggle?.getAttribute("aria-expanded") === "false") {
+            toggle.hidden = target.scrollHeight <= target.clientHeight;
+        }
+    }
+});
+
 function renderSharedOrderOriginalText(order) {
     const container = document.getElementById("orderOriginalText");
     if (!container || !order?.order_id) return;
     const raw = order.text;
     const value = typeof raw === "object" && raw !== null ? raw.text || JSON.stringify(raw) : raw;
     const text = value || t("ui.noNewsText");
-    if (container.dataset.orderId === String(order.order_id) && container.querySelector("details")) {
-        container.querySelector("summary").textContent = t("ui.originalText");
-        container.querySelector(".order-original-text").textContent = text;
-        return;
+    if (container.dataset.orderId !== String(order.order_id) || !container.querySelector("details")) {
+        container.innerHTML = `<details class="order-original-section" open><summary></summary>
+            <p id="articleBody" class="order-original-text"></p>
+            <button type="button" class="article-toggle" aria-controls="articleBody" aria-expanded="false"></button></details>`;
+        container.dataset.orderId = String(order.order_id);
+        const toggle = container.querySelector("button");
+        toggle.addEventListener("click", () => {
+            const expanded = toggle.getAttribute("aria-expanded") !== "true";
+            toggle.setAttribute("aria-expanded", String(expanded));
+            toggle.textContent = t(expanded ? "ui.readLess" : "ui.readMore");
+            if (!expanded) container.scrollIntoView({ block: "start" });
+        });
     }
-    container.innerHTML = `<details class="order-original-section" open><summary>${safeText(t("ui.originalText"))}</summary><p class="order-original-text">${safeText(text)}</p></details>`;
-    container.dataset.orderId = String(order.order_id);
+    const body = container.querySelector(".order-original-text");
+    const toggle = container.querySelector("button");
+    container.querySelector("summary").textContent = t("ui.originalText");
+    if (body.textContent !== text) {
+        body.textContent = text;
+        articleSize.disconnect();
+        articleSize.observe(body);
+    }
+    toggle.textContent = t(toggle.getAttribute("aria-expanded") === "true" ? "ui.readLess" : "ui.readMore");
 }
 
 function renderCurrentOrderTab(key) {
@@ -1487,8 +1546,9 @@ function buildVerificationSummary(order, events = []) {
     const receivedValidationCount = Object.values(validations).reduce((sum, validators) => {
         return sum + (validators && typeof validators === "object" ? Object.keys(validators).length : 0);
     }, 0);
-    const totalValidations = validationRequestCount || expectedValidations || Math.max(receivedValidationCount + Number(order.validators_pending || 0), 0);
     const unansweredValidations = automaticallyClosed ? Number(order.unanswered_validations_count || 0) : 0;
+    const outstanding = automaticallyClosed ? unansweredValidations : Number(order.validators_pending || 0);
+    const totalValidations = validationRequestCount || expectedValidations || Math.max(receivedValidationCount + outstanding, 0);
     const pendingValidations = automaticallyClosed ? 0 : Math.max(Number(order.validators_pending || 0), totalValidations - receivedValidationCount, 0);
     const errorValidations = Object.values(validations).reduce((sum, validators) => {
         return sum + Object.values(validators || {}).filter(isValidationError).length;
@@ -1507,6 +1567,7 @@ function buildVerificationSummary(order, events = []) {
 
     assertionIds.forEach(assertionId => {
         const weighted = weightedResults[String(assertionId)];
+        if (weighted?.decision_status === "NO_VALID_RESPONSES" && orderValidationPending(order)) return;
         if (weighted) {
             const scores = weighted.distribution?.raw_weight || weighted.scores || {};
             validatorVotes.true += scores.TRUE || 0;
@@ -1674,62 +1735,74 @@ function outcomeMeta(outcome) {
         confirmed: { label: singular("summary.confirmedOne"), icon: "✓", className: "confirmed" },
         contradicted: { label: singular("summary.disprovedOne"), icon: "×", className: "contradicted" },
         inconclusive: { label: singular("summary.inconclusiveOne"), icon: "?", className: "inconclusive" },
-        error: { label: "Error", icon: "!", className: "contradicted" }
+        error: { label: "Error", icon: "!", className: "error" }
     };
     return values[outcome] || values.inconclusive;
 }
 
-function percentage(part, total) {
-    return total > 0 ? Math.round((Number(part || 0) / total) * 100) : 0;
-}
 
 function renderOrderSummary(container, data, events = []) {
     const summary = buildVerificationSummary(data, events);
     const assertions = collectOrderAssertions(data.assertions, data);
     const totalAssertions = summary.totalAssertions || assertions.length;
     const scoredAssertions = summary.confirmedAssertions + summary.contradictedAssertions + summary.inconclusiveAssertions;
-    const confirmedPercent = percentage(summary.confirmedAssertions, scoredAssertions);
-    const contradictedPercent = percentage(summary.contradictedAssertions, scoredAssertions);
-    const inconclusivePercent = scoredAssertions > 0 ? Math.max(0, 100 - confirmedPercent - contradictedPercent) : 0;
-    const progressPercent = percentage(summary.completedValidations, summary.totalValidations || summary.completedValidations);
-    const listedAssertions = assertions
-        .map((assertion, index) => ({ assertion, assertionId: getAssertionId(assertion, index + 1) }));
-
-    const assertionRows = listedAssertions.length ? listedAssertions.map(({ assertion, assertionId }) => {
+    const groups = [
+        ["confirmed", "confirmed", summary.confirmedAssertions],
+        ["contradicted", "disproved", summary.contradictedAssertions],
+        ["inconclusive", "inconclusive", summary.inconclusiveAssertions]
+    ];
+    const reasons = [
+        [summary.noConsensusAssertions, "decision.noConsensusShort"],
+        [summary.insufficientEvidenceAssertions, "decision.insufficientShort"],
+        [summary.noValidResponsesAssertions, "decision.noResponsesShort"]
+    ].filter(([count]) => count).map(([count, key]) => `${count} ${t(key)}`).join(" · ");
+    const assertionRows = assertions.map((assertion, index) => {
+        const assertionId = getAssertionId(assertion, index + 1);
         const meta = outcomeMeta(assertionOutcome(data, assertionId));
-        return `<li><button type="button" class="summary-assertion-link" data-assertion-id="${safeText(assertionId)}">${safeText(assertionId)}. ${safeText(extractAssertionText(assertion))}</button><b class="outcome-badge ${meta.className}">${meta.label}</b></li>`;
-    }).join("") : `<li class="no-problems">${safeText(t("ui.noAssertions"))}</li>`;
+        return `<li><button type="button" class="summary-assertion-link" data-assertion-id="${safeText(assertionId)}">
+            <span>${safeText(assertionId)}. ${safeText(extractAssertionText(assertion) || t("ui.assertionWithoutText"))}</span>
+            <b class="outcome-badge ${meta.className}">${safeText(meta.label)}</b>
+        </button></li>`;
+    }).join("");
 
     container.innerHTML = `
         <div class="order-summary">
-            <div class="summary-grid-main">
-                <article class="dashboard-card assertion-overview">
-                    <h3>${t("ui.assertionSummary")} <span>(${t("ui.totalCount", { count: totalAssertions })})</span></h3>
-                    <div class="assertion-distribution" aria-label="${safeText(t("ui.assertionSummary"))}">
-                        <span class="confirmed" style="width:${confirmedPercent}%">${confirmedPercent ? `${confirmedPercent}%` : ""}</span>
-                        <span class="contradicted" style="width:${contradictedPercent}%">${contradictedPercent ? `${contradictedPercent}%` : ""}</span>
-                        <span class="inconclusive" style="width:${inconclusivePercent}%">${inconclusivePercent ? `${inconclusivePercent}%` : ""}</span>
-                    </div>
-                    <div class="assertion-counts">
-                        <div><i class="confirmed">✓</i><strong>${summary.confirmedAssertions} ${t("ui.confirmed")}</strong><small>${t("ui.confirmedHelp")}</small></div>
-                        <div><i class="contradicted">×</i><strong>${summary.contradictedAssertions} ${t("ui.disproved")}</strong><small>${t("ui.disprovedHelp")}</small></div>
-                        <div><i class="inconclusive">?</i><strong>${summary.inconclusiveAssertions} ${t("ui.inconclusive")}</strong><small>${summary.noConsensusAssertions} ${t("decision.noConsensusShort")} · ${summary.insufficientEvidenceAssertions} ${t("decision.insufficientShort")} · ${summary.noValidResponsesAssertions} ${t("decision.noResponsesShort")}</small></div>
-                    </div>
-                </article>
-
-            </div>
-
-            <div class="summary-grid-secondary">
-                <article class="dashboard-card metric-card"><span class="metric-icon confirmed">♙</span><div><small>${t("ui.validationSummary")}</small><strong>${t("ui.validationsCount", { valid: summary.validValidations, errors: summary.errorValidations, total: summary.totalValidations || summary.completedValidations })}</strong><p>${t("ui.validationsCompleted")}</p><b class="metric-tag">${t("ui.percentCompleted", { percent: progressPercent })}</b></div></article>
-                <article class="dashboard-card problems-card"><h3>${t("ui.assertions")}</h3><ol>${assertionRows}</ol><button type="button" onclick="activateOrderTab('assertions')">${t("ui.viewAllAssertions")}</button></article>
-            </div>
-
+            <article class="assertion-overview">
+                <h3>${t("ui.assertionSummary")} <span>${t("ui.coverage", { scored: scoredAssertions, total: totalAssertions })}</span></h3>
+                <div class="assertion-distribution" aria-hidden="true">
+                    ${groups.map(([kind, , count]) => `<span class="${kind}" style="flex:${count}"></span>`).join("")}
+                    <span style="flex:${summary.unscoredAssertions}"></span>
+                </div>
+                <div class="assertion-counts">
+                    ${groups.map(([kind, key, count]) => `<div><i class="${kind}" aria-hidden="true">${outcomeMeta(kind).icon}</i>
+                        <strong>${pluralizeEs(count, t("summary." + key + "One"), t("summary." + key + "Many"))}</strong>
+                        ${kind === "inconclusive" && reasons ? `<small>${safeText(reasons)}</small>` : ""}</div>`).join("")}
+                </div>
+                ${summary.unscoredAssertions ? `<p>${t("ui.unscored", { count: summary.unscoredAssertions })}</p>` : ""}
+                <div class="validation-coverage">
+                    <strong>${t("ui.validationSummary")}</strong>
+                    <span>${t("ui.validationsCount", { valid: summary.validValidations, errors: summary.errorValidations, total: summary.totalValidations })}</span>
+                    <span>${t("ui.pending")}: ${summary.pendingValidations}</span>
+                    ${summary.unansweredValidations ? `<span>${t("ui.unansweredCount", { count: summary.unansweredValidations })}</span>` : ""}
+                </div>
+            </article>
+            <article class="assertion-index">
+                <h3>${t("ui.assertions")}</h3>
+                <ol>${assertionRows || `<li class="empty-state">${safeText(t("ui.noAssertions"))}</li>`}</ol>
+                ${assertionRows ? `<button type="button" class="btn-secondary" id="viewAllAssertions">${t("ui.viewAllAssertions")}</button>` : ""}
+            </article>
         </div>`;
+    container.querySelector("#viewAllAssertions")?.addEventListener("click", () => {
+        workbenchState.orderId = null;
+        activateOrderTab("workbench");
+        container.querySelector("#workbenchFilter")?.focus();
+    });
     container.querySelectorAll(".summary-assertion-link").forEach(button => button.addEventListener("click", () => {
-        workbenchState.orderId = String(data.order_id);
-        workbenchState.assertionId = button.dataset.assertionId;
-        workbenchState.subtab = "validators";
-        workbenchState.detailOpen = true;
+        Object.assign(workbenchState, {
+            orderId: String(data.order_id), assertionId: button.dataset.assertionId,
+            filter: "all", category: "all", subtab: "validators", detailOpen: true,
+            reveal: true, rowTop: null
+        });
         activateOrderTab("workbench");
     }));
 }
@@ -1770,7 +1843,7 @@ function renderOrderWorkbench(container, assertions, orderData) {
         const result = getAssertionResult(orderData, id);
         const errors = Object.values(validators).filter(isValidationError).length;
         const outcome = assertionOutcome(orderData, id);
-        const pending = !result && !Object.keys(validators).length;
+        const pending = outcome === "pending";
         const category = String(getAssertionCategory(assertion) ?? "");
         const evidenceCount = Object.values(validators).reduce((count, info) => count + validationEvidenceItems(info).length, 0);
         return { assertion, id, validators, result, errors, outcome, pending, category, evidenceCount };
@@ -1802,13 +1875,13 @@ function renderOrderWorkbench(container, assertions, orderData) {
                 const meta = outcomeMeta(item.outcome);
                 return `<button type="button" class="workbench-item" role="option" data-assertion-id="${safeText(item.id)}" aria-selected="${item.id === selected?.id}">
                     <span class="workbench-item-content"><strong>${safeText(item.id)}. ${safeText(extractAssertionText(item.assertion) || t("ui.assertionWithoutText"))}</strong>
-                    <small>${safeText(categoryLabel(item.category) || item.category || "-")} · ${Object.keys(item.validators).length} ${safeText(t("ui.validators").toLowerCase())} · ${item.evidenceCount} ${safeText(t("ui.evidenceSubtab").toLowerCase())}</small></span>
+                    <small>${safeText(categoryLabel(item.category) || item.category || "-")} · ${safeText(t("ui.validators"))}: ${Object.keys(item.validators).length} · ${safeText(t("ui.evidenceSubtab"))}: ${item.evidenceCount}</small></span>
                     <b class="outcome-badge ${meta.className}">${safeText(meta.label)}</b>
                 </button>`;
             }).join("") || `<p class="empty-state">${safeText(t("ui.noData"))}</p>`}</div>
         </div>
         <div class="workbench-detail">
-            ${selected ? `<div class="workbench-detail-actions"><button type="button" class="workbench-close btn-tertiary" id="workbenchBack" aria-label="${safeText(t("ui.backToAssertions"))}" title="${safeText(t("ui.backToAssertions"))}">×</button></div>` : `<p class="empty-state">${safeText(t("ui.noData"))}</p>`}
+            ${selected ? `<div class="workbench-detail-actions"><strong>${safeText(t("ui.assertionNumber", { number: selected.id }))}</strong><button type="button" class="workbench-close btn-tertiary" id="workbenchBack" aria-label="${safeText(t("ui.backToAssertions"))}" title="${safeText(t("ui.backToAssertions"))}"><span>${safeText(t("ui.backToAssertions"))}</span> ×</button></div>` : `<p class="empty-state">${safeText(t("ui.noData"))}</p>`}
             <div class="workbench-detail-body">
                 <div class="workbench-subtabs" role="tablist" aria-label="${safeText(t("ui.workbench"))}">
                     ${[["validators", "ui.validatorsSubtab"], ["evidence", "ui.evidenceSubtab"], ["consensus", "ui.consensusSubtab"]].map(([key, label]) => `<button type="button" role="tab" data-workbench-tab="${key}" aria-selected="${workbenchState.subtab === key}">${safeText(t(label))}</button>`).join("")}
@@ -1817,48 +1890,86 @@ function renderOrderWorkbench(container, assertions, orderData) {
             </div>
         </div>
     </div>`;
-    container.querySelector("#workbenchFilter")?.addEventListener("change", event => {
-        workbenchState.filter = event.target.value;
-        workbenchState.detailOpen = false;
-        renderOrderWorkbench(container, assertions, orderData);
-    });
-    container.querySelector("#workbenchCategory")?.addEventListener("change", event => {
-        workbenchState.category = event.target.value;
-        workbenchState.detailOpen = false;
-        renderOrderWorkbench(container, assertions, orderData);
-    });
+    for (const [id, key] of [["workbenchFilter", "filter"], ["workbenchCategory", "category"]]) {
+        container.querySelector("#" + id)?.addEventListener("change", event => {
+            workbenchState[key] = event.target.value;
+            workbenchState.rowTop = null;
+            renderOrderWorkbench(container, assertions, orderData);
+            container.querySelector("#" + id)?.focus({ preventScroll: true });
+        });
+    }
     container.querySelector("#workbenchRefresh")?.addEventListener("click", () => {
         renderOrderWorkbench(container, collectOrderAssertions(currentOrderData.assertions, currentOrderData), currentOrderData);
+        container.querySelector("#workbenchRefresh")?.focus({ preventScroll: true });
     });
     container.querySelectorAll("[data-assertion-id]").forEach(button => button.addEventListener("click", () => {
+        if (workbenchState.assertionId !== button.dataset.assertionId) workbenchState.subtab = "validators";
         workbenchState.assertionId = button.dataset.assertionId;
-        workbenchState.subtab = "validators";
+        workbenchState.rowTop = button.getBoundingClientRect().top;
         workbenchState.detailOpen = true;
+        workbenchState.reveal = true;
         renderOrderWorkbench(container, assertions, orderData);
     }));
     container.querySelector("#workbenchBack")?.addEventListener("click", () => {
         workbenchState.detailOpen = false;
         renderOrderWorkbench(container, assertions, orderData);
         container.querySelectorAll("[data-assertion-id]").forEach(button => {
-            if (button.dataset.assertionId === workbenchState.assertionId) button.focus();
+            if (button.dataset.assertionId !== workbenchState.assertionId) return;
+            button.focus({ preventScroll: true });
+            if (Number.isFinite(workbenchState.rowTop) && workbenchState.rowTop >= 60 && workbenchState.rowTop < window.innerHeight - 40) {
+                window.scrollBy(0, button.getBoundingClientRect().top - workbenchState.rowTop);
+            } else {
+                button.scrollIntoView({ block: "center" });
+            }
         });
     });
-    container.querySelectorAll("[data-workbench-tab]").forEach(button => button.addEventListener("click", () => {
+    if (selected && workbenchState.detailOpen) renderWorkbenchSubcontent(container, selected, assertions, orderData);
+    const panel = container.querySelector(".workbench-detail");
+    const subtabs = container.querySelectorAll("[data-workbench-tab]");
+    subtabs.forEach((tab, index) => {
+        tab.tabIndex = tab.getAttribute("aria-selected") === "true" ? 0 : -1;
+        tab.addEventListener("keydown", event => {
+            const next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: subtabs.length - 1 }[event.key];
+            if (next === undefined) return;
+            event.preventDefault();
+            const target = subtabs[(next + subtabs.length) % subtabs.length];
+            target.focus();
+            target.click();
+        });
+    });
+    panel?.addEventListener("keydown", event => {
+        if (event.key === "Escape") container.querySelector("#workbenchBack")?.click();
+    });
+    if (selected && workbenchState.detailOpen && workbenchState.reveal) {
+        workbenchState.reveal = false;
+        container.querySelector('[data-workbench-tab][aria-selected="true"]')?.focus({ preventScroll: true });
+        panel?.scrollIntoView({ block: "start" });
+    }
+    subtabs.forEach(button => button.addEventListener("click", () => {
         workbenchState.subtab = button.dataset.workbenchTab;
         renderWorkbenchSubcontent(container, selected, assertions, orderData);
-        container.querySelectorAll("[data-workbench-tab]").forEach(tab => tab.setAttribute("aria-selected", String(tab === button)));
+        subtabs.forEach(tab => {
+            tab.tabIndex = tab === button ? 0 : -1;
+            tab.setAttribute("aria-selected", String(tab === button));
+        });
     }));
-    if (selected) renderWorkbenchSubcontent(container, selected, assertions, orderData);
+
 }
 
 function renderWorkbenchSubcontent(container, item, assertions, orderData) {
     const target = container.querySelector("#workbenchSubcontent");
     if (!target || !item) return;
     const validators = item.validators;
+    const pending = item.outcome === "pending";
+    if (!Object.keys(validators).length && workbenchState.subtab !== "consensus") {
+        const key = pending ? "ui.awaitingValidation" : workbenchState.subtab === "evidence" ? "ui.noEvidence" : "messages.noValidationsRegistered";
+        target.innerHTML = `<p class="empty-state">${safeText(t(key))}</p>`;
+        return;
+    }
     if (workbenchState.subtab === "consensus") {
-        target.innerHTML = item.result
+        target.innerHTML = item.result && !pending
             ? renderConsensusDetail(item.result)
-            : `<p class="empty-state">${safeText(t("ui.awaitingValidation"))}</p>`;
+            : `<p class="empty-state">${safeText(t(pending ? "ui.awaitingValidation" : "ui.noDecision"))}</p>`;
     } else if (workbenchState.subtab === "validators") {
         renderValidationsTree(target, { [item.id]: validators }, assertions, orderData, { omitAssertionHeader: true });
     } else {
@@ -1915,7 +2026,7 @@ function buildOrderProcessRows(orderData, events = []) {
         assertions_not_generated: ["ASSERTIONS_NOT_AVAILABLE"],
         validation_deadline_exceeded: ["VALIDATED_AUTOMATICALLY"]
     };
-    const sorted = [...(events || [])].sort((x, y) =>
+    const sorted = [...events].sort((x, y) =>
         (parseApiTimestamp(x?.timestamp)?.getTime() || 0) - (parseApiTimestamp(y?.timestamp)?.getTime() || 0)
     );
     const rows = [];
@@ -1934,7 +2045,8 @@ function getProcessElapsedTime(orderData) {
     const start = parseApiTimestamp(orderData?.created_at);
     if (!start) return "-";
     const final = isTerminalOrderStatus(orderData?.status);
-    const end = final ? parseApiTimestamp(orderData?.updated_at) || new Date() : new Date();
+    const end = final ? parseApiTimestamp(orderData?.updated_at) : new Date();
+    if (!end) return "—";
     return formatDurationMinutesSeconds(Math.max(0, end.getTime() - start.getTime()));
 }
 function getLastValidationAge(events = []) {
@@ -2014,7 +2126,7 @@ function renderOrderProcess(container, orderData, events = []) {
     const total = summary.totalValidations || received;
     container.innerHTML = `<div class="process-v2">
         <header class="process-v2-heading">
-            <div><h2>${safeText(result.terminal ? t("ui.verificationCompleted") : t("ui.verificationInProgress"))}</h2>
+            <div><h2>${safeText(orderData.status === "VALIDATED_AUTOMATICALLY" ? t("status.VALIDATED_AUTOMATICALLY") : result.terminal ? t("ui.verificationCompleted") : t("ui.verificationInProgress"))}</h2>
                 <p>${safeText(result.notice)}</p></div>
             <span class="outcome-badge ${safeText(result.className)}">${safeText(result.label)}</span>
         </header>
@@ -2024,7 +2136,7 @@ function renderOrderProcess(container, orderData, events = []) {
             <div><small>${safeText(t("ui.elapsedTime"))}</small><strong>${safeText(getProcessElapsedTime(orderData))}</strong></div>
             <div><small>${safeText(t("ui.lastUpdate"))}</small><strong>${formatAnyDate(orderData?.updated_at || events.at(-1)?.timestamp || orderData?.created_at)}</strong></div>
         </div>
-        ${summary.errorValidations ? `<p class="process-v2-error" role="status">${safeText(t("ui.completedWithErrorsCount", { count: summary.errorValidations }))}</p>` : ""}
+        ${summary.errorValidations ? `<p class="process-v2-error" role="status">${safeText(t("ui.validationErrors", { count: summary.errorValidations }))}</p>` : ""}
         <section class="process-v2-timeline"><h3>${safeText(t("ui.processTimeline"))}</h3>
             <ol>${rows.map(row => `<li><span class="process-v2-marker" aria-hidden="true"></span><div><strong>${safeText(row.label)}</strong><small>${formatAnyDate(row.date)}</small></div></li>`).join("")}</ol>
         </section>
@@ -2080,25 +2192,27 @@ function renderTechnicalDetails(container, data) {
 
 
 function changeTablePage(delta) {
-    TABLE_PAGE_ORDERS += delta;
-
-    const container = document.getElementById("listTabContent");
-    renderTableData(container, container._fullData);
+    goToTablePage(TABLE_PAGE_ORDERS + delta);
 }
 
 function goToTablePage(page) {
     TABLE_PAGE_ORDERS = Math.max(1, Number(page) || 1);
     const container = document.getElementById("listTabContent");
     renderTableData(container, container._fullData);
+    container.querySelector(".order-id-link")?.focus();
 }
 
 function setOrdersColumnFilter(column, value) {
-    const text = String(value || "").trim();
+    const text = String(value || "");
     if (text) TABLE_FILTERS_ORDERS[column] = text;
     else delete TABLE_FILTERS_ORDERS[column];
     TABLE_PAGE_ORDERS = 1;
     const container = document.getElementById("listTabContent");
+    const caret = document.activeElement?.selectionStart;
     renderTableData(container, container._fullData);
+    const field = Array.from(container.querySelectorAll(".table-column-filter")).find(input => input.dataset.column === column);
+    field?.focus({ preventScroll: true });
+    if (caret != null) field?.setSelectionRange(caret, caret);
 }
 
 
@@ -2132,7 +2246,7 @@ function renderEventsTable(container, events) {
         const pageData = events.slice(start, end);
 
         const rows = pageData.map(e => {
-            const payloadStr = JSON.stringify(e.payload, null, 2);
+            const payloadStr = JSON.stringify(e.payload ?? null, null, 2);
             const safePayloadStr = safeText(payloadStr);
             const visibleSummary = payloadStr.substring(0, 80).trim() + (payloadStr.length > 80 ? '...' : '');
             const safeVisibleSummary = safeText(visibleSummary);
@@ -2158,11 +2272,11 @@ function renderEventsTable(container, events) {
             <h3 class="text-lg font-bold mb-3">
                 ${t("ui.eventsCount", { count: events.length })} — ${t("ui.pageOf", { page, total: totalPages })}
             </h3>
-            <table class="compact-table w-full">
+            <table class="compact-table visual-orders-table">
                 <thead>
                     <tr>
-                        <th class="col-icon">Icono</th>
-                        <th class="col-action">Acción</th>
+                        <th class="col-icon">${t("ui.eventIcon")}</th>
+                        <th class="col-action">${t("ui.eventAction")}</th>
                         <th class="col-topic">Topic</th>
                         <th class="col-date">${t("ui.date")}</th>
                         <th class="col-payload">Payload</th>
@@ -2170,13 +2284,14 @@ function renderEventsTable(container, events) {
                 </thead>
                 <tbody>${rows}</tbody>
             </table>
-            <div class="flex justify-between items-center mt-3">
+            <div class="pagination">
                 <button id="prevPage" class="px-3 py-1 bg-gray-700 rounded disabled:opacity-50">⟵ ${t("ui.previous").replace("‹ ", "")}</button>
                 <span class="text-sm text-gray-300">${t("ui.pageOf", { page, total: totalPages })}</span>
                 <button id="nextPage" class="px-3 py-1 bg-gray-700 rounded disabled:opacity-50">${t("ui.next").replace(" ›", "")} ⟶</button>
             </div>
         `;
 
+        labelTableCells(container);
         const prevBtn = container.querySelector("#prevPage");
         const nextBtn = container.querySelector("#nextPage");
         prevBtn.disabled = page === 1;
@@ -3445,14 +3560,36 @@ function initializeApp() {
         });
     }
     const sidebarToggle = document.getElementById("sidebarToggle");
+    const updateSidebarLabel = () => {
+        sidebarToggle.textContent = t(document.body.classList.contains("sidebar-collapsed") ? "nav.expand" : "nav.collapse");
+    };
+    window.addEventListener("trustnews:languagechange", updateSidebarLabel);
     if (localStorage.getItem("assermetry.sidebarCollapsed") === "true") document.body.classList.add("sidebar-collapsed");
+    updateSidebarLabel();
     sidebarToggle?.addEventListener("click", () => {
         const collapsed = document.body.classList.toggle("sidebar-collapsed");
         localStorage.setItem("assermetry.sidebarCollapsed", String(collapsed));
-        sidebarToggle.setAttribute("aria-label", t(collapsed ? "nav.expand" : "nav.collapse"));
+        updateSidebarLabel();
     });
     document.getElementById("mobileMenuToggle")?.addEventListener("click", () => {
         setMobileMenu(!document.body.classList.contains("mobile-nav-open"));
+    });
+    document.getElementById("closeMenu").addEventListener("click", () => {
+        setMobileMenu(false);
+        document.getElementById("mobileMenuToggle").focus();
+    });
+    const account = document.getElementById("accountMenu");
+    account.addEventListener("focusout", event => {
+        if (event.relatedTarget && !account.contains(event.relatedTarget)) account.open = false;
+    });
+    document.addEventListener("click", event => {
+        if (!account.contains(event.target)) account.open = false;
+    });
+    account.addEventListener("keydown", event => {
+        if (event.key === "Escape") {
+            account.open = false;
+            account.querySelector("summary").focus();
+        }
     });
     window.matchMedia("(max-width: 820px)").addEventListener("change", () => setMobileMenu(false));
     document.addEventListener("keydown", event => {
@@ -3476,7 +3613,7 @@ function initializeApp() {
     if (logoutBtn && !logoutBtn.dataset.bound) {
         logoutBtn.dataset.bound = "true";
         logoutBtn.addEventListener("click", () => {
-            document.documentElement.classList.remove('app-ready');
+            clearSessionView();
             keycloak.logout({
                 redirectUri: new URL(FRONTEND_BASE_PATH, window.location.origin).href
             });
@@ -3722,7 +3859,7 @@ function renderTableData(container, data) {
             let val = row[k] !== undefined ? row[k] : "N/A";
 
             if (k === "order_id" && val !== "N/A") {
-                return `<td><a class="order-id-link" href="#" onclick="event.preventDefault(); navigateToOrderDetails('${String(val).replace(/'/g, "\\'")}')">#${shortValue(val, 20)} ↗</a></td>`;
+                return `<td><a class="order-id-link" href="#" data-order-id="${safeText(val)}" onclick="event.preventDefault(); navigateToOrderDetails(this.dataset.orderId)">#${shortValue(val, 20)} ↗</a></td>`;
             }
 
             if (k === "status") {
@@ -3773,7 +3910,7 @@ function renderTableData(container, data) {
 
     container.innerHTML = `
         <table class="compact-table visual-orders-table">
-            <thead><tr>${keys.map(k => `<th><span>${headerLabels[k] || safeText(k)}</span>${isOrdersContainer ? `<input class="table-column-filter" type="search" value="${safeText(TABLE_FILTERS_ORDERS[k] || "")}" oninput="setOrdersColumnFilter('${safeText(k)}', this.value)" placeholder="${safeText(t("ui.filter"))}" aria-label="${safeText(t("ui.filterColumn", { column: headerLabels[k] || k }))}">` : ""}</th>`).join("")}</tr></thead>
+            <thead><tr>${keys.map(k => `<th><span>${headerLabels[k] || safeText(k)}</span>${isOrdersContainer ? `<input class="table-column-filter" type="search" value="${safeText(TABLE_FILTERS_ORDERS[k] || "")}" data-column="${safeText(k)}" oninput="setOrdersColumnFilter(this.dataset.column, this.value)" placeholder="${safeText(t("ui.filter"))}" aria-label="${safeText(t("ui.filterColumn", { column: headerLabels[k] || k }))}">` : ""}</th>`).join("")}</tr></thead>
             <tbody>${rows}</tbody>
         </table>
         <div class="pagination">
@@ -3786,6 +3923,18 @@ function renderTableData(container, data) {
         <p style="color:var(--text-secondary);font-size:.82rem;margin:10px 0 0;">${t("ui.showingOrders", { shown: pageData.length, total: totalItems })}</p>
     `;
     container._fullData = data;
+    if (isOrdersContainer) labelTableCells(container);
+}
+
+function labelTableCells(container) {
+    const table = container.querySelector("table");
+    if (!table) return;
+    const labels = Array.from(table.tHead.rows[0].cells, cell => cell.textContent.trim());
+    for (const row of table.tBodies[0].rows) {
+        for (const cell of row.cells) {
+            if (cell.colSpan === 1) cell.dataset.label = labels[cell.cellIndex];
+        }
+    }
 }
 
 // Árbol de validaciones más visual, con cards por validador y votos coloreados.
@@ -4033,7 +4182,7 @@ function evidenceDisplayTitle(src = {}, index = 0, url = "") {
         || src.source_domain
         || evidenceUrlHost(url)
         || url
-        || `Evidencia ${index + 1}`;
+        || t("ui.sourceNumber", { number: index + 1 });
 }
 
 function evidenceDecisionText(src = {}) {
@@ -4048,8 +4197,8 @@ function evidenceDecisionText(src = {}) {
 }
 
 function evidenceSupportsLabel(value) {
-    if (value === true) return "apoya";
-    if (value === false) return "contradice";
+    if (value === true) return t("ui.supportsClaim");
+    if (value === false) return t("ui.noSupport");
     return "";
 }
 
@@ -4183,10 +4332,12 @@ function renderEvidenceLinks(info = {}) {
         const excerpt = evidenceDecisionText(src);
         const reason = src.reason || src.why_selected || src.description || "";
         const supports = evidenceSupportsLabel(src.supports);
+        const publication = typeof src.published_at === "string" && /^\d{4}-\d{2}-\d{2}(T|$)/.test(src.published_at)
+            && Number.isFinite(Date.parse(src.published_at)) ? src.published_at.slice(0, 10) : "";
+        const byline = [safeUrl && evidenceUrlHost(safeUrl), publication, supports].filter(Boolean).join(" · ");
         const contextId = src.context_id || src.selected_chunk_id || "";
         const chunkId = src.chunk_id || (Array.isArray(src.included_chunk_ids) ? src.included_chunk_ids.join(", ") : "");
         const meta = [
-            supports,
             evidenceAcquisitionLabel(src),
             src.source_type,
             src.reliability,
@@ -4198,9 +4349,10 @@ function renderEvidenceLinks(info = {}) {
         return `
             <li>
                 <div class="evidence-title">${safeUrl ? `<a href="${safeText(safeUrl)}" target="_blank" rel="noopener noreferrer">${safeText(title)}</a>` : safeText(title)}</div>
-                ${url ? `<div class="evidence-url">${safeText(url)}</div>` : ""}
-                ${excerpt ? `<div class="evidence-reason"><strong>Fragmento:</strong> ${safeText(compactText(excerpt, 260))}</div>` : ""}
-                ${reason ? `<div class="evidence-reason"><strong>Motivo:</strong> ${safeText(compactText(reason, 220))}</div>` : ""}
+                ${byline ? `<div class="evidence-byline">${safeText(byline)}</div>` : ""}
+                ${url ? `<details class="evidence-url"><summary>URL</summary>${safeText(url)}</details>` : ""}
+                ${excerpt ? `<div class="evidence-reason"><strong>${t("ui.excerpt")}:</strong> ${safeText(excerpt)}</div>` : ""}
+                ${reason ? `<div class="evidence-reason"><strong>${t("ui.rationale")}:</strong> ${safeText(reason)}</div>` : ""}
                 ${meta ? `<div class="evidence-meta">${safeText(meta)}</div>` : ""}
             </li>
         `;
@@ -4276,7 +4428,7 @@ function renderValidationsTree(container, validations, assertions, orderData = n
             return `
                 <div class="validator-card${validationError ? " validation-error-card" : ""}${tx ? " has-transaction" : ""}">
                     <div class="validator-name"><a href="#" ${validatorTooltip} onclick="event.preventDefault(); showValidatorDetail('${validatorHashForJs(validator)}')">${safeText(info.validator_alias || validator)}</a></div>
-                    <div class="validator-result ${opinion ? "partial-news" : litClass}">${opinion ? safeText(t("ui.modelOpinion", { verdict: opinion.original_verdict })) : lit}</div>
+                    <div class="validator-result ${opinion ? "partial-news" : litClass}">${opinion ? safeText(t("ui.modelOpinion", { verdict: opinion.original_verdict })) : safeText(["True", "False", "Unknown"].includes(lit) ? t("ui.vote" + lit) : lit)}</div>
                     <div class="validator-desc">${opinion ? `<p class="model-opinion-notice">${safeText(t("ui.unverifiedCitation"))} · ${safeText(t("ui.opinionExcluded"))}</p>` : ""}${safeText(desc)}</div>
                     <div class="validator-meta">
                         ${typeBadge}
@@ -4502,6 +4654,7 @@ async function listValidatorsCache() {
         }
 
         container.innerHTML = renderValidatorsTable(validators);
+        labelTableCells(container);
     } catch (error) {
         console.error("Error cargando validadores:", error);
         container.innerHTML = `<p class="empty-state">${safeText(t("ui.validatorsLoadError"))}</p>`;

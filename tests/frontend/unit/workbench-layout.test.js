@@ -15,16 +15,18 @@ function functionSource(name) {
 test('workbench keeps one assertion per row visible beside the selected detail', () => {
     const callbacks = {};
     let focused = false;
+    let restored = null;
     const container = {
         innerHTML: '',
         querySelector: selector => selector === '#workbenchBack' ? {
             addEventListener: (_event, callback) => { callbacks.close = callback; }
         } : null,
         querySelectorAll: selector => selector === '[data-assertion-id]' ? [
-            { dataset: { assertionId: '1' }, addEventListener: (_event, callback) => { callbacks.open = callback; }, focus: () => { focused = true; } }
+            { dataset: { assertionId: '1' }, getBoundingClientRect: () => ({ top: 320 }), addEventListener: (_event, callback) => { callbacks.open = callback; }, focus: () => { focused = true; } }
         ] : []
     };
     const context = vm.createContext({
+        window: { innerHeight: 720, scrollBy: (_, distance) => { restored = distance; } },
         t: key => ({ 'summary.confirmedOne': 'confirmada', 'summary.disprovedOne': 'desmentida', 'summary.inconclusiveOne': 'no concluyente' })[key] || key,
         safeText: value => String(value), categoryLabel: value => value,
         getAssertionId: assertion => assertion.idAssertion,
@@ -62,6 +64,7 @@ test('workbench keeps one assertion per row visible beside the selected detail',
     callbacks.close();
     assert.match(container.innerHTML, /class="workbench-layout"/);
     assert.equal(focused, true);
+    assert.equal(restored, 0);
     const css = fs.readFileSync(path.join(__dirname, '../../../web_classic/app/css/ux2.css'), 'utf8');
     assert.match(css, /\.workbench-list \{ display:grid; grid-template-columns:minmax\(0,1fr\)/);
     assert.doesNotMatch(css, /\.workbench-layout\.detail-open \.workbench-master\s*\{\s*display:none/);

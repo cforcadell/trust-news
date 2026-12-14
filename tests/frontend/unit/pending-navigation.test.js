@@ -108,3 +108,37 @@ test('polling uses the publish policy before the first order detail arrives', ()
     context.currentOrderData = { validation_deadline_minutes: 30, validation_deadline_at: '2026-11-21T11:40:00Z' };
     assert.equal(context.currentPollingDurationMs(session), 41 * 60 * 1000);
 });
+
+test('automatic terminal refresh keeps the reader in Workbench without replacing the open evidence', async () => {
+    const session = { orderId: 'demo', processShown: true, startedAt: Date.now(), consecutiveErrors: 0 };
+    const loads = [];
+    const context = contextFor(['runOrderPollingCycle', 'isTerminalOrderStatus'], {
+        activeOrderPollingSession: session, currentOrderData: { order_id: 'demo' },
+        currentPollingDurationMs: () => 60000, AbortController, POLLING_REQUEST_TIMEOUT_MS: 10000,
+        window: { setTimeout: () => 1, clearTimeout() {} },
+        document: {
+            getElementById: () => ({ classList: { contains: () => true } }),
+            querySelector: () => ({ dataset: { tabKey: 'workbench' } })
+        },
+        loadOrderById: async (id, cleanup, options) => {
+            loads.push([id, cleanup, options.background, options.preferredTabKey]);
+            return { ok: true, data: { status: 'VALIDATED_AUTOMATICALLY' } };
+        },
+        renderOrderPollingState() {}, stopOrderPolling() {}, alertMessage() {}, t: key => key,
+        activateOrderTab: () => assert.fail('Unexpected tab switch')
+    });
+    await context.runOrderPollingCycle(session);
+    assert.deepEqual(loads, [['demo', false, true, null], ['demo', false, true, null]]);
+});
+
+test('a late response cannot replace a different order or restore an expired session', async () => {
+    let finish;
+    const context = contextFor(['loadOrderById'], {
+        document: { getElementById: () => ({}) }, orderViewRevision: 1, API: '/backend',
+        fetchWithAuth: () => new Promise(resolve => { finish = resolve; })
+    });
+    const load = context.loadOrderById('first', false, { background: true, signal: new AbortController().signal });
+    context.orderViewRevision++;
+    finish({ ok: true, json: () => assert.fail('Stale payload should not be read') });
+    assert.equal((await load).stale, true);
+});

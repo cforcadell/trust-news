@@ -189,3 +189,51 @@ Completar inventario baseline con lecturas acotadas de `app.js`, `i18n.js`, Dock
 - «Texto original» es una sección compartida del detalle de orden: aparece abierta por defecto justo después de la franja del ID y antes de Resumen, Workbench, Proceso y Auditoría. Se quitó de los contenidos de Resumen y Workbench. Conserva el estado abierto/cerrado al cambiar de pestaña, idioma o durante el refresco de la misma orden; al cambiar de orden vuelve a abrirse. Se limpia al reiniciar el detalle o ante un fallo de carga, para no mostrar texto de otra orden.
 - En Workbench se eliminó el contador del encabezado de la tabla y los filtros empiezan a la izquierda. En Auditoría, Eventos precede a Detalles técnicos.
 - Verificación local: 13/13 suites unitarias frontend, sintaxis JS, validación de configuración E2E (`cases=2`) y `git diff --check` PASS. Chrome/CDP con una orden sintética comprobó posición y apertura por defecto, persistencia al cambiar de pestaña, ausencia de texto duplicado, tres filas y filtros a la izquierda en Workbench, Eventos antes de Detalles técnicos, cero errores de consola, cero violaciones axe en Validaciones/Consenso/Auditoría y ningún desbordamiento móvil. Capturas `/tmp/assermetry-ux2-{summary,workbench,audit,mobile-workbench-list}.png` y resultado `/tmp/assermetry-ux2-visual-result.json`. No se ejecutó una orden real ni se hizo commit, push o despliegue.
+
+## Avance 13 — Revisión del 13 de diciembre de 2026
+
+- Inicio en feature/assermetry-ux-v2, 8026ae9, árbol limpio. Los dos adjuntos locales del día coinciden con la huella del primer encargo. Solicitada la especificación de la revisión. Se avanza con las instrucciones visibles y decisiones de los avances 6 a 12.
+- Las capturas previas muestran cabecera móvil de 204 px, Auditoría cortada, detalle fuera del área visible, etiquetas de filtros separadas y porcentajes desiguales para tres grupos iguales. Revisar también el enlace de Resumen con filtros activos.
+- Alcance local en web_classic/app y pruebas frontend, sin órdenes reales ni cambios en servicios.
+
+## Avance 14 — UX 2.1, línea base y elección
+
+Recibido el encargo completo en el turno. HEAD 8026ae9271dbbe7545e868155c32554af3077fe2. Revisados bitácora, skill y referencias, Cloudflare, HTML, cascada, JS, I18N, suites y utilidades. Chrome/CDP local en /tmp/ux-review, servidor sintético preview.py, base + prefix + flow + proto + end para visual.js, lanzador run-visual.sh. Capturas before{1440,390}{summary,sources}.png y proto{A,B}{1440,390}.png. ES claro, 1440×900 y 390×844, artículo de 22 párrafos, 30 aserciones, ID 18 sin consenso. Pantallas previas de tres filas reproducidas, insuficientes para medir la navegación.
+
+Prioridad según exposición estimada, gravedad y coste. Mediciones locales, sin telemetría de usuarios.
+
+1. Cada apertura, alta, medio. renderOrderWorkbench pierde foco y deja el detalle a y=1838/1115. Debe quedar visible y enfocado sin búsqueda manual.
+2. Cada retorno móvil filtrado, alta, bajo. La fila pasa de y=351 a 49 bajo la cabecera. Recuperar posición y foco. Poll de fondo ya conserva el enlace a y=430.
+3. Artículos largos, alta, medio. Resumen empieza a y=696/1003, primera fila a 962/1673. Mostrar distribución antes de desplazarse. A permite leer más párrafos pero empieza a 613/689 y sólo muestra una categoría móvil. B empieza a 408/484, enseña las tres y libera 205 px. Igual recorrido a fuentes y cierre en ambos prototipos CSS. Elegida B con expansión y controles completos.
+4. Filtro previo incompatible, alta, bajo. Por inspección, visible excluye el destino del enlace. Probar y garantizar apertura.
+5. Cada revisión de evidencia, alta, bajo. evidenceSupportsLabel convierte false en contradicción. Usar sólo la relación explícita.
+Siguiente paso: implementar B y repetir flow tras los cinco bloques.
+
+## Avance 15 — Resumen y lectura
+
+app.js, i18n.js, style.css y ux2.css. Lectura compartida acotada a tres líneas, ancho 76ch y expansión nativa con botón accesible. Se mantiene el nodo al actualizar la misma orden y se limpia antes de pedir otra. Resumen con cobertura, recuentos, motivos y pendientes. El ancho usa cantidades directas para eliminar el redondeo asimétrico. Se retiran el peón y la columna vacía de validaciones. Pendiente comprobar capturas integradas. Siguiente paso: navegación y retorno de Workbench.
+
+## Avance 16 — Workbench
+
+En app.js, ux2.css e i18n.js, entrada desde Resumen sin filtros heredados, foco al abrir, número de aserción junto al cierre y retorno por botón o Escape. Los filtros conservan el foco y descartan selecciones que dejan de estar visibles. Primer pase Chrome en /tmp/ux-review/after*.png. Detalle a y=397/272. En móvil la fila vuelve a y=386 desde y=386, y el enlace mantiene foco y posición a y=499 durante la recarga de fondo. Siguiente paso: corregir metadatos solapados bajo el distintivo móvil.
+
+## Avance 17 — Decisión y fuentes
+
+Mismos archivos y style.css. Voto traducido, dominio del enlace seguro, fecha publicada si existe, fragmento y motivo completos, URL desplegable y procedencia por validador. Ausencia de apoyo separada de contradicción. Sin offsets fiables para navegar al original. Pendiente corregir contraste de URL anidada y comprobar estados vacíos y errores.
+
+## Avance 18 — Inicio e historial
+
+index.html, app.js, i18n.js y CSS. Explicación de envío y revisión, importación editable, limpieza al cerrar sesión, búsqueda secundaria desplegable y conservación de foco al filtrar. 13 suites PASS y configuración E2E cases=2. Siguiente paso: comprobar filtros, paginación y retorno con 31 órdenes.
+
+## Avance 19 — Vistas secundarias
+
+Cabecera con Mi cuenta y cierre del menú móvil. Se conserva la estructura de Proceso y Auditoría. Siguiente paso: revisar superficies de Administración y Validadores con permisos sintéticos y repetir controles de teclado, zoom, lectura y contraste.
+
+## Avance 20 — Segunda revisión y cierre local de UX 2.1
+
+- En web_classic/app se corrigieron metadatos solapados, contraste de URL y errores, traducciones de Proceso y del menú, el corte de Workbench y del selector de categoría a 320 px, y la lectura de tablas de Verificaciones, Validadores y Auditoría. El panel reserva altura para evitar saltos al cambiar de subpestaña. El ID de la aserción permite identificarla sin repetir texto ni categoría. Se distingue cierre automático, errores y respuestas ausentes. Se preserva la vista al finalizar el polling y se ignoran respuestas de órdenes anteriores. Los envíos ambiguos, incluidos 408 y 504, no se reintentan.
+- Comparativa autónoma en /tmp/ux-review/comparativa.html. Capturas originales y finales before/after{1440,390}{summary,sources}.png y after{1440,390}return.png. El prototipo temporal se retiró. Para repetir el último pase desde el repositorio, ejecutar bash /tmp/ux-review/run-visual.sh con Chrome, Node 22 y axe en /tmp/assermetry-axe.min.js. El lanzador inicia preview.py exclusivamente en loopback, ejecuta visual.js y detiene el servidor. Para la matriz amplia, desde /tmp/ux-review componer visual.js con cat base prefix flow matrix end > visual.js y lanzar run-visual.sh. La variante final usa base prefix flow check audit end. Los ficheros de /tmp son temporales y están fuera de la imagen.
+- Chrome con 30 aserciones, ES claro. En escritorio el inicio de Resumen pasa de 696 a 441 px y la primera fila de 962 a 637. En móvil de 1003 a 454 y de 1673 a 771. La selección lleva el detalle de 1838 a 80 y de 1115 a 87 px. El foco pasaba al cuerpo y ahora va a Validaciones. Cinco acciones desde la fila en ambos pases (seleccionar, Evidencias, desplegar grupo, Consenso y cerrar). En móvil se suman abrir Workbench y filtrar. Se elimina una búsqueda manual del panel por recorrido. Se midió con CDP centrando la fila como punto de partida, sin cronometrar una persona ni abrir sitios externos. Tras el refresco de fondo el enlace conserva foco e idéntica posición vertical, 272 y 285 px respectivamente. En móvil se restaura scrollY=993, filtro y fila 18 a y=386 antes y después, frente a y=351 → 49 inicialmente. En escritorio se centra la misma aserción dentro del Workbench, y=453, tras entrar desde Resumen.
+- Matriz de Chrome en local con 0, 1 y 30 aserciones, identificadores extensos, 16 eventos, dos modos, permisos ordinarios y administrativos simulados, capacidad blockchain apagada, 403 simulado, contraste y movimiento reducido. 1440×900, 1366×768, 768×1024, 390×844 y 320×720 con ES/EN y claro/oscuro alternados. Zoom CDP al 200 % (visualViewport.scale=2) y reflujo equivalente 720×450 a DPR 2. Archivos 320list, 320validation, 320consensus, source320, actions320, menu320, account320, orders320, validators320, admin320, process320, audit320, hash320, eventsPage2, 768overview, 1366overview y zoom200 en PNG. Sin desbordamiento de página ni errores inesperados de red o consola en los pases finales. Axe sin violaciones en las vistas muestreadas tras los ajustes. Verificado retorno por Escape, flechas de subpestañas, cambio de filtro incompatible, expansión y cierre al cambiar idioma, persistencia de borrador, filtro Balance con cursor en 7 y página 2 tras volver desde una orden. Logout dejó vacíos texto, orden y caché del listado.
+- Regresiones en tests/frontend/unit para Resumen ES/EN, filtros, retorno, refresco terminal, respuestas tardías, evidencias, timeout y envío ambiguo. node --check sobre scripts y tests PASS. node --test tests/frontend/unit/*.test.js 13/13 archivos PASS, ejecución individual 66/66 pruebas PASS. node tests/frontend/e2e/run-regression.js --validate REGRESSION_CONFIG_VALID cases=2. git diff --check PASS. Rutas, métodos y allowlist Docker comprobados estáticamente. Sin cambios de backend, scoring, infraestructura, autenticación ni reglas del borde.
+- Límites y siguiente paso. Revisar la comparativa con el propietario. Antes de promover, queda una campaña autorizada con identidad, mTLS, Cloudflare, permisos y datos reales, incluyendo lector de pantalla, móvil físico y flujos completos de administración. No se validó importación contra una web externa, generación, publicación ni integridad real. Sin órdenes, consumo de LLM o blockchain, commit, push ni despliegue.

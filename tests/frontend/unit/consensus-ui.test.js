@@ -270,3 +270,41 @@ test('multi-assertion summary preserves no-consensus and insufficiency distribut
     assert.match(summary.conclusionText, /1 without consensus/);
     assert.match(summary.conclusionText, /1 with insufficient evidence/);
 });
+
+test('summary distinguishes pending decisions, opens the chosen assertion despite old filters and escapes content', () => {
+    for (const language of ['es', 'en']) {
+        const context = createContext(language);
+        installSummaryFunction(context);
+        const state = { filter: 'confirmed', category: '3', subtab: 'consensus' };
+        let open;
+        let active;
+        Object.assign(context, {
+            workbenchState: state,
+            activateOrderTab: key => { active = key; },
+            orderValidationPending: order => order.status === 'VALIDATION_PENDING',
+            getAssertionResult: (order, id) => order.assertion_results[id],
+            extractAssertionText: assertion => assertion.text
+        });
+        vm.runInContext(functionBlock('assertionOutcome', 'activateOrderTab'), context);
+        const button = { dataset: { assertionId: '2' }, addEventListener: (_, fn) => { open = fn; } };
+        const target = { querySelector: () => null, querySelectorAll: () => [button] };
+        context.renderOrderSummary(target, {
+            order_id: 'sample', status: 'VALIDATION_PENDING', validators_pending: 1,
+            assertions: [{ idAssertion: '1', text: '<img>' }, { idAssertion: '2', text: 'Example' }],
+            assertion_results: {
+                1: { verdict: 'TRUE' },
+                2: { verdict: 'UNKNOWN', decision_status: 'NO_VALID_RESPONSES' }
+            }
+        });
+        assert.match(target.innerHTML, language === 'es' ? /1 de 2 con resultado/ : /1 of 2 assessed/);
+        assert.match(target.innerHTML, /outcome-badge pending/);
+        assert.doesNotMatch(target.innerHTML, /<img>|ui\.|summary\.|1 confirmadas/);
+        open();
+        assert.equal(active, 'workbench');
+        assert.equal(state.assertionId, '2');
+        assert.equal(state.filter, 'all');
+        assert.equal(state.category, 'all');
+        assert.equal(state.subtab, 'validators');
+        assert.ok(state.detailOpen && state.reveal);
+    }
+});

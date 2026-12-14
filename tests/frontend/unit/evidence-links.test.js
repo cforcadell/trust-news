@@ -123,3 +123,15 @@ test('provider-declared sources are explicitly shown as unverified', () => {
     assert.ok(badgeHtml.includes('ui.providerSearchUnverified'));
     assert.ok(badgeHtml.includes('TRUE → TRUE'));
 });
+
+test('no support does not imply contradiction and full evidence stays accessible', () => {
+    const quote = 'A'.repeat(300) + ' <tail>';
+    const html = context.renderEvidenceLinks({ evidence_used: [{
+        url: 'https://news.example.org/path', published_at: '2026-03-10',
+        title: 'Source', quote, supports: false
+    }] });
+    assert.match(html, /news\.example\.org · 2026-03-10 · ui.noSupport/);
+    assert.doesNotMatch(html, /contradice|contradicts|<tail>/);
+    assert.ok(html.includes(context.safeText(quote)));
+    assert.equal(context.evidenceSupportsLabel(null), '');
+});

@@ -11,7 +11,8 @@ for (const name of ['escapeHTML', 'safeText', 'compactText', 'validationEvidence
     'isGenericEvidenceLabel', 'evidenceUrlHost', 'safeEvidenceUrl',
     'firstEvidenceContextText', 'evidenceDisplayTitle', 'evidenceDecisionText',
     'evidenceSupportsLabel', 'evidenceAcquisitionLabel', 'evidenceValidationResult', 'renderEvidenceValidationBadge',
-    'renderEvidenceLinks']) {
+    'normalizeEvidenceStrategy', 'evidenceStrategyStatus', 'evidenceStrategyInfoForValidation',
+    'selectedDomainName', 'renderSelectedDomains', 'renderEvidenceLinks']) {
     const start = source.indexOf(`function ${name}(`);
     assert.ok(start >= 0, `Missing function ${name}`);
     const end = source.indexOf('\n}', start) + 2;
@@ -144,4 +145,64 @@ test('untitled source uses its host once and keeps the full URL after the extrac
     assert.match(html, /class="evidence-byline">2026-03-10</);
     assert.ok(html.indexOf('Pasaje de la fuente') < html.indexOf('class="evidence-url"'));
     assert.match(html, /<summary>URL<\/summary>https:\/\/example\.test\/document/);
+});
+
+test('LOCAL presents only selected domains, in order, independently of cited and retrieved sources', () => {
+    const info = {
+        validator_config: { config: { evidence_search_strategy: 'EXT_ONLY_OFFICIAL' } },
+        evidence_search_response: {
+            domain_resolution: { strategy: 'LOCAL', selected_domains: ['WWW.stats.test', 'stats.test', 'regional.test'] },
+            route: { sources: [
+                { domain: 'other.test', reason: 'Extra candidate' },
+                { domain: 'stats.test', source_type: 'STATISTICAL_OFFICE', authority_level: 'NATIONAL_PRIMARY', reason: 'Publishes <figures>' }
+            ] },
+            evidences: [{ url: 'https://retrieved.test' }]
+        },
+        evidence_used: [{ url: 'https://used.test' }]
+    };
+    const html = context.renderEvidenceLinks(info);
+    assert.match(html, /LOCAL.label \(2\).*stats.test, regional.test/);
+    assert.match(html, /STATISTICAL OFFICE · NATIONAL PRIMARY/);
+    assert.match(html, /Publishes &lt;figures&gt;/);
+    assert.doesNotMatch(html, /other\.test|Extra candidate/);
+    assert.match(html, /retrieved\.test/);
+    assert.match(html, /used\.test/);
+    assert.equal(context.validationEvidenceItems(info).length, 1);
+});
+
+test('legacy payloads respect the local domain limit and never turn router text into links', () => {
+    const html = context.renderEvidenceLinks({ payload: {
+        search_policy: { strategy: 'LOCAL', preferred_sources: [], max_domains: 1 },
+        evidence_search_response: { route: { sources: [
+            { domain: 'javascript:alert(1)' }, { domain: '<bad.test>' },
+            { domain: 'a.test', reason: '<img src=x onerror=alert(1)>' }, { domain: 'b.test' }
+        ] } }
+    } });
+    assert.match(html, /<strong>a.test<\/strong>/);
+    assert.match(html, /&lt;img/);
+    assert.doesNotMatch(html, /<img|<a\b|javascript:|bad\.test|b\.test/);
+    assert.match(html, /ui.noDocumentaryEvidence/);
+});
+
+test('LOCAL distinguishes a skipped search from missing history and never promotes evidence hosts', () => {
+    const local = { search_policy: { strategy: 'LOCAL' } };
+    assert.match(context.renderEvidenceLinks(local), /ui.domainsNotRecorded/);
+    assert.match(context.renderEvidenceLinks({ evidence_search_response: { search_skipped: 'no_eligible_local_sources' } }), /ui.noEligibleDomains/);
+    const empty = context.renderEvidenceLinks({ ...local, evidence_search_response: {
+        domain_resolution: { selected_domains: [] }, route: { sources: [{ domain: 'ignored.test' }] }
+    } });
+    assert.match(empty, /ui.noEligibleDomains/);
+    assert.doesNotMatch(empty, /ignored.test/);
+    const legacy = context.renderEvidenceLinks({ ...local, evidence_used: [{ url: 'https://used.test' }] });
+    assert.match(legacy, /ui.domainsNotRecorded/);
+    assert.doesNotMatch(legacy, /class="validator-evidence-summary selected-domains"/);
+});
+
+test('external execution policies override current LOCAL configuration and hide preselection', () => {
+    for (const strategy of ['EXT_ONLY_OFFICIAL', 'EXT_OFFICIAL_FIRST']) {
+        assert.equal(context.renderEvidenceLinks({
+            config: { evidence_search_strategy: 'LOCAL' },
+            evidence_search_response: { search_policy: { strategy }, domain_resolution: { selected_domains: [] } }
+        }), '');
+    }
 });

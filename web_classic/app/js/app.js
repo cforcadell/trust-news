@@ -4313,22 +4313,71 @@ function normalizeEvidenceStrategy(value) {
     return ["LOCAL", "EXT_OFFICIAL_FIRST", "EXT_ONLY_OFFICIAL"].includes(strategy) ? strategy : null;
 }
 
-function evidenceStrategyFromResponse(response) {
-    if (!response || typeof response !== "object") return null;
-    return evidenceStrategyStatus(response.search_policy?.strategy)
-        || evidenceStrategyStatus(response.domain_resolution?.strategy);
+function evidenceStrategyInfoForValidation(info = {}) {
+    const response = info.evidence_search_response || info.payload?.evidence_search_response || {};
+    const resolution = response.domain_resolution || {};
+    const policy = info.search_policy || info.payload?.search_policy || {};
+    const config = info.validator_config?.config || info.config || info.validator_config || {};
+    const skipped = response.search_skipped === "no_eligible_local_sources";
+    const recorded = Array.isArray(resolution.selected_domains);
+    const sources = [resolution.preferred_sources, response.search_policy?.preferred_sources, response.route?.sources, policy.preferred_sources]
+        .filter(Array.isArray);
+    const routed = skipped || resolution.reason === "source_router" || (recorded && resolution.selected_domains.length > 0)
+        || sources.some(list => list.length > 0);
+    // Prefer the policy recorded for this execution over the current validator configuration.
+    const strategy = normalizeEvidenceStrategy(resolution.strategy)
+        || normalizeEvidenceStrategy(response.search_policy?.strategy)
+        || normalizeEvidenceStrategy(policy.strategy)
+        || (routed ? "LOCAL" : normalizeEvidenceStrategy(config.evidence_search_strategy));
+    const status = evidenceStrategyStatus(strategy);
+    if (!status) return { label: t("ui.noRecord"), title: t("ui.sourcePolicyUnknown"), className: "preferred-domains-unknown" };
+    if (strategy !== "LOCAL") return status;
+
+    const profiles = new Map();
+    for (const source of sources.flat()) {
+        const domain = selectedDomainName(source?.domain);
+        if (domain && !profiles.has(domain)) profiles.set(domain, source);
+    }
+    // A recorded selection is authoritative, even when empty. Router candidates can exceed max_domains.
+    const names = recorded ? resolution.selected_domains : [...profiles.keys()];
+    const limit = response.search_policy?.max_domains ?? policy.max_domains;
+    const domains = [...new Set(names.map(selectedDomainName).filter(Boolean))];
+    if (!recorded && Number.isInteger(limit) && limit > 0) domains.splice(limit);
+    const empty = skipped || (recorded && !names.length);
+    return { ...status, empty, domains: empty ? [] : domains.map(domain => ({ domain, profile: profiles.get(domain) })) };
 }
 
-function evidenceStrategyInfoForValidation(info = {}) {
-    const config = info.validator_config?.config || info.config || info.validator_config || {};
-    const explicitStrategy = normalizeEvidenceStrategy(
-        info.search_policy?.strategy
-        ?? info.payload?.search_policy?.strategy
-        ?? config.evidence_search_strategy
-    );
-    return evidenceStrategyStatus(explicitStrategy)
-        || evidenceStrategyFromResponse(info.evidence_search_response || info.payload?.evidence_search_response)
-        || { enabled: null, label: t("ui.noRecord"), title: t("ui.sourcePolicyUnknown"), className: "preferred-domains-unknown" };
+function selectedDomainName(value) {
+    if (typeof value !== "string") return "";
+    const name = value.trim().toLowerCase().replace(/^www\./, "").replace(/\.$/, "");
+    return name.length <= 253 && /^(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?\.)+[\p{L}][\p{L}\p{N}-]*$/u.test(name) ? name : "";
+}
+
+function renderSelectedDomains(policy) {
+    const { domains, label, empty } = policy;
+    if (!domains) return "";
+    if (!domains.length) {
+        return `<p class="domain-note">${safeText(label)} · ${safeText(t(empty ? "ui.noEligibleDomains" : "ui.domainsNotRecorded"))}</p>`;
+    }
+    const preview = domains.slice(0, 2).map(item => item.domain).join(", ");
+    const rows = domains.map(({ domain, profile }) => {
+        const classification = ["source_type", "authority_level"].map(field => {
+            const code = profile?.[field];
+            if (typeof code !== "string" || !/^[A-Z_]+$/.test(code)) return "";
+            const key = "ui.sourceClassification." + code;
+            const translated = t(key);
+            return translated === key ? code.replaceAll("_", " ") : translated;
+        }).filter(Boolean).join(" · ");
+        const reason = typeof profile?.reason === "string" ? profile.reason.trim() : "";
+        return `<li><strong>${safeText(domain)}</strong>
+            ${classification ? `<span>${safeText(classification)}</span>` : ""}
+            ${reason ? `<p>${safeText(reason)}</p>` : ""}</li>`;
+    }).join("");
+    return `<details class="validator-evidence-summary selected-domains">
+        <summary>${safeText(label)} (${domains.length}) <span>${safeText(preview)}${domains.length > 2 ? "…" : ""}</span></summary>
+        <p>${safeText(t("ui.domainSelectionHint"))}</p>
+        <ul>${rows}</ul>
+    </details>`;
 }
 
 function renderPreferredDomainsBadge(info) {
@@ -4533,10 +4582,12 @@ function replaceGenericEvidenceReferences(text, info = {}) {
     });
 }
 
-function renderEvidenceLinks(info = {}) {
+function renderEvidenceLinks(info = {}, policy = evidenceStrategyInfoForValidation(info)) {
     const groups = validationEvidenceGroups(info);
-    if (!groups.length) return "";
-    return `<div class="evidence-group-list">${groups.map(selection => {
+    const selectionDetails = renderSelectedDomains(policy);
+    if (!groups.length && !selectionDetails) return "";
+    const noEvidence = !groups.length ? `<p class="domain-note">${safeText(t("ui.noDocumentaryEvidence"))}</p>` : "";
+    return `<div class="evidence-group-list">${selectionDetails}${noEvidence}${groups.map(selection => {
     const items = selection.items;
     const summaryLabel = selection.kind === "used"
         ? t("ui.usedEvidence", { count: items.length })
@@ -4646,8 +4697,9 @@ function renderValidationsTree(container, validations, assertions, orderData = n
             const typeLabel = typeId >= 1 && typeId <= 5 ? validatorTypeLabel(type) : t("ui.validatorUnknown");
             const typeHint = t(typeId >= 1 && typeId <= 5 ? `ui.validatorTypeHints.${typeId}` : "ui.validatorUnknownHint");
             const typeBadge = `<span class="validator-type-badge" tabindex="0" title="${safeText(typeHint)}" aria-label="${safeText(`${typeLabel}. ${typeHint}`)}">${safeText(typeLabel)}<span aria-hidden="true" class="validator-type-info">ⓘ</span></span>`;
-            const preferredDomainsBadge = typeId === 3 ? renderPreferredDomainsBadge(evidenceStrategyInfoForValidation(info)) : "";
-            const evidenceHtml = renderEvidenceLinks(info) + (opinion ? renderModelOpinionAudit(info, opinion) : "");
+            const policy = evidenceStrategyInfoForValidation(info);
+            const preferredDomainsBadge = typeId === 3 && !policy.domains ? renderPreferredDomainsBadge(policy) : "";
+            const evidenceHtml = renderEvidenceLinks(info, policy) + (opinion ? renderModelOpinionAudit(info, opinion) : "");
             return `
                 <div class="validator-card${validationError ? " validation-error-card" : ""}${tx ? " has-transaction" : ""}">
                     <div class="validator-name"><a href="#" ${validatorTooltip} onclick="event.preventDefault(); showValidatorDetail('${validatorHashForJs(validator)}')">${safeText(info.validator_alias || validator)}</a></div>
@@ -4660,7 +4712,7 @@ function renderValidationsTree(container, validations, assertions, orderData = n
                         <div class="validator-response-time" title="${safeText(t("ui.requestResponseTime"))}"><span class="clock-icon" aria-hidden="true"></span><span class="validator-duration-label">${safeText(t("ui.validationDuration"))}</span> ${safeText(responseTime)}</div>
                     </div>
                     ${tx}
-                    ${evidenceHtml}
+                    ${evidenceHtml ? `<div class="validator-evidence">${evidenceHtml}</div>` : ""}
                 </div>
             `;
         }).join("");

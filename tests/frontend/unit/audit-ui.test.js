@@ -5,7 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, '../../../web_classic/app/js/app.js'), 'utf8');
 const start = source.indexOf('function renderTechnicalDetails(');
-const end = source.indexOf('\n}', start) + 2;
+const end = source.indexOf('\n}', source.indexOf('function bindCopyButtons(', start)) + 2;
 assert.ok(start >= 0 && end > start);
 
 test('audit escapes identifiers in attributes and retains navigation and copy actions', () => {

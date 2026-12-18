@@ -118,6 +118,7 @@ test('decision translations are available in English', () => {
 });
 
 function installSummaryFunction(context) {
+    vm.runInContext(functionBlock('isTerminalOrderStatus', 'orderPollingDurationMs'), context);
     Object.assign(context, {
         getExpectedValidationCount: order => Object.values(order.validations || {}).reduce((n, values) => n + Object.keys(values || {}).length, 0),
         collectOrderAssertions: assertions => assertions || [],
@@ -192,7 +193,7 @@ test('automatic completion is terminal, shows unanswered validations, and transl
 test('terminal process presentation never labels the result provisional', () => {
     const context = createContext('es');
     context.isTerminalOrderStatus = status => ['VALIDATED', 'VALIDATED_WITH_ERRORS', 'ERROR'].includes(String(status));
-    vm.runInContext(functionBlock('buildProcessResultPresentation', 'renderOrderProcess'), context);
+    vm.runInContext(functionBlock('buildProcessResultPresentation', 'centerCurrentPhase'), context);
 
     const presentation = context.buildProcessResultPresentation(
         { status: 'VALIDATED_WITH_ERRORS' },

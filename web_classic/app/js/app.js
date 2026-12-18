@@ -114,6 +114,10 @@ let currentOrderEvents = [];
 let restoringHistoryState = false;
 let assertionsGenerationInProgress = false;
 let activeOrderPollingSession = null;
+let orderProgress = createOrderProgress();
+document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && activeOrderPollingSession) refreshProgressClock();
+});
 
 function buildHistoryUrl(state) {
     if (!state?.section) return window.location.pathname;
@@ -358,6 +362,7 @@ function currentPollingDurationMs(session) {
 function stopOrderPolling(session = activeOrderPollingSession) {
     if (!session) return;
     session.stopped = true;
+    if (session.clock) window.clearInterval(session.clock);
     if (session.timerId) window.clearTimeout(session.timerId);
     if (session.controller) session.controller.abort();
     if (activeOrderPollingSession === session) activeOrderPollingSession = null;
@@ -411,10 +416,13 @@ function formatPollingEventDate(value) {
 function resetPublishedOrderView() {
     orderViewRevision++;
     articleSize.disconnect();
+    timelineSize.disconnect();
+    orderProgress = createOrderProgress();
+    delete document.getElementById("fixedDetailsContainer")._heading;
     workbenchState.orderId = null;
     currentOrderData = {};
     currentOrderEvents = [];
-    ["orderTabs", "fixedDetailsContainer", "orderOriginalText", "tabContent"].forEach(id => {
+    ["orderTabs", "fixedDetailsContainer", "orderOriginalText", "tabContent", "orderEventAnnouncement"].forEach(id => {
         const element = document.getElementById(id);
         if (element) {
             element.innerHTML = "";
@@ -423,59 +431,72 @@ function resetPublishedOrderView() {
     });
 }
 
-function renderOrderPollingState(type, session, status = "") {
+function renderOrderHeading(order, notice = "") {
     const container = document.getElementById("fixedDetailsContainer");
-    if (!container || !session) return;
-
-    const elapsedSeconds = Math.floor((Date.now() - session.startedAt) / 1000);
-    const latestEvent = getLatestOrderEvent(currentOrderEvents);
-    const progressDetail = t("messages.verificationElapsed", {
-        count: elapsedSeconds,
-        date: formatPollingEventDate(latestEvent?.timestamp),
-        event: summarizeOrderEvent(latestEvent)
-    });
-    const isError = type === "connection-error" || type === "terminal-error";
-    const messages = {
-        checking: {
-            title: t("messages.verificationChecking"),
-            detail: progressDetail
-        },
-        retrying: {
-            title: t("messages.verificationConnectionRetry", { current: session.consecutiveErrors, total: POLLING_MAX_CONSECUTIVE_ERRORS }),
-            detail: t("messages.verificationOrderPreserved", { orderId: session.orderId })
-        },
-        timeout: {
-            title: t("messages.verificationTimeoutTitle"),
-            detail: t("messages.verificationTimeoutError", { minutes: Math.round(currentPollingDurationMs(session) / 60000), orderId: session.orderId })
-        },
-        "connection-error": {
-            title: t("messages.verificationConnectionErrorTitle"),
-            detail: t("messages.verificationConnectionError", { orderId: session.orderId })
-        },
-        "terminal-error": {
-            title: t("messages.verificationTerminalErrorTitle"),
-            detail: t("messages.verificationTerminalError", { status: status || "-", orderId: session.orderId })
-        }
-    };
-    const copy = messages[type] || messages.checking;
-    const canRetry = type === "timeout" || type === "connection-error";
-
-    container.innerHTML = `
-        <div class="order-polling-notice ${isError ? "error" : type === "retrying" ? "warning" : "active"}" role="${isError ? "alert" : "status"}">
-            <span class="${isError ? "order-polling-icon" : "loading-spinner"}" aria-hidden="true">${isError ? "!" : ""}</span>
-            <div>
-                <strong>${safeText(copy.title)}</strong>
-                <p>${safeText(copy.detail)}</p>
-                ${canRetry ? `<button type="button" class="btn-secondary btn-retry-verification">${safeText(t("messages.retryVerification"))}</button>` : ""}
-            </div>
-        </div>
-        ${renderGlobalOrderStatus(currentOrderData)}
-    `;
-
-    container.querySelector(".btn-retry-verification")?.addEventListener("click", () => pollOrder(session.orderId, {
-        followProcess: session.followProcess
-    }));
+    const markup = notice + renderGlobalOrderStatus(order);
+    if (container._heading === markup && container.childElementCount) return;
+    const copying = container.contains(document.activeElement) && document.activeElement.matches("[data-copy-value]");
+    container._heading = markup;
+    container.innerHTML = markup;
+    bindCopyButtons(container);
+    if (copying) container.querySelector("[data-copy-value]")?.focus({ preventScroll: true });
 }
+
+function renderOrderPollingState(type, session, status = "") {
+    const state = orderProgress;
+    state.mode = type;
+    state.stoppedAt = session.stopped ? state.stoppedAt || Date.now() : null;
+    state.session = session;
+    const error = type === "connection-error" || type === "terminal-error";
+    const retry = type === "timeout" || type === "connection-error";
+    const checking = type === "checking";
+    const incident = status === "BLOCKCHAIN_ERROR";
+    const titles = {
+        checking: incident ? t("status.BLOCKCHAIN_ERROR") : t("messages.verificationChecking"),
+        retrying: t("messages.verificationConnectionRetry", { current: session.consecutiveErrors, total: POLLING_MAX_CONSECUTIVE_ERRORS }),
+        timeout: t("messages.verificationTimeoutTitle"),
+        "connection-error": t("messages.verificationConnectionErrorTitle"),
+        "terminal-error": t("messages.verificationTerminalErrorTitle")
+    };
+    const details = {
+        retrying: "verificationOrderPreserved", timeout: "verificationTimeoutError",
+        "connection-error": "verificationConnectionError", "terminal-error": "verificationTerminalError"
+    };
+    const detail = checking ? "" : t("messages." + details[type], {
+        orderId: session.orderId, minutes: Math.round(currentPollingDurationMs(session) / 60000), status: t("status." + status)
+    });
+    const latest = state.receipt?.event || state.recent[0];
+    const stamp = state.receipt?.at || latest?.timestamp;
+    const phase = state.active;
+    const phaseKey = phase?.key === "assertions" && phase.start ? "generation" : phase?.key;
+    const tone = error || incident ? "error" : checking ? "active" : "warning";
+    renderOrderHeading(currentOrderData, `
+        <div class="order-polling-notice ${tone}">
+            <div class="tracking-body">
+                <div class="tracking-head">
+                    <strong role="${error ? "alert" : "status"}">${safeText(titles[type])}</strong>
+                    ${checking ? '<span class="tracking-link" data-clock="connection"></span>' : ""}
+                </div>
+                ${detail ? `<p>${safeText(detail)}</p>` : ""}
+                ${!checking && state.lastCheck ? `<p>${safeText(t("progress.check"))} ${safeText(formatPollingEventDate(state.lastCheck))}</p>` : ""}
+                ${phase ? `<div class="tracking-phase">${safeText(t("progress." + phaseKey))} · <span data-clock="phase"></span></div>` : ""}
+                <p class="tracking-event" title="${safeText(formatPollingEventDate(latest?.timestamp))}">
+                    ${latest ? `<span>${safeText(t(state.receipt ? "progress.received" : "progress.recorded"))} ${progressTime(stamp)}</span>` : ""}
+                    <b>${safeText(summarizeOrderEvent(latest))}</b>
+                    ${state.receipt?.count > 1 ? `<span>${safeText(t("progress.more", { count: state.receipt.count - 1 }))}</span>` : ""}
+                </p>
+                ${state.receipt && checking ? '<span class="tracking-age" data-clock="age"></span>' : ""}
+                ${state.failedEvents ? `<p class="tracking-warning">${safeText(t("progress.unavailable"))}</p>` : ""}
+                <p class="tracking-hint" data-clock="hint"></p>
+                ${retry ? `<button type="button" class="btn-secondary btn-retry-verification">${safeText(t("messages.retryVerification"))}</button>` : ""}
+                ${checking && !incident ? '<div class="validation-progress-bar" aria-hidden="true"><div class="validation-progress-fill indeterminate"></div></div>' : ""}
+            </div>
+        </div>`);
+    const button = document.querySelector(".btn-retry-verification");
+    if (button) button.onclick = () => pollOrder(session.orderId);
+    refreshProgressClock();
+}
+
 
 async function runOrderPollingCycle(session) {
     if (session.stopped || activeOrderPollingSession !== session) return;
@@ -488,7 +509,7 @@ async function runOrderPollingCycle(session) {
         return;
     }
 
-    renderOrderPollingState(session.consecutiveErrors ? "retrying" : "checking", session, currentOrderData?.status);
+    if (!session.processShown && !session.consecutiveErrors) renderOrderPollingState("checking", session, currentOrderData?.status);
     const controller = new AbortController();
     session.controller = controller;
     const requestTimeoutId = window.setTimeout(() => controller.abort(), POLLING_REQUEST_TIMEOUT_MS);
@@ -511,16 +532,16 @@ async function runOrderPollingCycle(session) {
             stopOrderPolling(session);
             console.log(`Polling finalizado para ${session.orderId}. Estado: ${status}`);
             if (status.startsWith("VALIDATED")) {
-                const viewingProcess = typeof document === "undefined" || (
+                const viewingProcess = () => typeof document === "undefined" || (
                     document.getElementById("order")?.classList.contains("active")
                     && document.querySelector("#orderTabs .activeTab")?.dataset.tabKey === "process"
                     && String(currentOrderData?.order_id) === String(session.orderId));
                 const finalLoad = await loadOrderById(session.orderId, false, {
-                    background: true, preferredTabKey: viewingProcess ? "summary" : null,
+                    background: true, preferredTabKey: null,
                     isCurrent: () => String(currentOrderData.order_id) === String(session.orderId)
                 });
                 if (finalLoad?.stale) return;
-                if (viewingProcess) activateOrderTab("summary");
+                if (viewingProcess()) activateOrderTab("summary");
                 else alertMessage(t("ui.verificationCompleted"), "success", 7000);
             } else {
                 renderOrderPollingState("terminal-error", session, status);
@@ -528,7 +549,6 @@ async function runOrderPollingCycle(session) {
             }
             return;
         }
-        renderOrderPollingState("checking", session, status);
     } else {
         session.consecutiveErrors += 1;
         if (session.consecutiveErrors >= POLLING_MAX_CONSECUTIVE_ERRORS) {
@@ -557,7 +577,15 @@ function pollOrder(orderId, options = {}) {
         stopped: false
     };
     activeOrderPollingSession = session;
-    runOrderPollingCycle(session);
+    session.published = Boolean(options.resetView);
+    session.processShown = Boolean(options.resume);
+    session.clock = window.setInterval(() => {
+        if (!document.hidden) refreshProgressClock();
+    }, 1000);
+    if (options.resume) {
+        renderOrderPollingState("checking", session, currentOrderData.status);
+        session.timerId = window.setTimeout(() => runOrderPollingCycle(session), POLLING_INTERVAL);
+    } else runOrderPollingCycle(session);
 }
 
 // ========================================================
@@ -1045,7 +1073,11 @@ async function loadOrderById(orderId, cleanup = true, options = {}) {
     if (cleanup && !background) {
         stopOrderPolling();
         if (String(currentOrderData.order_id) !== String(orderId)) resetPublishedOrderView();
-        else orderViewRevision++;
+        else {
+            orderViewRevision++;
+            orderProgress.session = null;
+        }
+        delete detailsContainer._heading;
     }
 
     if (cleanup) {
@@ -1065,7 +1097,7 @@ async function loadOrderById(orderId, cleanup = true, options = {}) {
 
         if (!res) throw createFrontendRequestError("authentication");
 
-        if (!res.ok) {
+        if (!res.ok && res.status !== 304) {
             const contentType = res.headers?.get("content-type") || "";
             const errorKey = res.status === 401 ? "messages.orderAuthenticationRequired"
                 : res.status === 403 && contentType.includes("text/html") ? "messages.perimeterBlocked"
@@ -1096,20 +1128,28 @@ async function loadOrderById(orderId, cleanup = true, options = {}) {
             if (!data.order_id) return { ok: false, status: res.status };
         }
 
+        const checkedAt = Date.now();
+        const previousUpdate = orderProgress.updated;
         let eventsData = currentOrderEvents;
-
-        if (cleanup || res.status !== 304) {
-            eventsData = [];
+        let additions = 0;
+        if (cleanup || res.status !== 304 || orderProgress.failedEvents) {
+            let incoming = null;
             try {
                 const resEv = await fetchWithAuth(`${API}/orders/${orderId}/events`, requestOptions);
-                if (resEv.ok) {
+                if (resEv?.ok) {
                     const events = await resEv.json();
-                    if (Array.isArray(events)) eventsData = events;
-                }
-            } catch(e){ console.error("Error cargando eventos:", e); }
+                    if (Array.isArray(events)) incoming = events;
+                } else if (resEv?.status === 404 && !eventsData.length) incoming = [];
+            } catch { /* The order can still be current when its event history is unavailable. */ }
             if (stale()) return { ok: false, stale: true };
+            orderProgress.failedEvents = !incoming || (!incoming.length && eventsData.length > 0);
+            if (!orderProgress.failedEvents) {
+                eventsData = incoming;
+                additions = observeOrderEvents(orderProgress, incoming, Date.now(), activeOrderPollingSession?.published);
+            }
             currentOrderData = data;
             currentOrderEvents = eventsData;
+            updateOrderProgress(data, eventsData, checkedAt);
 
             const orderAssertions = collectOrderAssertions(data.assertions, data);
             const sections = [
@@ -1137,8 +1177,9 @@ async function loadOrderById(orderId, cleanup = true, options = {}) {
                         if (s.disabled) return;
                         document.querySelectorAll("#orderTabs button").forEach(b => b.classList.remove("activeTab"));
                         btn.classList.add("activeTab");
+                        btn.classList.remove("has-updates");
                         renderCurrentOrderTab(s.key);
-                        if (!background) updateAppHistory({ section: "order", inputId: "orderId", value: orderId, tab: s.key });
+                        updateAppHistory({ section: "order", inputId: "orderId", value: orderId, tab: s.key });
                     };
                     if(s.key === defaultTabKey) btn.classList.add("activeTab");
                     tabs.appendChild(btn);
@@ -1169,7 +1210,24 @@ async function loadOrderById(orderId, cleanup = true, options = {}) {
                 tabs.querySelector(".activeTab")?.focus({ preventScroll: true });
             }
         }
-        detailsContainer.innerHTML = renderGlobalOrderStatus(data);
+        orderProgress.lastCheck = checkedAt;
+        if (!background && orderValidationPending(data)) {
+            pollOrder(orderId, { resume: true, deadlineMinutes: data.validation_deadline_minutes });
+        } else if (activeOrderPollingSession && orderValidationPending(data)) {
+            renderOrderPollingState("checking", activeOrderPollingSession, data.status);
+        } else {
+            orderProgress.session = null;
+            renderOrderHeading(data);
+        }
+        const processTab = tabs.querySelector('[data-tab-key="process"]');
+        if (!orderValidationPending(data)) processTab?.classList.remove("has-updates");
+        else if (additions && !processTab?.classList.contains("activeTab")) processTab?.classList.add("has-updates");
+        if (additions) {
+            const announcement = document.getElementById("orderEventAnnouncement");
+            announcement.textContent = detailsContainer.querySelector(".tracking-event")?.innerText || "";
+            highlightProgress(".tracking-event b");
+        }
+        if (previousUpdate && previousUpdate !== orderProgress.updated) highlightProgress(".order-updated");
         renderSharedOrderOriginalText(data);
         if (orderSection) {
             orderSection.dataset.renderedOrderId = String(data.order_id || orderId);
@@ -1215,7 +1273,8 @@ function renderGlobalOrderStatus(order) {
         ${renderStatusBadge(order.status)}
         <span><b>${safeText(t("ui.mode"))}</b> ${safeText(order.validation_mode || "BLOCKCHAIN")}</span>
         <span><b>${safeText(t("ui.date"))}</b> ${formatAnyDate(order.created_at || order.created)}</span>
-        <span class="order-reference"><b>${safeText(t("ui.orderId"))}</b> <code>${safeText(order.order_id)}</code></span>
+        <span class="order-reference"><b>${safeText(t("ui.orderId"))}</b> <code>${safeText(order.order_id)}</code>
+            <button type="button" class="copy-id-button" data-copy-value="${safeText(order.order_id)}" aria-label="${safeText(t("ui.copy"))}"><svg class="icon" aria-hidden="true"><use href="#icon-copy"/></svg></button></span>
         <span class="status-value" data-status="${safeText(order.status)}"></span></div>`;
 }
 
@@ -1267,7 +1326,10 @@ function renderCurrentOrderTab(key) {
 
 function renderTabContent(tabName, data, assertions=[], orderData=null, events=[]) {
     const container = document.getElementById("tabContent");
-    container.innerHTML = "";
+    if (tabName !== "process") {
+        timelineSize.disconnect();
+        container.innerHTML = "";
+    }
 
     switch(tabName) {
         case "summary":
@@ -1328,42 +1390,6 @@ function getExpectedValidationCount(data) {
     }
     return 0;
 }
-
-function renderProcessingFlow(currentStatus, validatorsPending = 0, totalValidations = 0) {
-    const steps = [
-        "PENDING",
-        "ASSERTIONS_REQUESTED",
-        "DOCUMENT_CREATED",
-        "IPFS_PENDING",
-        "IPFS_UPLOADED",
-        "BLOCKCHAIN_PENDING",
-        "VALIDATION_PENDING",
-        "VALIDATED"
-    ];
-
-    const normalizedStatus = String(currentStatus || "").startsWith("VALIDATED") ? "VALIDATED" : currentStatus;
-    const currentIndex = steps.indexOf(normalizedStatus);
-    const isValidated = normalizedStatus === "VALIDATED";
-    return `
-        <div class="process-flow">
-            ${steps.map((step, i) => {
-                let cls = "process-step";
-                let label = "";
-
-                if (isValidated) {
-                    cls += " done";
-                } else {
-                    if (i < currentIndex) cls += " done";
-                    else if (i === currentIndex) cls += " current";
-                }
-
-                return `<div class="${cls}" title="${step}">${label}</div>`;
-            }).join('')}
-        </div>
-    `;
-}
-
-
 
 function pluralizeEs(count, singular, plural) {
     return `${count} ${count === 1 ? singular : plural}`;
@@ -1550,6 +1576,7 @@ function buildVerificationSummary(order, events = []) {
     }, 0);
     const unansweredValidations = automaticallyClosed ? Number(order.unanswered_validations_count || 0) : 0;
     const outstanding = automaticallyClosed ? unansweredValidations : Number(order.validators_pending || 0);
+    const knownTotal = Boolean(validationRequestCount || expectedValidations || order.validators_pending != null || automaticallyClosed);
     const totalValidations = validationRequestCount || expectedValidations || Math.max(receivedValidationCount + outstanding, 0);
     const pendingValidations = automaticallyClosed ? 0 : Math.max(Number(order.validators_pending || 0), totalValidations - receivedValidationCount, 0);
     const errorValidations = Object.values(validations).reduce((sum, validators) => {
@@ -1634,6 +1661,10 @@ function buildVerificationSummary(order, events = []) {
         statusKey = "verified";
         documentStatus = "SUPPORTED";
     }
+    const failed = order.status && isTerminalOrderStatus(order.status) && !String(order.status).startsWith("VALIDATED");
+    if (failed) {
+        statusKey = "error";
+    }
     if (automaticallyClosed) {
         statusKey = scoredAssertions > 0 ? "partial" : "inconclusive";
         documentStatus = scoredAssertions > 0 ? "PARTIALLY_VERIFIED" : "INCONCLUSIVE";
@@ -1662,7 +1693,9 @@ function buildVerificationSummary(order, events = []) {
         : t("summary.noVerifiedAssertions");
 
     let conclusionText;
-    if (automaticallyClosed) {
+    if (failed) {
+        conclusionText = t("status." + order.status);
+    } else if (automaticallyClosed) {
         conclusionText = t("summary.automaticClosureConclusion", { count: unansweredValidations });
     } else if (statusKey === "pending") {
         conclusionText = t("summary.pendingConclusion", { completed: receivedValidationCount, total: totalValidations || receivedValidationCount });
@@ -1681,7 +1714,7 @@ function buildVerificationSummary(order, events = []) {
     return {
         statusKey,
         documentStatus,
-        statusLabel: statusMap[statusKey].statusLabel,
+        statusLabel: failed ? t("ui.noDecisionAvailable") : statusMap[statusKey].statusLabel,
         statusIcon: statusMap[statusKey].statusIcon,
         confidenceLabel,
         conclusionText,
@@ -1696,6 +1729,7 @@ function buildVerificationSummary(order, events = []) {
         errorValidations,
         validValidations: receivedValidationCount - errorValidations,
         totalValidations,
+        knownTotal,
         completedValidations: receivedValidationCount,
         pendingValidations,
         unansweredValidations,
@@ -2010,54 +2044,148 @@ function renderOrderAudit(container, orderData, events) {
 
 
 
-function buildOrderProcessRows(orderData, events = []) {
-    const labels = {
-        CREATED: t("status.CREATED"), ASSERTIONS_REQUESTED: t("status.ASSERTIONS_REQUESTED"),
-        DOCUMENT_CREATED: t("status.DOCUMENT_CREATED"), IPFS_PENDING: t("status.IPFS_PENDING"),
-        IPFS_UPLOADED: t("status.IPFS_UPLOADED"), BLOCKCHAIN_PENDING: t("status.BLOCKCHAIN_PENDING"),
-        VALIDATION_PENDING: t("status.VALIDATION_PENDING"), VALIDATED: t("status.VALIDATED"),
-        VALIDATED_WITH_ERRORS: t("status.VALIDATED_WITH_ERRORS"),
-        VALIDATED_AUTOMATICALLY: t("status.VALIDATED_AUTOMATICALLY"),
-        NO_VALIDATORS_AVAILABLE: t("status.NO_VALIDATORS_AVAILABLE"),
-        ASSERTIONS_NOT_AVAILABLE: t("status.ASSERTIONS_NOT_AVAILABLE"), QUOTA_EXCEDED: t("status.QUOTA_EXCEDED")
+function createOrderProgress() {
+    return { seen: new Map(), initialized: false, lastCheck: null, failedEvents: false,
+        receipt: null, phases: [], recent: [], mode: "checking", observedAt: null };
+}
+
+// Compare occurrences, not array positions. The API can return equal timestamps and repeated actions.
+function observeOrderEvents(state, events, now, published) {
+    const occurrences = new Map();
+    const additions = [];
+    for (const event of events) {
+        const payload = event.payload || {};
+        const key = JSON.stringify([event.timestamp, event.action, event.topic,
+            payload.idAssertion ?? payload.assertion_id, payload.idValidator ?? payload.validator_id, payload.correlation_id]);
+        const count = (occurrences.get(key) || 0) + 1;
+        occurrences.set(key, count);
+        if (count > (state.seen.get(key) || 0)) {
+            state.seen.set(key, count);
+            if (state.initialized || published) additions.push(event);
+        }
+    }
+    state.initialized = true;
+    if (additions.length) {
+        state.receipt = { at: now, event: getLatestOrderEvent(additions), count: additions.length };
+    }
+    return additions.length;
+}
+
+function buildOrderProcessRows(order, events) {
+    const status = String(order.status || "").toUpperCase();
+    const terminal = isTerminalOrderStatus(status);
+    const closed = status.startsWith("VALIDATED");
+    const end = terminal ? order.closed_at || order.updated_at : null;
+    const first = (...actions) => events.find(event => actions.includes(event.action))?.timestamp;
+    const phases = [
+        { key: "order", icon: '<use href="#icon-file"/>', end: order.created_at, done: true },
+        { key: "assertions", icon: '<use href="#icon-list"/>', start: first("generate_assertions"), end: first("assertions_generated"),
+            running: ["ASSERTIONS_REQUESTED"], errors: ["ASSERTIONS_NOT_AVAILABLE", "QUOTA_EXCEEDED"] },
+        ...isLightOrder(order) ? [] : [
+            { key: "ipfs", icon: '<use href="#icon-transfer"/>', start: first("upload_ipfs"), end: first("ipfs_uploaded"),
+                running: ["IPFS_PENDING"], done: status === "IPFS_UPLOADED" || Boolean(order.cid) },
+            { key: "blockchain", icon: '<use href="#icon-block"/>', start: first("register_blockchain"), end: first("blockchain_registered"),
+                running: ["BLOCKCHAIN_REQUESTED", "BLOCKCHAIN_PENDING"], errors: ["BLOCKCHAIN_ERROR"], done: order.post_id != null }
+        ],
+        { key: "validation", icon: '<use href="#icon-validators"/>', start: order.validation_started_at || first("request_validation", "validation_requested", "light_validation_request"),
+            end: closed ? end : null, running: ["VALIDATION_PENDING"], errors: ["NO_VALIDATORS_AVAILABLE"] },
+        { key: "result", icon: '<use href="#icon-audit"/>', end, done: closed, errors: ["FAILED", "ERROR"] }
+    ];
+    const current = phases.findIndex(phase => phase.running?.includes(status) || phase.errors?.includes(status));
+    const completed = phases.findLastIndex(phase => phase.done || (phase.end && phase.key !== "result")
+        || (phase.key === "assertions" && status === "DOCUMENT_CREATED"));
+    // The order and its history are read separately. Never advance past an explicit current phase.
+    const reached = current < 0 || ["FAILED", "ERROR"].includes(status) ? completed : current;
+    phases.forEach((phase, index) => {
+        if (phase.errors?.includes(status)) {
+            phase.state = "error";
+            phase.end = end || (status === "BLOCKCHAIN_ERROR" ? order.updated_at : null);
+        } else if (index === current) {
+            phase.state = "active";
+            phase.end = null;
+        } else if (index <= reached) phase.state = "done";
+        else {
+            phase.state = terminal ? "unknown" : "pending";
+            phase.start = phase.end = null;
+        }
+        if (closed && ["validation", "result"].includes(phase.key) && status !== "VALIDATED") {
+            phase.state = status === "VALIDATED_AUTOMATICALLY" ? "automatic" : "issues";
+        }
+    });
+    return phases;
+}
+
+function updateOrderProgress(order, events, checkedAt) {
+    const state = orderProgress;
+    state.lastCheck = checkedAt;
+    state.recent = [...events].sort((a, b) => (parseApiTimestamp(b.timestamp)?.getTime() || 0)
+        - (parseApiTimestamp(a.timestamp)?.getTime() || 0));
+    state.phases = buildOrderProcessRows(order, [...state.recent].reverse());
+    const active = state.phases.find(phase => phase.state === "active");
+    if (active?.key !== state.active?.key) state.observedAt = checkedAt;
+    state.active = active;
+    state.mode = "checking";
+    state.stoppedAt = null;
+    state.updated = order.closed_at || order.updated_at || state.recent[0]?.timestamp || order.created_at;
+}
+
+function progressTime(value) {
+    const date = parseApiTimestamp(value);
+    return date ? date.toLocaleTimeString("en-GB", { hour12: false }) : "—";
+}
+
+function progressDuration(start, end) {
+    const from = parseApiTimestamp(start);
+    const to = parseApiTimestamp(end);
+    return from && to && to >= from ? formatDurationSeconds(Math.floor((to - from) / 1000)) : "—";
+}
+
+function assertionWaitMessage(elapsed) {
+    if (elapsed >= 120000) return t("progress.longWait");
+    if (elapsed >= 60000) return t("progress.minute");
+    if (elapsed >= 30000) return t("progress.wait");
+    return "";
+}
+
+function refreshProgressClock() {
+    const state = orderProgress;
+    const order = currentOrderData;
+    const now = state.stoppedAt || Date.now();
+    const terminal = isTerminalOrderStatus(order.status);
+    const until = terminal ? order.closed_at || order.updated_at : now;
+    const since = state.active?.start || state.observedAt;
+    const elapsed = now - (parseApiTimestamp(since)?.getTime() ?? now);
+    const stale = state.lastCheck && now - state.lastCheck > POLLING_REQUEST_TIMEOUT_MS + POLLING_INTERVAL;
+    const paused = state.mode !== "checking" || stale || order.status === "BLOCKCHAIN_ERROR";
+    const hint = !paused && state.active?.key === "assertions" && state.active.start
+        ? assertionWaitMessage(elapsed) : "";
+    const duration = progressDuration(since, now);
+    const values = {
+        total: progressDuration(order.created_at, until),
+        duration,
+        phase: state.active ? t(state.active.start ? "progress.elapsed" : "progress.observed", { time: duration }) : "",
+        age: state.receipt ? t("progress.ago", { time: progressDuration(state.receipt.at, now) }) : "",
+        check: progressTime(state.lastCheck),
+        connection: t(!state.lastCheck ? "progress.connecting" : stale ? "progress.stale" : "progress.connected"),
+        hint
     };
-    const transitions = {
-        generate_assertions: ["ASSERTIONS_REQUESTED"], assertions_generated: ["DOCUMENT_CREATED"],
-        upload_ipfs: ["IPFS_PENDING"], ipfs_uploaded: ["IPFS_UPLOADED", "BLOCKCHAIN_PENDING"],
-        blockchain_registered: ["VALIDATION_PENDING"], light_validation_request: ["VALIDATION_PENDING"],
-        assertions_not_generated: ["ASSERTIONS_NOT_AVAILABLE"],
-        validation_deadline_exceeded: ["VALIDATED_AUTOMATICALLY"]
-    };
-    const sorted = [...events].sort((x, y) =>
-        (parseApiTimestamp(x?.timestamp)?.getTime() || 0) - (parseApiTimestamp(y?.timestamp)?.getTime() || 0)
-    );
-    const rows = [];
-    const add = (status, date, action) => {
-        if (!status || rows.at(-1)?.status === status) return;
-        rows.push({ status, label: labels[status] || status.replaceAll("_", " "), date, action });
-    };
-    add("CREATED", orderData?.created_at, "Creación de la orden");
-    sorted.forEach(event => (transitions[event.action] || []).forEach(status => add(status, event.timestamp, event.action)));
-    add(orderData?.status, orderData?.updated_at || sorted.at(-1)?.timestamp || orderData?.created_at, "Estado actual");
-    return rows;
+    document.getElementById("order")?.classList.toggle("tracking-paused", Boolean(paused));
+    document.querySelectorAll("#order [data-clock]").forEach(node => {
+        const value = values[node.dataset.clock];
+        if (node.textContent !== value) node.textContent = value;
+    });
+}
+
+function highlightProgress(selector) {
+    if (document.hidden || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    document.querySelector(selector)?.animate([
+        { backgroundColor: "var(--selection)", color: "var(--accent-color)", offset: 0 },
+        { backgroundColor: "var(--selection)", color: "var(--accent-color)", offset: .6 },
+        { backgroundColor: "transparent" }
+    ], 1050);
 }
 
 
-function getProcessElapsedTime(orderData) {
-    const start = parseApiTimestamp(orderData?.created_at);
-    if (!start) return "-";
-    const final = isTerminalOrderStatus(orderData?.status);
-    const end = final ? parseApiTimestamp(orderData?.updated_at) : new Date();
-    if (!end) return "—";
-    return formatDurationMinutesSeconds(Math.max(0, end.getTime() - start.getTime()));
-}
-function getLastValidationAge(events = []) {
-    const actions = new Set(["validation_completed", "light_validation_completed"]);
-    const dates = events.filter(event => actions.has(event?.action)).map(event => parseApiTimestamp(event.timestamp)).filter(Boolean);
-    if (!dates.length) return t("ui.noValidationYet");
-    const seconds = Math.max(0, Math.round((Date.now() - Math.max(...dates.map(date => date.getTime()))) / 1000));
-    return seconds < 60 ? t("ui.lastValidationSeconds", { count: seconds }) : t("ui.lastValidationMinutes", { count: Math.floor(seconds / 60) });
-}
 function buildProcessResultPresentation(orderData, summary) {
     const terminal = isTerminalOrderStatus(orderData?.status);
     const trend = summary.inconclusiveAssertions === 0 && summary.confirmedAssertions > 0 && summary.contradictedAssertions === 0
@@ -2120,30 +2248,105 @@ function buildProcessResultPresentation(orderData, summary) {
             : noValidDecision ? t("ui.noDecisionAvailable") : t("ui.definitiveResult")
     };
 }
+
+function centerCurrentPhase(list) {
+    const active = list.querySelector('[aria-current="step"], .phase-error, .phase-automatic, .phase-issues');
+    if (active) list.scrollLeft = active.offsetLeft - (list.clientWidth - active.offsetWidth) / 2;
+}
+
+const timelineSize = new ResizeObserver(entries => {
+    for (const { target } of entries) {
+        if (target.clientWidth !== target._width) {
+            target._width = target.clientWidth;
+            centerCurrentPhase(target);
+        }
+    }
+});
+
+function renderProcessPhase(phase) {
+    const date = phase.end || phase.start;
+    const duration = phase.start && phase.end ? progressDuration(phase.start, phase.end) : "";
+    const clock = phase.start ? "duration" : "phase";
+    const marker = { done: "✓", error: "×", issues: "!", automatic: "◷" }[phase.state];
+    return `<li class="phase-${phase.state}" ${phase.state === "active" ? 'aria-current="step"' : ""}>
+        <span class="phase-icon" aria-hidden="true"><svg class="icon">${phase.icon}</svg>${marker ? `<b>${marker}</b>` : ""}</span>
+        <strong>${safeText(t("progress." + phase.key))}</strong>
+        <span>${safeText(t("progress." + phase.state))}</span>
+        <small title="${safeText(formatPollingEventDate(date))}">${progressTime(date)}</small>
+        ${phase.state === "active" ? `<small data-clock="${clock}"></small>` : duration ? `<small>${duration}</small>` : ""}
+    </li>`;
+}
+
 function renderOrderProcess(container, orderData, events = []) {
-    const summary = buildVerificationSummary(orderData || {}, events);
-    const rows = buildOrderProcessRows(orderData, events);
+    const state = orderProgress;
+    const summary = buildVerificationSummary(orderData, events);
     const result = buildProcessResultPresentation(orderData, summary);
     const received = summary.completedValidations;
-    const total = summary.totalValidations || received;
-    container.innerHTML = `<div class="process-v2">
-        <header class="process-v2-heading">
-            <div><h2>${safeText(orderData.status === "VALIDATED_AUTOMATICALLY" ? t("status.VALIDATED_AUTOMATICALLY") : result.terminal ? t("ui.verificationCompleted") : t("ui.verificationInProgress"))}</h2>
-                <p>${safeText(result.notice)}</p></div>
-            <span class="outcome-badge ${safeText(result.className)}">${safeText(result.label)}</span>
-        </header>
-        <div class="process-v2-facts" aria-label="${safeText(t("ui.validationSummary"))}">
-            <div><small>${safeText(t("ui.receivedValidations"))}</small><strong>${safeText(received)} / ${safeText(total)}</strong></div>
-            <div><small>${safeText(t("ui.pending"))}</small><strong>${safeText(summary.pendingValidations)}</strong></div>
-            <div><small>${safeText(t("ui.elapsedTime"))}</small><strong>${safeText(getProcessElapsedTime(orderData))}</strong></div>
-            <div><small>${safeText(t("ui.lastUpdate"))}</small><strong>${formatAnyDate(orderData?.updated_at || events.at(-1)?.timestamp || orderData?.created_at)}</strong></div>
-        </div>
-        ${summary.errorValidations ? `<p class="process-v2-error" role="status">${safeText(t("ui.validationErrors", { count: summary.errorValidations }))}</p>` : ""}
-        <section class="process-v2-timeline"><h3>${safeText(t("ui.processTimeline"))}</h3>
-            <ol>${rows.map(row => `<li><span class="process-v2-marker" aria-hidden="true"></span><div><strong>${safeText(row.label)}</strong><small>${formatAnyDate(row.date)}</small></div></li>`).join("")}</ol>
+    const total = summary.knownTotal && summary.totalValidations >= received ? summary.totalValidations : 0;
+    const validating = state.active?.key === "validation";
+    const automatic = orderData.status === "VALIDATED_AUTOMATICALLY";
+    const showCounts = total > 0 || received > 0;
+    const fact = (key, value) => `<div><small>${safeText(t(key))}</small><strong>${safeText(value)}</strong></div>`;
+    const timings = state.phases.filter(phase => phase.start || phase.end).map(phase => {
+        const dates = [phase.start, phase.end].filter(Boolean).map(formatPollingEventDate);
+        return `<p><b>${safeText(t("progress." + phase.key))}</b> · ${safeText(dates.join(" → "))}</p>`;
+    });
+    const markup = `<div class="process-v2">
+        <section class="process-v2-timeline">
+            <header><h2>${safeText(t("ui.processTimeline"))}</h2>
+                <span>${safeText(t("ui.elapsedTime"))} <strong data-clock="total"></strong></span></header>
+            <ol>${state.phases.map(renderProcessPhase).join("")}</ol>
+            ${timings.length ? `<details class="phase-times"><summary>${safeText(t("progress.times"))}</summary>${timings.join("")}</details>` : ""}
         </section>
+        <section class="process-metrics">
+            <div class="process-v2-facts" aria-label="${safeText(t("ui.validationSummary"))}">
+                ${showCounts ? fact("ui.receivedValidations", total ? `${received} / ${total}` : received)
+                    + fact(automatic ? "progress.unanswered" : "ui.pending", automatic ? summary.unansweredValidations : total ? summary.pendingValidations : "—")
+                    + fact("progress.errors", summary.errorValidations) : ""}
+                <div><small>${safeText(t("ui.lastUpdate"))}</small><strong class="order-updated">${safeText(formatPollingEventDate(state.updated))}</strong></div>
+                ${!showCounts && !result.terminal ? `<div><small>${safeText(t("progress.check"))}</small><strong data-clock="check"></strong></div>` : ""}
+            </div>
+            ${validating && total > 0 ? `<progress max="${total}" value="${received}" aria-label="${safeText(t("ui.receivedValidations"))}"></progress>` : ""}
+        </section>
+        <div class="process-context">
+            ${result.terminal ? `<strong>${safeText(t("status." + orderData.status))}</strong><p>${safeText(result.notice)}</p>`
+                : validating ? `<p>${safeText(result.activity)} · ${safeText(result.notice)}</p>
+                    ${summary.validValidations ? `<p>${safeText(result.label)}</p>` : ""}
+                    ${orderData.validation_deadline_at ? `<p>${safeText(t("progress.deadline"))} ${safeText(formatPollingEventDate(orderData.validation_deadline_at))}</p>` : ""}` : ""}
+            ${showCounts && !result.terminal ? `<p>${safeText(t("progress.check"))} <span data-clock="check"></span></p>` : ""}
+            ${summary.errorValidations ? `<p class="process-v2-error">${safeText(t("ui.validationErrors", { count: summary.errorValidations }))}</p>` : ""}
+            ${state.failedEvents && result.terminal ? `<p class="tracking-warning">${safeText(t("progress.unavailable"))}</p>` : ""}
+        </div>
+        <details class="process-recent"><summary>${safeText(t("progress.recent"))}</summary>
+            ${state.recent.slice(0, 5).map(event => `<p>${safeText(formatPollingEventDate(event.timestamp))} · ${safeText(summarizeOrderEvent(event))}</p>`).join("") || `<p>${safeText(t("ui.noEvents"))}</p>`}
+            <button type="button" class="btn-secondary">${safeText(t("progress.audit"))}</button>
+        </details>
     </div>`;
+    const previous = container.querySelector(".process-v2");
+    if (previous?._markup !== markup) {
+        const open = Array.from(previous?.querySelectorAll("details[open]") || [], node => node.className);
+        const focus = previous?.contains(document.activeElement) && document.activeElement;
+        const focusedPanel = focus && focus.closest("details")?.className;
+        const offset = previous?.querySelector("ol").scrollLeft;
+        const moved = previous?.dataset.phase !== state.active?.key;
+        container.innerHTML = markup;
+        const panel = container.querySelector(".process-v2");
+        panel._markup = markup;
+        if (state.active) panel.dataset.phase = state.active.key;
+        for (const name of open) panel.querySelector("." + name)?.setAttribute("open", "");
+        panel.querySelector("button").onclick = () => activateOrderTab("audit");
+        if (focusedPanel) panel.querySelector("." + focusedPanel + " " + focus.tagName)?.focus({ preventScroll: true });
+        const list = panel.querySelector("ol");
+        timelineSize.disconnect();
+        if (moved || !previous) centerCurrentPhase(list);
+        else list.scrollLeft = offset || 0;
+        list._width = list.clientWidth;
+        timelineSize.observe(list);
+    }
+    refreshProgressClock();
 }
+
+
 function renderTechnicalDetails(container, data) {
     const excluded = new Set(["_id", "document", "assertions", "text", "validators", "validations", "validation_requests", "assertion_results"]);
     const rows = Object.entries(data || {}).filter(([key]) => !excluded.has(key)).map(([key, value]) => {
@@ -2168,6 +2371,10 @@ function renderTechnicalDetails(container, data) {
         event.preventDefault();
         navigators[link.dataset.auditTarget]?.(link.dataset.auditValue);
     }));
+    bindCopyButtons(container);
+}
+
+function bindCopyButtons(container) {
     container.querySelectorAll("[data-copy-value]").forEach(button => button.addEventListener("click", async () => {
         try {
             await navigator.clipboard.writeText(button.dataset.copyValue);
@@ -4825,14 +5032,14 @@ window.addEventListener("trustnews:languagechange", () => {
             if (translatedName) button.textContent = translatedName;
         });
 
-        if (detailsContainer && activeOrderPollingSession) {
+        if (detailsContainer && orderProgress.session) {
             renderOrderPollingState(
-                activeOrderPollingSession.consecutiveErrors ? "retrying" : "checking",
-                activeOrderPollingSession,
+                orderProgress.mode,
+                orderProgress.session,
                 currentOrderData.status
             );
         } else if (detailsContainer) {
-            detailsContainer.innerHTML = renderGlobalOrderStatus(currentOrderData);
+            renderOrderHeading(currentOrderData);
         }
         renderSharedOrderOriginalText(currentOrderData);
 

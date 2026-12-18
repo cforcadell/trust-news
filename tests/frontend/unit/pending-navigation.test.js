@@ -84,7 +84,7 @@ test('terminal polling refreshes without clearing and activates Summary while fo
 
     assert.deepEqual(calls, [
         { cleanup: false, preferredTabKey: 'process' },
-        { cleanup: false, preferredTabKey: 'summary' }
+        { cleanup: false, preferredTabKey: null }
     ]);
     assert.deepEqual(activated, ['summary']);
 });
@@ -141,4 +141,30 @@ test('a late response cannot replace a different order or restore an expired ses
     context.orderViewRevision++;
     finish({ ok: true, json: () => assert.fail('Stale payload should not be read') });
     assert.equal((await load).stale, true);
+});
+
+test('leaving Process during the final refresh preserves the newly selected tab', async () => {
+    const session = { orderId: 'demo', processShown: true, startedAt: Date.now(), consecutiveErrors: 0 };
+    let tab = 'process';
+    let calls = 0;
+    const context = contextFor(['runOrderPollingCycle', 'isTerminalOrderStatus'], {
+        activeOrderPollingSession: session, currentOrderData: { order_id: 'demo' },
+        currentPollingDurationMs: () => 60000, AbortController, POLLING_REQUEST_TIMEOUT_MS: 10000,
+        window: { setTimeout: () => 1, clearTimeout() {} },
+        document: {
+            getElementById: () => ({ classList: { contains: () => true } }),
+            querySelector: () => ({ dataset: { tabKey: tab } })
+        },
+        loadOrderById: async (id, cleanup, options) => {
+            if (++calls === 2) {
+                assert.equal(options.preferredTabKey, null);
+                tab = 'audit';
+            }
+            return { ok: true, data: { status: 'VALIDATED' } };
+        },
+        renderOrderPollingState() {}, stopOrderPolling() {}, alertMessage() {}, t: key => key,
+        activateOrderTab: () => assert.fail('Unexpected tab switch')
+    });
+    await context.runOrderPollingCycle(session);
+    assert.equal(tab, 'audit');
 });

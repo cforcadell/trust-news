@@ -287,3 +287,9 @@ Configuración aplicada:
 La implementación sigue usando `asyncio.Semaphore(5)` y `asyncio.to_thread(validate_payload_v2, ...)`; no cambia el número de fases internas ni convierte una aserción en varias tareas paralelas. La concurrencia es entre aserciones completas. BLOCKCHAIN no queda afectado por esta variable y mantiene su flujo secuencial actual.
 
 Antes de subir estos límites a un entorno real, se deben comprobar cuotas del proveedor LLM, CPU, memoria, tiempo de espera, tamaño de mensajes Kafka y `max_poll_interval_ms`. No se ha realizado despliegue ni prueba con carga real; los cambios sólo configuran el límite disponible.
+
+### Source Router · réplicas · 19/12/2026
+
+El despliegue base de `source-router` pasa de una a **2 réplicas**, configuración compartida por los overlays de Kind/local y producción. El Service Kubernetes distribuye las solicitudes HTTP entre las réplicas. El total pasa de 1 a 2 procesos Uvicorn y event loops independientes.
+
+Esta capacidad aumenta el paralelismo a nivel de servicio, pero no cambia internamente el orden secuencial de búsqueda y clasificación dentro de cada resolución. Tampoco añade single-flight por ruta ni límites de concurrencia por replica. Es necesario observar MongoDB, Exa/Tavily, OpenRouter, cuotas, CPU y memoria antes de considerar estable el incremento, especialmente si las rutas siguen siendo MISSING/STALE y varias réplicas pueden recalcular la misma ruta simultáneamente.

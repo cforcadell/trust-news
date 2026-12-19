@@ -24,3 +24,5 @@ spec:
           value: "http://evidence-search.apis.svc.cluster.local:8074"
         - name: EVIDENCE_SEARCH_STRATEGY
           value: "EXT_OFFICIAL_FIRST"
+        - name: LIGHT_VALIDATION_MAX_IN_FLIGHT
+          value: "5"

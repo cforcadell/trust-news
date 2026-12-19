@@ -6,7 +6,7 @@ Este documento contiene los hitos posteriores a [v0.0.13d](releases.md#v0013d--i
 
 | Version | Objective | Main exit criterion |
 | --- | --- | --- |
-| v0.0.14 | Rediseño frontend | Flujos GUI coherentes, accesibles y probados en escritorio y móvil |
+| v0.0.14 | Rediseño frontend y fiabilidad de la validación | Flujos GUI coherentes, accesibles y probados, con cierre de los bloqueos del candidato |
 | v0.0.15 | Beta closed by invitation | Hasta dos clientes autónomos, dos evaluaciones y un candidato para piloto |
 | v0.0.16 | Pilot with design partners | A pilot with evidence of value and explicit decision of continuity |
 | v0.0.17 | Production preparation | Hardening and recovery demonstrated; risks resolved or accepted |
@@ -15,7 +15,7 @@ Este documento contiene los hitos posteriores a [v0.0.13d](releases.md#v0013d--i
 
 ## v0.0.14 — Rediseño frontend
 
-**Planificada.** Rediseñar de forma transversal la GUI existente: navegación, jerarquía visual, formularios, estados de orden, revisión de aserciones, evidencias y resultados. Conservar acciones, rutas, permisos, datos de auditoría y flujos OIDC; unificar componentes y patrones compartidos para escritorio y móvil. Incluir accesibilidad, teclado, foco, ES/EN y las incidencias [009, 010 y 020](issues.md). Validar los recorridos LIGHT y SMART con pruebas de navegador y sin ampliar el acceso autónomo. Las puertas técnicas y operativas pendientes siguen en [backlog.md](backlog.md).
+**En desarrollo.** Rediseñar de forma transversal la GUI existente: navegación, jerarquía visual, formularios, estados de orden, revisión de aserciones, evidencias y resultados. Conservar acciones, rutas, permisos, datos de auditoría y flujos OIDC; unificar componentes y patrones compartidos para escritorio y móvil. Incluir accesibilidad, teclado, foco, ES/EN y las incidencias [009, 010 y 020](issues.md). Validar los recorridos LIGHT y SMART con pruebas de navegador y sin ampliar el acceso autónomo. La [ficha vigente de v0.0.14](version.md) recoge además los commits pendientes de promoción, la optimización experimental de Generate Assertions y los bloqueos de validación detectados en kind. Las puertas técnicas y operativas pendientes siguen en [backlog.md](backlog.md).
 
 ## v0.0.15 - Beta closed by invitation
 

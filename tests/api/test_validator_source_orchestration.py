@@ -56,7 +56,7 @@ def minimal_payload():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("limit", [1, 3])
+@pytest.mark.parametrize("limit", [1, 3, 5])
 async def test_light_consumer_bounds_parallel_validations(validator, monkeypatch, limit):
     monkeypatch.setenv("LIGHT_VALIDATION_MAX_IN_FLIGHT", str(limit))
     active = 0

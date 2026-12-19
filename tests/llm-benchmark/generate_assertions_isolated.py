@@ -305,20 +305,98 @@ def result_failure(calls: list[dict[str, Any]], started: float, last: dict[str, 
             "error": str(error)[:300] if error else last.get("error")}
 
 
-def quality(case: dict[str, Any], assertions: list[dict[str, Any]]) -> dict[str, Any]:
+def normalize_extraction_text(text: str) -> str:
+    """Normalize calendar dates and grouped numbers for the shared anchor parser."""
+    import re
+    from evaluation.core.common_metrics import MONTHS
+    catalan = dict(zip("gener febrer març abril maig juny juliol agost setembre octubre novembre desembre".split(), MONTHS))
+    text = re.sub(r"\b(" + "|".join(catalan) + r")\b", lambda m: catalan[m[0]], text.lower())
+    text = re.sub(r"\b\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?!\d)", lambda m: re.sub(r"[ \u00a0\u202f]", ".", m[0]), text)
+    spanish = {number: month for month, number in MONTHS.items()}
+    return re.sub(r"\b((?:19|20)\d{2})-(0[1-9]|1[0-2])-([0-2]\d|3[01])\b",
+                  lambda m: f"{int(m[3])} de {spanish[int(m[2])]} de {m[1]}", text)
+
+
+def extraction_preservation(matches, expected_by_id, assertions):
+    from evaluation.core.common_metrics import (ABSOLUTE_SHARE, PERCENTAGE, NEGATION, assertion_anchors, missing_expected_numbers,
+                                                 normalized_words, numbers_in)
+    metrics = {key: [] for key in ("dates", "quantities", "negations", "jurisdiction")}
+    negation_terms = normalized_words(" ".join(NEGATION))
+    for match in matches:
+        gold = expected_by_id[match["expected_id"]]
+        actual = assertions[match["generated_index"]]
+        expected_text, actual_text = normalize_extraction_text(gold["text"]), normalize_extraction_text(actual["text"])
+        match["generated_text"] = actual["text"]
+        expected_anchors = assertion_anchors(expected_text)
+        actual_anchors = assertion_anchors(actual_text)
+        # An explicit percentage takes precedence over an absolute quantifier
+        # describing its denominator (e.g. "56.8 % of all electricity").
+        if PERCENTAGE.search(expected_text):
+            expected_anchors["percentages"] = assertion_anchors(ABSOLUTE_SHARE.sub(" ", expected_text))["percentages"]
+        if PERCENTAGE.search(actual_text):
+            actual_anchors["percentages"] = assertion_anchors(ABSOLUTE_SHARE.sub(" ", actual_text))["percentages"]
+        dates, years = expected_anchors["dates"], expected_anchors["years"]
+        if dates or years:
+            actual_years = actual_anchors["years"] | {int(d[:4]) for d in actual_anchors["dates"]}
+            dates_ok = dates <= actual_anchors["dates"] and years <= actual_years
+            metrics["dates"].append(dates_ok)
+            if not dates_ok:
+                match["incompatibility_reasons"].append("DATE_MISSING_OR_CHANGED")
+        percentages = expected_anchors["percentages"]
+        quantities = expected_anchors["quantities"]
+        # Retain untyped numeric literals (e.g. 49 million), using the existing
+        # annotated numeric-equivalence rules. Calendar digits are scored separately.
+        excluded = set(years) | percentages | {v for values in quantities.values() for v in values}
+        for date in dates:
+            excluded.update({int(date[:4]), int(date[-2:])})
+        untyped = set(numbers_in(expected_text)) - excluded
+        if percentages or quantities or untyped:
+            missing = missing_expected_numbers(dict(gold, text=expected_text), actual_text)
+            missing_untyped = any(set(numbers_in(literal)) & untyped for literal in missing)
+            quantity_ok = (percentages <= actual_anchors["percentages"] and not missing_untyped and
+                           all(values <= actual_anchors["quantities"].get(unit, set()) for unit, values in quantities.items()))
+            metrics["quantities"].append(quantity_ok)
+            if not quantity_ok:
+                match["incompatibility_reasons"].append("QUANTITY_MISSING_OR_CHANGED")
+        negation_ok = bool(normalized_words(expected_text) & negation_terms) == bool(normalized_words(actual_text) & negation_terms)
+        metrics["negations"].append(negation_ok)
+        if not negation_ok:
+            match["incompatibility_reasons"].append("NEGATION_POLARITY_CONFLICT")
+        jurisdiction = (actual.get("context") or {}).get("jurisdiction") or {}
+        wanted = (gold.get("expected_context") or {}).get("jurisdiction") or {"scope": "COUNTRY", "country_code": gold.get("expected_country_code")}
+        metrics["jurisdiction"].append(all(jurisdiction.get(k) == v for k,v in wanted.items()))
+        if match["incompatibility_reasons"]:
+            match["semantic_match_status"] = "INCOMPATIBLE"
+            match["match_status"] = "INCOMPATIBLE"
+    return metrics
+
+
+def quality(case: dict[str, Any], assertions: list[dict[str, Any]], *, extraction_only: bool = False) -> dict[str, Any]:
     sys.path.insert(0, str(ROOT / "tests")); sys.path.insert(0, str(ROOT / "api"))
     from evaluation.core.common_metrics import match_assertions
-    matches = match_assertions(case, assertions)
+    expected_by_id = {row["id"]: row for row in case["assertions"]}
+    if extraction_only:
+        # The production evaluator understands Spanish dates. Normalize calendar
+        # expressions in matching copies so equivalent Catalan dates use it too.
+        matching_case = dict(case, assertions=[dict(g, text=normalize_extraction_text(g["text"]),
+                                                    required_terms=[normalize_extraction_text(t) for t in g["required_terms"]])
+                                               for g in case["assertions"]])
+        matching_assertions = [dict(a, text=normalize_extraction_text(a["text"])) for a in assertions]
+        matches = match_assertions(matching_case, matching_assertions, include_verdict=False)
+        preservation = extraction_preservation(matches, expected_by_id, assertions)
+    else:
+        matches = match_assertions(case, assertions)
     compatible = [row for row in matches if row["semantic_match_status"] == "COMPATIBLE"]
     expected = case["assertions"]
     recall = len(compatible) / len(expected) if expected else None
     precision = len(compatible) / len(assertions) if assertions else 0.0
     f1 = 2 * precision * recall / (precision + recall) if precision and recall else 0.0
-    expected_by_id = {row["id"]: row for row in expected}
-    category = topic = kind = context_hits = context_total = 0
+    category = topic = kind = context_hits = context_total = category_total = 0
     for match in compatible:
         actual, gold = assertions[match["generated_index"]], expected_by_id[match["expected_id"]]
-        category += int(bool(match["category_match"]))
+        if match["category_match"] is not None:
+            category_total += 1
+            category += int(match["category_match"])
         topic += int(actual.get("topic_code") == gold.get("expected_topic_code"))
         accepted = {gold.get("expected_evidence_kind"), *(gold.get("accepted_evidence_kinds") or [])}
         kind += int(actual.get("evidence_kind") in accepted)
@@ -330,15 +408,24 @@ def quality(case: dict[str, Any], assertions: list[dict[str, Any]]) -> dict[str,
         for field, value in (wanted.get("jurisdiction") or {}).items():
             context_total += 1; context_hits += int((actual_context.get("jurisdiction") or {}).get(field) == value)
     denominator = len(compatible)
-    return {"extraction": {"precision": round(precision, 6), "recall": round(recall, 6) if recall is not None else None,
+    result = {"extraction": {"precision": round(precision, 6), "recall": round(recall, 6) if recall is not None else None,
                              "f1": round(f1, 6), "omitted": len(expected) - len(compatible),
                              "invented_or_extra": len(assertions) - len(compatible),
                              "duplicates": len(assertions) - len({str(x.get("text") or "").lower() for x in assertions}),
                              "semantic_conflicts": [row for row in matches if row["semantic_match_status"] == "INCOMPATIBLE"]},
-            "classification": {"category_accuracy": ratio(category, denominator), "topic_code_accuracy": ratio(topic, denominator),
+            "classification": {"category_accuracy": ratio(category, category_total if extraction_only else denominator), "topic_code_accuracy": ratio(topic, denominator),
                                "evidence_kind_accuracy": ratio(kind, denominator), "taxonomy_compatibility": "NOT_EVALUATED"},
             "context": {"coverage": ratio(context_hits, context_total) if context_total else "NOT_EVALUATED",
                         "roles": "NOT_EVALUATED", "origin": "NOT_EVALUATED", "search_hints": "NOT_EVALUATED"}}
+    if extraction_only:
+        result["preservation"] = {key: {"accuracy": ratio(sum(values), len(values)), "sample": len(values)}
+                                  for key, values in preservation.items()}
+        result["context"]["search_hints"] = "PRESENCE_ONLY"
+        result["search_hints"] = {key: ratio(sum(bool([v for v in (a.get("search_hints") or {}).get(key, []) if v.strip()])
+                                                  for a in assertions), len(assertions))
+                                  for key in ("search_keywords", "suggested_queries")}
+        result["matches"] = matches
+    return result
 
 
 def ratio(numerator: int, denominator: int) -> float | None:

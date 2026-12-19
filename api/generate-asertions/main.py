@@ -93,6 +93,9 @@ PROMPT = os.getenv(
     "PROMPT",
     "Pendiente de Configurar "
 )
+PROMPT_EXTENSION = os.getenv("PROMPT_EXTENSION", "").strip()
+if PROMPT_EXTENSION:
+    PROMPT = PROMPT.rstrip() + "\n\n" + PROMPT_EXTENSION
 
 TEMPERATURE = float(os.getenv("TEMPERATURE", "0.1"))
 MAX_ASSERTIONS = int(os.getenv("MAX_ASSERTIONS", "20"))

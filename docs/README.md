@@ -1,6 +1,6 @@
 # Documentación de Assermetry
 
-El alcance liberado más reciente está en [v0.0.13d](releases.md#v0013d--integraciones-oauth-y-cuotas-idempotentes) y las puertas pendientes en [backlog.md](backlog.md). [version.md](version.md) conserva la fotografía fechada de v0.0.13c. Hetzner/K3s es preproducción; los nombres técnicos
+El alcance liberado más reciente está en [v0.0.13d](releases.md#v0013d--integraciones-oauth-y-cuotas-idempotentes) y las puertas pendientes en [backlog.md](backlog.md). [version.md](version.md) recoge el estado de v0.0.14 en desarrollo. La fotografía de v0.0.13c se conserva en [su ficha histórica](releases/v0.0.13c.md). Hetzner/K3s es preproducción; los nombres técnicos
 `-prod` de perfiles y overlays no acreditan producción. Las pruebas en kind no
 acreditan el mismo resultado en Hetzner.
 

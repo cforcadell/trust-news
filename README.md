@@ -682,9 +682,9 @@ Planned progression:
 | `v0.0.12` | Closed | Cloudflare perimeter, controlled access and administrative protection |
 | `v0.0.13` | Deployed; acceptance pending | Functional stabilization and repeatable private demo |
 | `v0.0.13b` | Work recorded; demo acceptance pending | [Controlled demos](docs/releases/v0.0.13b.md), with mTLS and supervised spending |
-| `v0.0.13c` | Released scope; [dated record](docs/version.md) | Generation and order completion |
+| `v0.0.13c` | Released scope; [dated record](docs/releases/v0.0.13c.md) | Generation and order completion |
 | `v0.0.13d` | Released scope; acceptance gates open | [OAuth integrations and idempotent quotas](docs/releases.md#v0013d--integraciones-oauth-y-cuotas-idempotentes) |
-| `v0.0.14` | Planned | [Frontend redesign](docs/next_releases.md#v0014--rediseño-frontend) |
+| `v0.0.14` | In development | [Frontend redesign and validation reliability](docs/version.md) |
 | `v0.0.15` | Planned | Closed beta by invitation |
 | `v0.0.16` | Planned | Design partner pilot with explicit success criteria |
 | `v0.0.17` | Planned | Production hardening, recovery and operational readiness |

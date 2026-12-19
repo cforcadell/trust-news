@@ -197,6 +197,26 @@ def test_openrouter_payload_requires_strict_json_schema_support():
     assert "temperature" not in payload
 
 
+def test_openrouter_model_options_pin_route_and_reasoning_without_changing_other_models(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_MODEL_OPTIONS", json.dumps({"configured/model": {"provider": "provider/fp16", "reasoning_effort": "low"}}))
+    provider = OpenAICompatibleProvider("openrouter")
+    request = LLMRequest(prompt="x", model="configured/model", response_model=Payload)
+    payload = provider._payload(request)
+    assert payload["provider"] == {"require_parameters": True, "only": ["provider/fp16"], "allow_fallbacks": False}
+    assert payload["reasoning"] == {"effort": "low"}
+    assert payload["response_format"]["json_schema"]["strict"] is True
+    fallback = provider._payload(request.model_copy(update={"model": "other/model"}))
+    assert fallback["provider"] == {"require_parameters": True}
+    assert "reasoning" not in fallback
+    assert "provider" not in OpenAICompatibleProvider("mistral")._payload(request)
+
+
+def test_openrouter_model_options_reject_invalid_configuration(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_MODEL_OPTIONS", '{"configured/model":{"provider":42}}')
+    with pytest.raises(LLMConfigurationError, match="Invalid OPENROUTER_MODEL_OPTIONS"):
+        OpenAICompatibleProvider("openrouter")._payload(LLMRequest(prompt="x", model="configured/model"))
+
+
 def test_response_model_derives_the_provider_schema():
     request = LLMRequest(prompt="x", model="test", response_model=Payload)
 

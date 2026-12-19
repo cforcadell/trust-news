@@ -223,7 +223,7 @@ def assertion_identifier(assertion: dict[str, Any], index: int) -> str:
     )
 
 
-def match_assertions(case: dict[str, Any], generated: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def match_assertions(case: dict[str, Any], generated: list[dict[str, Any]], *, include_verdict: bool = True) -> list[dict[str, Any]]:
     threshold = float(case.get("match_threshold") or 0.5)
     candidates: list[tuple[float, int, int, list[str]]] = []
     for expected_index, expected in enumerate(case["assertions"]):
@@ -253,7 +253,7 @@ def match_assertions(case: dict[str, Any], generated: list[dict[str, Any]]) -> l
             actual_category = actual.get("category_id")
         matches.append({
             "expected_id": expected["id"],
-            "expected_verdict": normalize_verdict(expected["expected_verdict"]),
+            **({"expected_verdict": normalize_verdict(expected["expected_verdict"])} if include_verdict else {}),
             "expected_category_ids": sorted(expected_categories),
             "generated_index": generated_index,
             "generated_id": assertion_identifier(actual, generated_index),

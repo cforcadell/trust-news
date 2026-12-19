@@ -271,3 +271,19 @@ Pendiente de aceptación con servicios reales. Sin publicación de órdenes, des
 El componente de evidencias de Workbench (Validaciones y Evidencias) y del historial del validador muestra la selección por aserción, con vista previa y desplegable de tipo de fuente, nivel de autoridad y motivo cuando constan. La GUI prioriza `evidence_search_response.domain_resolution.selected_domains` y la política histórica de ejecución. Si falta la lista, aprovecha las fuentes preferentes o del router registradas con el límite disponible. Se distingue búsqueda omitida por falta de dominios elegibles de registros sin detalle. Los dominios no se incorporan al recuento de evidencias. Gateway y news-handler ya transportan estos datos para LIGHT y BLOCKCHAIN. Sin cambios de rutas, permisos ni consultas adicionales.
 
 Validación local de sintaxis, 81 pruebas unitarias correctas, configuración de dos casos E2E y `git diff --check`. En Chrome sintético, apertura con Enter, foco conservado, detalle en ambas subpestañas y en historial, ES oscuro y EN claro, 320 y 390 px sin desbordamiento de página. Capturas temporales en `/tmp/domains-review/`. Sin órdenes reales ni despliegue. Queda pendiente la aceptación en un entorno real con datos históricos.
+
+### Concurrencia LIGHT · 19/12/2026
+
+Los tres workers configurados por el repositorio pueden atender hasta **5 validaciones LIGHT simultáneas** cada uno. El límite se controla con `LIGHT_VALIDATION_MAX_IN_FLIGHT` y ya no depende del valor heredado `1` del ConfigMap base.
+
+Configuración aplicada:
+
+- En local/kind, workers 1, 2 y 3 usan `LIGHT_VALIDATION_MAX_IN_FLIGHT=5`.
+- En producción, workers 1, 2 y 3 usan `LIGHT_VALIDATION_MAX_IN_FLIGHT=5`.
+- El ConfigMap común establece ahora `LIGHT_VALIDATION_MAX_IN_FLIGHT=5` como valor predeterminado.
+- El worker 3 LOCAL ya no sobrescribe el límite a `3`; mantiene el límite uniforme de `5`.
+- Cada réplica individual puede lanzar hasta 5 tareas concurrentes. Como actualmente existe una réplica por worker, la capacidad configurada es de 15 validaciones LIGHT simultáneas en total: 5 × 3 workers.
+
+La implementación sigue usando `asyncio.Semaphore(5)` y `asyncio.to_thread(validate_payload_v2, ...)`; no cambia el número de fases internas ni convierte una aserción en varias tareas paralelas. La concurrencia es entre aserciones completas. BLOCKCHAIN no queda afectado por esta variable y mantiene su flujo secuencial actual.
+
+Antes de subir estos límites a un entorno real, se deben comprobar cuotas del proveedor LLM, CPU, memoria, tiempo de espera, tamaño de mensajes Kafka y `max_poll_interval_ms`. No se ha realizado despliegue ni prueba con carga real; los cambios sólo configuran el límite disponible.

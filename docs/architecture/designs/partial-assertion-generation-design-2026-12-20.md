@@ -90,7 +90,7 @@ Cuando no se conserva ninguna aserción tras el presupuesto de reparación, publ
 | Todas inválidas o envoltura JSON inválida | Reparación acotada si procede y fallo terminal si continúa vacío, sin noticia pendiente. |
 | Fallo inesperado de construcción/publicación y replay | Error operativo visible, resultado durable cuando existe y ausencia de duplicados. |
 | LIGHT y BLOCKCHAIN habilitado | Asignaciones, IDs, consenso y cuotas correspondientes exclusivamente a las válidas. |
-| GUI/OAuth y `/extraer`, nivel OFF/SUMMARY/FULL | Recuentos y motivos siempre visibles, contenido funcional equivalente. |
+| GUI/OAuth y `/extraer`, OFF en prod; OFF/SUMMARY/FULL en desa | Recuentos y motivos siempre visibles, contenido funcional equivalente. |
 | Benchmark aislado | Reutilizar la misma aceptación por elementos en el motor versionado y registrar descartes; no publicar órdenes. |
 
 La prueba de regresión reproduce la combinación inválida observada rodeada de candidatas válidas, con proveedor simulado. Los casos con generación parcial y validadores correctos deben finalizar en el estado esperado y diferenciarse del caso normal. La aceptación del candidato prod cubre la continuidad funcional y la propagación del descarte; las campañas adicionales de calidad del modelo y trazas FULL pertenecen a desa.

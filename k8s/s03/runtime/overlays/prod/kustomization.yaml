@@ -13,3 +13,4 @@ configMapGenerator:
       - S03_USER_CLIENTS=TrustNewsWeb
       - S03_INTEGRATIONS_ENABLED=true
       - S03_CA_FILE=/etc/s03-ca/ca.crt
+      - EVALUATION_POLICY_PROFILE=prod

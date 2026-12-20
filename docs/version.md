@@ -1,8 +1,8 @@
 # v0.0.14 — Rediseño frontend y fiabilidad de la validación
 
-**Estado al 20-12-2026: v0.0.14 en desarrollo, rama `feature/assermetry-ux-v2`, HEAD `06c66a4`.** Nueve commits adicionales respecto a `postTFM`, sin commits de esa base pendientes de incorporar. GUI, F01-C experimental, concurrencia LIGHT, captura de evaluación por orden, entrega Kafka persistente y descarte parcial de aserciones están versionados. El fix de Source Router descrito abajo permanece en el árbol local. Pendiente la aceptación integrada y promoción.
+**Estado al 20-12-2026: v0.0.14 en desarrollo, rama `feature/assermetry-ux-v2`, HEAD `f73314d`.** Diez commits adicionales respecto a `postTFM`, sin commits de esa base pendientes de incorporar. GUI, F01-C experimental, concurrencia LIGHT, captura de evaluación por orden, entrega Kafka persistente, descarte parcial de aserciones y fix de Source Router están versionados. El propietario confirma pruebas E2E correctas; falta identificar su entorno, órdenes y cobertura para atribuirlas a los criterios de aceptación. Pendiente la promoción.
 
-**Decisión de alcance:** las seis primeras observaciones de la auditoría técnica del 20-12 son prioritarias; las restantes son opcionales. Sólo bloquean la release los criterios que afecten al funcionamiento, seguridad o despliegue del producto en el perfil prod. Los pendientes exclusivos de desa, evaluación y experimentación tienen su propio cierre y pueden continuar tras la promoción. Se mantienen los límites de acceso de [v0.0.13d](releases.md#v0013d--integraciones-oauth-y-cuotas-idempotentes) y las puertas de [backlog.md](backlog.md) para sus hitos respectivos.
+**Decisión de alcance actualizada:** las seis primeras observaciones de la auditoría técnica del 20-12 se conservan como referencia, pero la aceptación ampliada de Kafka y la retención pasan a mejoras no obligatorias y se descarta implementar un plazo individual por validador en v0.0.14. Sólo bloquean la release los criterios prod que permanecen indicados abajo. Los pendientes exclusivos de desa, evaluación y experimentación tienen su propio cierre y pueden continuar tras la promoción. Se mantienen los límites de acceso de [v0.0.13d](releases.md#v0013d--integraciones-oauth-y-cuotas-idempotentes) y las puertas de [backlog.md](backlog.md) para sus hitos respectivos.
 
 La ficha sustituye a la fotografía de v0.0.13c, conservada en [releases/v0.0.13c.md](releases/v0.0.13c.md). La planificación posterior permanece en [next_releases.md](next_releases.md).
 
@@ -18,14 +18,14 @@ Referencias Git comprobadas en el checkout el 20-12. El seguimiento local `origi
 
 | Referencia | SHA |
 | --- | --- |
-| Rama actual `feature/assermetry-ux-v2` (HEAD local) | `06c66a446fa4767b39eedf12200d281243b6041d` |
-| Seguimiento local `origin/feature/assermetry-ux-v2` | `06c66a446fa4767b39eedf12200d281243b6041d` |
+| Rama actual `feature/assermetry-ux-v2` (HEAD local) | `f73314d34ce01bda86dfc03edf56c6a2798b67dd` |
+| Seguimiento local `origin/feature/assermetry-ux-v2` | `f73314d34ce01bda86dfc03edf56c6a2798b67dd` |
 | GitHub `main` (fotografía anterior, no revalidada) | `f0005abe3fadd6ffa04c3788fdfd76fa5c1b38a4` |
 | GitLab `main` (fotografía anterior, no revalidada) | `ca3e754aa2633d9adec4134d671f90d93729dabb` |
 | Base común con ambas `main` (v0.0.13d) | `3992841355ae0732b257597bae82c6f08e83f69a` |
 | Punto de partida de la rama UX (`postTFM`) | `31d94dbb9623932a37e3da32a410b07ec13613db` |
 
-**Diez commits desde la base común indicada, nueve desde `postTFM`.**
+**Once commits desde la base común indicada, diez desde `postTFM`.**
 
 | Commit | Fecha | Contenido verificado |
 | --- | --- | --- |
@@ -39,6 +39,7 @@ Referencias Git comprobadas en el checkout el 20-12. El seguimiento local `origi
 | `d440eb6` — two source router concurrent pods | 19-12 | Despliegue base de Source Router con dos réplicas; no incorpora coordinación single-flight ni limita el trabajo interno por réplica. |
 | `82ef4ff` — evaluation policies, durable Kafka delivery and replay | 20-12 | Captura por orden, proyección y artefactos privados, publicación acotada, diarios SQLite, PVC de runtime, diagnósticos LIGHT/BLOCKCHAIN, pruebas y skills. PVC de evaluación y overlays kind. Restablece Source Router a una réplica. |
 | `06c66a4` — exception recovery algorithm | 20-12 | Reintentos Kafka acotados, respuesta terminal persistente, validación y descarte individual de aserciones, propagación del fallo de generación, métricas funcionales y cierre de orden con errores; incluye pruebas y diseños. No contiene el fix de Source Router de esta ficha. |
+| `f73314d` — source router error control | 20-12 | Plazo total de Router, presupuesto de clasificación, diagnóstico tipado, propagación al validador, manifiestos y pruebas. Su aceptación operativa depende de la cobertura E2E identificada. |
 
 El árbol estaba limpio al iniciar la revisión. El perfil actual de Source Router es de una réplica, que sustituye las dos de `d440eb6`.
 
@@ -53,7 +54,7 @@ Hetzner/K3s es preproducción y usa los overlays denominados `prod`. En esta fic
 | Validadores LIGHT | Cinco tareas concurrentes por worker, tres workers | Misma capacidad |
 | Source Router | Una réplica | Una réplica |
 | Kafka persistente | Código común y PVC privados de runtime de 2 GiB en manifiestos base | Mismo mecanismo |
-| Evaluación | OFF/WARM por defecto; SUMMARY autorizado; FULL rechazado si falta almacenamiento | OFF/SUMMARY/FULL para campañas autorizadas |
+| Evaluación | Sólo nivel OFF; caché WARM. SUMMARY, FULL y COLD deben rechazarse en este perfil | OFF/SUMMARY/FULL y COLD sólo en campañas autorizadas |
 | Artefactos FULL | Sin montaje en overlays prod | PVC compartido RWO de 5 GiB y patches locales de News Handler, Evidence Search, Source Router y tres validadores; falta acreditar todos los escritores y lectores, incluido Generate Assertions |
 | Visor y benchmarks | Herramientas de desarrollo | Exportación, hidratación y campañas |
 
@@ -97,50 +98,51 @@ La mensajería duradera es independiente de la captura. El consumidor guarda inb
 
 Auditoría estática aportada por el propietario el 20-12-2026. **7,1/10 global**, arquitectura 7,8, mantenibilidad 6,8, coherencia funcional 7,0, fiabilidad y recuperación 5,5, seguridad 7,5, documentación 7,5, testing 7,0 y UX 8,0. Puntuaciones de la auditoría, sin nueva medición de cobertura ni ejecución de pruebas en esta revisión documental. El objetivo es consolidar los motores comunes y la arquitectura existente.
 
-## Plan de estabilización priorizado
+## Estado de las observaciones de estabilización
 
-Los identificadores corresponden a la auditoría. Las seis primeras observaciones integran los pendientes anteriores sobre Kafka, plazo individual, trazas y concurrencia.
+Los identificadores corresponden a la auditoría. La clasificación de alcance siguiente prevalece sobre su prioridad original para v0.0.14.
 
-| Orden | Hallazgo | Afectación | ¿Bloquea v0.0.14 prod? |
+| Orden | Hallazgo | Decisión para v0.0.14 | ¿Bloquea prod? |
 | --- | --- | --- | --- |
-| 1 | P0-01 Reintentos Kafka indefinidos | Prod y desa | Sí |
-| 2 | P0-02 Recuperación e idempotencia Kafka | Prod y desa | Sí |
-| 3 | P0-03 Retención y capacidad de almacenamiento | Diarios prod y desa; artefactos FULL desa | Sólo diarios y efectos sobre el servicio prod |
-| 4 | P0-04 Deadline individual | Prod y desa | Sí |
-| 5 | P0-05 Contrato FULL | Desa; invariantes funcionales y autorización compartidas | Sólo regresiones funcionales o de seguridad en prod |
-| 6 | P1-01 Escalado horizontal y diarios SQLite | Prod y desa | Sólo topología que se despliega; expansión opcional |
+| 1 | P0-01 Reintentos Kafka indefinidos | Código acotado ya versionado; prueba adicional con broker pasa a mejora | No |
+| 2 | P0-02 Recuperación e idempotencia Kafka | Pruebas y recuperación ampliadas pasan a mejora | No |
+| 3 | P0-03 Retención y capacidad de almacenamiento | Política de purgado, capacidad y artefactos pasan a mejora | No |
+| 4 | P0-04 Deadline individual | Implementación descartada para esta versión; conservar cierre por orden y límites por dependencia | No |
+| 5 | P0-05 Contrato FULL | FULL en desa; imponer únicamente OFF/WARM en prod y preservar datos funcionales | Sí, sólo contrato prod |
+| 6 | P1-01 Escalado horizontal y diarios SQLite | Verificar topología efectiva; expansión horizontal opcional | Sí, sólo topología desplegada |
 
 ### 1. Reintentos Kafka acotados (P0-01)
 
 - [x] **Implementación local, prod y desa.** El motor común `consume_durable()` usa `KAFKA_MAX_RETRIES=3` (tres reintentos adicionales al intento inicial; `0` desactiva reintentos), espera exponencial de 2, 4 y 8 segundos con techo de 30 segundos, y clasificación de errores permanentes. La migración del inbox conserva registros existentes. El contador de fallos persiste en SQLite; al agotarse el presupuesto se conserva el mensaje original, estado terminal, tipo de error y fecha, y se libera la plaza. Generate Assertions reutiliza el resultado ya persistido ante fallos de publicación, también cuando el resultado es un error de generación.
-- [ ] **Aceptación prod.** La batería focalizada local de 124 pruebas correctas acredita agotamiento, error permanente, éxito tras fallo transitorio, continuación del siguiente mensaje, recuperación del presupuesto tras reinicio y migración del diario. Se comprobaron los diez overlays de Generate Assertions, News Handler y los tres validadores (local y prod) con `kubectl kustomize`; todos incorporan `KAFKA_MAX_RETRIES=3`. Falta aceptación con el broker y servicios desplegados. El resultado terminal del inbox es operativo; la propagación de plazos y tratamiento de ausencias en las órdenes pertenece a la prioridad 4. La recuperación de mensajes del outbox y efectos idempotentes pertenece a la prioridad 2. [Contrato de reintentos](architecture/kafka-messaging-and-use-cases.md#reintentos-del-consumidor-duradero).
+- [ ] **Mejora no obligatoria, prod y desa.** La batería focalizada local de 124 pruebas correctas acredita agotamiento, error permanente, éxito tras fallo transitorio, continuación del siguiente mensaje, recuperación del presupuesto tras reinicio y migración del diario. Se comprobaron los diez overlays de Generate Assertions, News Handler y los tres validadores (local y prod) con `kubectl kustomize`; todos incorporan `KAFKA_MAX_RETRIES=3`. Falta comprobar el comportamiento con broker y servicios desplegados. El resultado terminal del inbox es operativo; la recuperación de mensajes del outbox y los efectos idempotentes se tratan en el punto 2. [Contrato de reintentos](architecture/kafka-messaging-and-use-cases.md#reintentos-del-consumidor-duradero).
 
 ### 2. Recuperación e idempotencia Kafka (P0-02)
 
-- [ ] **Prod y desa.** Probar productores, broker, topics y consumidores efectivos, reinicio tras guardar inbox y confirmar offset, caída tras publicar y antes de confirmar outbox, rebalanceos, pérdida/inaccesibilidad de PVC y replay. Definir recuperación ante pérdida de almacenamiento. Verificar efectos en MongoDB, cuotas, IPFS y blockchain en los modos aplicables.
+- [ ] **Mejora no obligatoria, prod y desa.** Probar productores, broker, topics y consumidores efectivos, reinicio tras guardar inbox y confirmar offset, caída tras publicar y antes de confirmar outbox, rebalanceos, pérdida/inaccesibilidad de PVC y replay. Definir recuperación ante pérdida de almacenamiento. Verificar efectos en MongoDB, cuotas, IPFS y blockchain en los modos aplicables.
 - [ ] Integrar la resolución del incidente de tamaño de mensaje de `68ba2aa9-04c9-469c-823a-f742551aa6ce`, aserción 4, worker 3 (LOCAL). El LLM respondió pero Kafka rechazó 4.379.445 bytes frente a 4.194.304. El límite de 3,5 MiB y error compacto están implementados. Falta acreditar entrega terminal, replay, duplicados y respuestas tardías sin dobles cargos, cambios de voto ni pérdida silenciosa.
 
 ### 3. Retención y límites de almacenamiento (P0-03)
 
-- [ ] **Prod y desa, bloqueante para diarios.** [DeliveryJournal](../api/common/utils/kafka_delivery.py) conserva inbox, outbox y resultados sin purgado. Establecer retención segura compatible con replay e idempotencia, presupuesto de disco, métricas/alertas y comportamiento ante PVC lleno. Comprobar mecanismos operativos existentes antes de añadir otros.
+- [ ] **Mejora no obligatoria, prod y desa.** [DeliveryJournal](../api/common/utils/kafka_delivery.py) conserva inbox, outbox y resultados sin purgado. Establecer retención segura compatible con replay e idempotencia, presupuesto de disco, métricas/alertas y comportamiento ante PVC lleno. Comprobar mecanismos operativos existentes antes de añadir otros.
 - [ ] **Desa, no bloqueante para prod.** [evaluation_artifacts.py](../api/common/utils/evaluation_artifacts.py) impide leer artefactos expirados pero no elimina los archivos. Completar borrado e índices, límites globales, ocupación y recuperación. El antiguo modo de captura añadió 1.076 fragmentos y 1,64 MB a una evidencia de `bd030342-5f86-4b31-9fcd-cd21d2182cbb`; la proyección actual ya separa esos datos de las evidencias citables.
 
-### 4. Deadline individual de validación (P0-04)
+### 4. Deadline individual de validación (P0-04) — implementación descartada
 
-- [ ] **Prod y desa.** El plazo de orden de 30 minutos y el cierre automático no garantizan la terminación de cada validación. Definir y propagar plazo absoluto individual que abarque cola, Source Router, Evidence Search, lectura completa del LLM, análisis, reintentos y publicación. Registrar error terminal o ausencia auditada, conservar cierre automático, órdenes existentes y respuestas tardías.
-- [ ] Reproducir el incidente de `9f2c8c6e-c338-479b-9a1a-7a2d1fe56f46`, aserción 3, worker 2 (EXT_OFFICIAL_FIRST): búsqueda 1,48 s, HTTP 200 tras 7,48 s, sin respuesta de validación y abandono del grupo Kafka a los 300 s. Localizar bloqueo mediante tiempos de lectura, procesamiento y envío.
-- [ ] Integrar los timeouts de Source Router de 180 s (validaciones de 200,7 s y 196,0 s en las otras dos órdenes) en el mismo presupuesto y preservar la semántica de reintento de `SOURCE_ROUTER_FAILED`. Relacionado con ISSUE-025 y ISSUE-027 del [backlog](backlog.md).
+**Decisión del propietario:** no implementar un plazo absoluto individual por validador en v0.0.14; este punto no bloquea prod ni desa. La razón indicada es un timeout de 180 s para todas las validaciones. La inspección del checkout no confirma un límite global de 180 s: Source Router tiene ahora cliente de 135 s, Evidence Search dispone de un presupuesto de petición de 120 s, el timeout LLM es por operación de transporte y el plazo de orden es de 30 minutos. Por tanto, esta decisión de alcance no constituye una garantía técnica de terminación individual en 180 s.
+
+El incidente de `9f2c8c6e-c338-479b-9a1a-7a2d1fe56f46` (aserción 3, worker 2, sin respuesta observada tras HTTP 200) y los timeouts históricos de Source Router quedan como antecedentes para un análisis posterior, relacionado con ISSUE-025 y ISSUE-027 del [backlog](backlog.md). Se mantienen los contratos actuales de error real por validación, cierre agregado de la orden y auditoría de respuestas tardías.
 
 **Incidente adicional en kind, 20-12:** la orden LIGHT `fb1c4e2c-4d49-484b-a533-d39932db0109` cerró a las 18:00:04 UTC como `VALIDATED_WITH_ERRORS`, con 18/18 respuestas: 17 `COMPLETED` y una `ERROR`. En la aserción 1, worker 3 (LOCAL), Source Router completó dos búsquedas Exa para la ruta `HEALTH_PUBLIC_HEALTH|RESEARCH_PUBLICATION|COUNTRY:US`, pero no registró fin de clasificación ni respuesta. El cliente agotó `SOURCE_ROUTER_TIMEOUT_SECONDS=180` y publicó `SOURCE_ROUTER_FAILED: The read operation timed out`; la ruta no estaba persistida a las 18:07 UTC. El pod no se reinició. La espera queda acotada a la clasificación, sin evidencia para atribuirla con certeza a una operación concreta de OpenRouter. `LLM_TIMEOUT=60` limita operaciones de transporte, no la resolución completa. La excepción `SourceRouterRequestError` envuelve el timeout y provoca `retryable=false` en el error de validación.
 
-**Corrección local implementada, pendiente de aceptación integrada (prod y desa; prioridad 4):** Router limita la resolución completa a `SOURCE_ROUTER_REQUEST_BUDGET_SECONDS=120` y la clasificación a `SOURCE_ROUTER_CLASSIFICATION_BUDGET_SECONDS=90`; el cliente espera 135 s. El clasificador conserva candidatos ya validados cuando vence su presupuesto y reintenta una vez un timeout de transporte dentro del mismo plazo. Se reutilizan perfiles previos compatibles y la respuesta se marca degradada; no se aceptan dominios sin clasificación y elegibilidad. Si no quedan fuentes seguras por fallo técnico, sólo esa validación termina en `ERROR`, distinguiendo `CLASSIFICATION_FAILED`/`CLASSIFICATION_TIMEOUT` de `NO_ELIGIBLE_SOURCES` y `NO_DISCOVERY_CANDIDATES`. El timeout envuelto se identifica como reintentable, las respuestas mal formadas se atribuyen a Router y se registran tiempo y resultado por intento sin prompts ni respuestas. El límite global devuelve HTTP 504 tipado si se agota antes de obtener una ruta. Verificación local: 95 pruebas focalizadas correctas; dos pruebas HTTP preexistentes bloqueadas por el sandbox quedaron excluidas. Falta aceptación en kind y en el candidato prod. No se relanzó ni alteró la orden.
+**Corrección versionada en `f73314d`, aceptación por delimitar (prod y desa; independiente del deadline individual descartado):** Router limita la resolución completa a `SOURCE_ROUTER_REQUEST_BUDGET_SECONDS=120` y la clasificación a `SOURCE_ROUTER_CLASSIFICATION_BUDGET_SECONDS=90`; el cliente espera 135 s. El clasificador conserva candidatos ya validados cuando vence su presupuesto y reintenta una vez un timeout de transporte dentro del mismo plazo. Se reutilizan perfiles previos compatibles y la respuesta se marca degradada; no se aceptan dominios sin clasificación y elegibilidad. Si no quedan fuentes seguras por fallo técnico, sólo esa validación termina en `ERROR`, distinguiendo `CLASSIFICATION_FAILED`/`CLASSIFICATION_TIMEOUT` de `NO_ELIGIBLE_SOURCES` y `NO_DISCOVERY_CANDIDATES`. El timeout envuelto se identifica como reintentable, las respuestas mal formadas se atribuyen a Router y se registran tiempo y resultado por intento sin prompts ni respuestas. El límite global devuelve HTTP 504 tipado si se agota antes de obtener una ruta. Verificación local: 95 pruebas focalizadas correctas; dos pruebas HTTP preexistentes bloqueadas por el sandbox quedaron excluidas. La confirmación E2E del propietario requiere órdenes, entorno y escenarios para determinar qué aceptación integrada cierra. No se relanzó ni alteró la orden histórica en este análisis.
 
 ### 5. Contrato FULL y equivalencia funcional (P0-05)
 
 - [ ] **Desa, prioritario y no bloqueante para prod.** Completar exportación e hidratación de generación. News Handler persiste `generation_evaluation_capture`, pero la exportación sólo hidrata validaciones y el visor espera `generation_evaluation_trace`. Completar almacenamiento compartido, recuperación verificable de manifiestos y pruebas del visor, campañas y retención FULL. Distinguir NOT_CAPTURED, TRUNCATED y COMPLETE.
-- [ ] **Prod y desa, bloqueante para prod en sus contratos activos.** Verificar que la proyección preserva datos funcionales con OFF predeterminado y SUMMARY autorizado, que FULL sin almacenamiento se rechaza de forma controlada y que permisos, aislamiento y resultados permanecen correctos. La aceptación completa de FULL se realiza en desa.
+- [x] **Implementación local, prod.** El perfil `EVALUATION_POLICY_PROFILE=prod` del ConfigMap `s03-runtime` impone OFF/WARM en el motor común de autorización de órdenes y lectura de cabeceras internas; rechaza SUMMARY, FULL y COLD con HTTP 403, también para administradores e integraciones autorizadas en desa. El preflight de CI comprueba el perfil renderizado, sus consumidores y el comportamiento del motor; después del despliegue comprueba el ConfigMap aplicado. La configuración de desa conserva los modos autorizados.
+- [ ] **Aceptación prod, bloqueante.** Ejecutar el preflight y verificar el mismo SHA en el candidato desplegado: rechazo efectivo de SUMMARY/FULL/COLD y conservación con OFF de aserciones, veredictos, evidencias, citas, dominios, errores y métricas funcionales, además de permisos y aislamiento. La evaluación SUMMARY/FULL y la caché COLD se prueban sólo en desa; FULL sin almacenamiento se rechaza de forma controlada allí.
 
-| Contrato de regresión | OFF | SUMMARY | FULL |
+| Contrato de regresión | OFF (prod y desa) | SUMMARY (sólo desa) | FULL (sólo desa) |
 | --- | --- | --- | --- |
 | Aserciones, veredicto, evidencias recuperadas/usadas, citas, dominios y métricas funcionales | Sí | Sí | Sí |
 | Resumen de evaluación | No | Sí | Sí |
@@ -153,7 +155,7 @@ Los identificadores corresponden a la auditoría. Las seis primeras observacione
 
 ## Mejoras opcionales
 
-Las restantes observaciones de la auditoría son opcionales. Las pruebas necesarias para acreditar los seis puntos prioritarios o los contratos prod forman parte de sus criterios de aceptación.
+Las restantes observaciones de la auditoría también son opcionales. Los puntos 1–3 son mejoras no obligatorias y la implementación del punto 4 se descarta para esta versión; los contratos prod aún activos tienen sus propios criterios de aceptación.
 
 | ID auditoría | Trabajo opcional | Entorno |
 | --- | --- | --- |
@@ -161,7 +163,7 @@ Las restantes observaciones de la auditoría son opcionales. Las pruebas necesar
 | P1-03 | Portabilidad de overlays experimentales, retirar imágenes y nombres de nodo fijados | Desa |
 | P1-04 | Modularización progresiva de GUI, News Handler y validadores, reutilizando motores comunes | Ambos |
 | P1-05 | Actualizar documentación respecto a Git | Esta ficha actualizada; revisión restante opcional |
-| P1-06 | Ampliar campañas de resiliencia Kafka más allá de la aceptación de prioridades 1–3 | Ambos |
+| P1-06 | Ampliar campañas de resiliencia Kafka más allá de las mejoras de los puntos 1–3 | Ambos |
 | P1-07 | Ampliar aislamiento y autorización de exportación FULL | Desa; permisos prod en prioridad 5 |
 | P1-08 | Campañas extensivas de carga, p95/p99, memoria, CPU, cuotas externas y caché | Ambos |
 | P2-01 | Consolidar constantes, excepciones y configuración comunes | Ambos |
@@ -170,16 +172,18 @@ Las restantes observaciones de la auditoría son opcionales. Las pruebas necesar
 | P2-04 | Ampliar corpus GOLD, equivalencias semánticas y reproducibilidad F01-C; evaluar modelo de validación `qwen/qwen3-30b-a3b-instruct-2507` | Desa |
 | P2-05 | Revisar enlaces, nomenclatura, diagramas, contratos y configuración efectiva | Ambos |
 
-La optimización de latencia se conserva como mejora guiada por medidas. En kind se observaron unos 49 s de cola y 10 s de ejecución para la sexta aserción de worker 2; Evidence Search habitualmente tardó 0,7–3,4 s, HTTP del LLM unos 3,2 s y desde HTTP 200 hasta publicación hasta 8,76 s. Los fallos de plazo y pérdida de resultados pertenecen a las prioridades 1–4; mejorar tiempos dentro de contratos aceptados es opcional.
+La optimización de latencia se conserva como mejora guiada por medidas. En kind se observaron unos 49 s de cola y 10 s de ejecución para la sexta aserción de worker 2; Evidence Search habitualmente tardó 0,7–3,4 s, HTTP del LLM unos 3,2 s y desde HTTP 200 hasta publicación hasta 8,76 s. Los fallos de plazo y pérdida de resultados permanecen registrados para análisis posterior; mejorar tiempos dentro de los contratos aceptados es opcional.
 
 ## Pruebas y evidencia disponible
 
 La [bitácora actual](../working.md) distingue verificaciones locales, observación en kind y aceptación pendiente. La revisión previa registró 200 pruebas API/evaluación correctas, 71 focalizadas de política/documento/orquestación y 14/14 archivos unitarios de frontend; son ejecuciones históricas que pueden solaparse. Dos pruebas HTTP de Source Router y una del visor quedaron bloqueadas en el sandbox. La configuración E2E de dos casos se validó sin publicar órdenes.
 
+El propietario ha confirmado en esta conversación «pruebas E2E OK». Se registra como aceptación comunicada, sin atribuirla aún a kind, Hetzner/K3s, resiliencia, GUI completa o el SHA servido porque no se aportaron identificadores de órdenes/campaña ni manifiesto de ejecución. Esto no bloquea la valoración de trabajo puramente desa.
+
 | Tipo | Objetivo | Entorno de aceptación |
 | --- | --- | --- |
 | Unitarias | Modelos, contratos, errores, proyección, diario y GUI | Desa |
-| Integración/resiliencia | Kafka, MongoDB, persistencia, fallos, recuperación y efectos idempotentes | Kind y candidato prod para las prioridades aplicables |
+| Integración/resiliencia | Kafka, MongoDB, persistencia, fallos, recuperación y efectos idempotentes | Mejora no obligatoria en kind y candidato prod |
 | Benchmark aislado | Calidad, coste y latencia de Generate Assertions | Desa; sólo generador |
 | Evaluación FULL/visor | Trazas, hidratación, almacenamiento y calidad factual | Desa |
 | E2E funcional y seguridad | GUI/OIDC, permisos, OAuth aplicable, cuotas, LIGHT/BLOCKCHAIN cuando habilitado y borde | Perfil prod con servicios reales y autorización |
@@ -201,7 +205,7 @@ Los 30 minutos de plazo de orden estaban configurados en las tres. El análisis 
 
 ### Promoción del producto (prod)
 
-- [ ] Aceptar los criterios prod de las prioridades 1–6. Toda validación asignada conserva resultado terminal o ausencia auditada al alcanzar su plazo, sin pérdidas silenciosas ni duplicados. Confirmar recursos y recuperación de la topología desplegada.
+- [ ] Aceptar los contratos prod vigentes: evaluación exclusivamente OFF/WARM, datos funcionales conservados, errores conocidos propagados conforme al contrato actual y cierre agregado de órdenes. Confirmar recursos y topología desplegada; no se exige un nuevo plazo individual de 180 s ni las mejoras Kafka y de retención de los puntos 1–3.
 - [ ] Aceptar GUI con servicios y órdenes reales, revisión y confirmación de aserciones, evidencias e informe, historial, Proceso y Auditoría, errores, cierre automático, ES/EN, accesibilidad y escritorio/móvil. Verificar regresiones de contratos activos, OIDC, permisos, aislamiento, cuota, LIGHT/SMART y BLOCKCHAIN cuando corresponda, artefacto bajo `/gui/` y las cuatro reglas BLOCK de Cloudflare. ISSUE-009, ISSUE-010 e ISSUE-020 permanecen abiertos según [issues.md](issues.md); las ampliaciones de calidad pueden continuar si la funcionalidad productiva está aceptada.
 - [ ] Identificar SHA candidato, cotejar manifiestos e imágenes efectivas de kind y, con autorización, repetir preflight, despliegue y aceptación en Hetzner/K3s con overlays prod. Registrar GO/NO-GO y evidencias del mismo candidato.
 - [ ] Mantener límites de acceso vigentes. Los compromisos de beta, retirada de mTLS y puertas de acceso autónomo del [backlog](backlog.md) corresponden a su propio hito.

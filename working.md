@@ -1,11 +1,13 @@
 # v0.0.14 — estado de trabajo
 
-Actualizado: 2026-12-20 (Europe/Paris). Rama `feature/assermetry-ux-v2`, HEAD `06c66a446fa4767b39eedf12200d281243b6041d`. Esta bitácora sustituye el seguimiento detallado de la implementación UX anterior y se limita a la versión vigente. La ficha de alcance, prioridades y separación prod/desa está en [docs/version.md](docs/version.md).
+Actualizado: 2026-12-20 (Europe/Paris). Rama `feature/assermetry-ux-v2`, HEAD `f73314d34ce01bda86dfc03edf56c6a2798b67dd`. Esta bitácora sustituye el seguimiento detallado de la implementación UX anterior y se limita a la versión vigente. La ficha de alcance, prioridades y separación prod/desa está en [docs/version.md](docs/version.md).
 
 ## Decisiones de alcance
 
-- Las seis primeras observaciones de la auditoría son prioritarias. Las restantes son opcionales.
+- El punto 1 de la lista de pendientes (acreditación Kafka: auditoría P0-01/P0-02) y el punto 2 (retención de diarios: P0-03) pasan a mejoras no obligatorias. Se descarta implementar el punto 3 de esa lista (plazo individual por validador: P0-04) en v0.0.14. Los hallazgos P0-05 y P1-01 conservan sólo sus criterios prod aplicables.
+- La razón comunicada para descartar el plazo individual es un timeout de 180 s para todas las validaciones. El checkout no muestra ese límite global: Source Router tiene 135 s en el cliente, Evidence Search 120 s de presupuesto de petición, el timeout LLM es por operación y el cierre de orden vence a los 30 minutos. La decisión no acredita terminación individual en 180 s.
 - Bloquean la promoción sólo los fallos que afecten al perfil prod; los pendientes exclusivos de desa y FULL no bloquean prod.
+- En prod el nivel de evaluación permitido es exclusivamente OFF, con caché WARM; SUMMARY, FULL y COLD quedan en desa. El motor común ya rechaza SUMMARY, FULL y COLD en el perfil prod, incluso para administradores e integraciones; CI verifica el perfil renderizado y el código, y tras desplegar comprueba el ConfigMap aplicado. Falta aceptación en el candidato desplegado.
 - Todo cambio debe reutilizar motores y contratos existentes. Sin commit, push ni despliegue por este trabajo.
 
 ## Estado comprobado
@@ -13,7 +15,8 @@ Actualizado: 2026-12-20 (Europe/Paris). Rama `feature/assermetry-ux-v2`, HEAD `0
 - Código versionado en `06c66a4`: reintentos Kafka acotados con `KAFKA_MAX_RETRIES=3`, diario terminal y conservación de respuestas del generador; aceptación individual y descarte diagnosticado de aserciones inválidas; cierre `VALIDATED_WITH_ERRORS` si hubo descartes. Verificación local del fix de aserciones: 94 pruebas API/contrato, 28 de benchmark aislado y 14 archivos de pruebas unitarias frontend correctos. Falta aceptación integrada en kind y en el candidato prod.
 - La orden kind `dab5975e-b9ca-4cb9-b279-17e5acc15c89` quedó en `ASSERTIONS_REQUESTED` por una aserción con categoría/tema incompatibles. El fix local reproduce el caso; la orden histórica no se relanzó ni modificó.
 - La orden kind `fb1c4e2c-4d49-484b-a533-d39932db0109` cerró el 20-12 a las 18:00:04 UTC como `VALIDATED_WITH_ERRORS`: 18/18 respuestas, 17 completas y una en error. Worker 3, estrategia LOCAL, aserción 1: Source Router completó dos descubrimientos Exa y no registró final de clasificación; el cliente agotó 180 s. Código `SOURCE_ROUTER_FAILED`, texto `The read operation timed out`, `retryable=false` por excepción envuelta. Ruta no persistida a las 18:07 UTC; pod sin reinicios. La operación interna exacta que quedó esperando no está demostrada.
-- El fix de Source Router está implementado localmente y aún no desplegado ni aceptado en kind/prod. No se han lanzado nuevas peticiones LLM ni relanzado órdenes por este trabajo.
+- El fix de Source Router está versionado en `f73314d`. El despliegue efectivo y la cobertura de aceptación por entorno no se han verificado en este análisis.
+- El propietario confirma «pruebas E2E OK» en esta conversación. Faltan entorno, órdenes/campaña, escenarios y SHA servido para asociarlas a los criterios prod concretos; su confirmación se conserva separada de la verificación independiente.
 - Verificación del fix de Router y validador: 95 pruebas focalizadas correctas; dos pruebas HTTP preexistentes no ejecutadas porque se bloquean al abrir el servidor de pruebas en este sandbox. Los overlays local y prod de Router y worker 3 contienen los nuevos límites al renderizar Kustomize.
 
 ## Corrección local de Source Router — pendiente de aceptación
@@ -25,10 +28,11 @@ Actualizado: 2026-12-20 (Europe/Paris). Rama `feature/assermetry-ux-v2`, HEAD `0
 
 ## Pendientes de v0.0.14
 
-- **Prod:** aceptar recuperación e idempotencia Kafka, retención de diarios, plazo individual E2E, propagación de errores, topología efectiva y recorridos GUI/OIDC/LIGHT/BLOCKCHAIN aplicables. La corrección de Source Router forma parte del plazo individual y de la propagación de errores.
+- **Prod:** aceptar propagación de errores conforme al contrato actual, verificar el rechazo efectivo de evaluación distinta de OFF/WARM en el candidato, topología efectiva, cierre agregado de órdenes y recorridos GUI/OIDC/LIGHT/BLOCKCHAIN aplicables. Cotejar el candidato Hetzner/K3s y registrar GO/NO-GO. La corrección de Source Router conserva su aceptación integrada propia.
+- **Mejoras no obligatorias:** pruebas con broker real de reintentos, replay e idempotencia Kafka; política de retención y capacidad de los diarios persistentes. No bloquean la promoción.
 - **Desa:** completar FULL, artefactos, benchmarks, visor y campañas de evaluación. Estos pendientes no bloquean prod mientras sus contratos funcionales y de seguridad prod se conserven.
-- El fix de Source Router no se ha desplegado. No se han relanzado órdenes ni generado inferencias, ni se ha hecho commit o push.
+- No se ha relanzado ninguna orden ni generado inferencias en este análisis. El commit `f73314d` ya existía al iniciar esta actualización documental.
 
 ## Próximo paso
 
-Verificar el fix en kind con una campaña y presupuesto autorizados, comprobar el cierre E2E y después revisar el candidato prod por separado.
+Relacionar las pruebas E2E confirmadas por el propietario con su entorno, órdenes, escenarios y SHA servido. Cerrar sólo los criterios prod que esas evidencias cubran; ejecutar el preflight CI, comprobar OFF/WARM y la topología efectiva en el candidato, y revisarlo por separado.

@@ -2,6 +2,8 @@
 
 Fecha: 2026-12-20. Objetivo: v0.0.14. Estado: propuesta para revisión del propietario.
 
+**Decisión de alcance posterior:** el propietario descarta implementar el plazo individual por validador (punto 3 de la lista de pendientes; auditoría P0-04) en v0.0.14. La aceptación adicional de Kafka (punto 1; P0-01/P0-02) y la retención de diarios (punto 2; P0-03) pasan a mejoras no obligatorias. Los apartados de esta propuesta que dependen de esos plazos o pruebas ampliadas quedan como antecedentes, sin constituir criterios de promoción prod. El checkout no acredita un timeout global de 180 s para todas las validaciones; véase la [ficha de versión vigente](../../version.md).
+
 ## 1. Objetivo y alcance
 
 Una orden aceptada debe llegar a un estado terminal observable, incluso si falla Generate Assertions, una API interna, un proveedor, una publicación Kafka, IPFS, blockchain o una validación. Cada fallo debe quedar correlacionado con la orden y la operación afectada. Cuando existan resultados válidos, se conserva su utilidad y se muestra qué parte falló. El cierre debe ser recuperable tras reinicios, con independencia de que la GUI, un cliente OAuth o una campaña estén consultando la orden.
@@ -220,7 +222,7 @@ Los casos se parametrizan por etapa, modo, tipo de fallo y momento de inyección
 | R1 | Fuente individual falla y fallback aporta evidencia admisible | Resultado funcional válido con incidencia recuperada visible |
 | R2 | Todos los proveedores o clasificación esencial fallan | Fallo de etapa visible; evitar convertirlo en abstención genuina |
 | E1 | Error temporal al consultar GET, recuperación de conexión | Runner conserva ID, reintenta observación sin publicar otra vez, obtiene snapshot terminal |
-| E2 | Comparar OFF/SUMMARY/FULL con respuestas deterministas | Mismos desenlaces funcionales, errores y cuotas; FULL añade sólo diagnóstico autorizado |
+| E2 | Comparar OFF/SUMMARY/FULL con respuestas deterministas en desa; comprobar sólo OFF/WARM en prod y rechazo de los demás niveles | Mismos desenlaces funcionales, errores y cuotas; FULL añade sólo diagnóstico autorizado en desa |
 
 Orden de ejecución de pruebas:
 

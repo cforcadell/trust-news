@@ -12,7 +12,7 @@ def evaluation_context(request):
 
 def request_evaluation_policy(request):
     if request is None:
-        return EvaluationContext()
+        return require_evaluation_profile(EvaluationContext())
     from fastapi import HTTPException
     cold = request.headers.get("X-Evaluation-Cache", "WARM").upper() == "COLD"
     if cold and os.getenv("EVALUATION_ALLOW_COLD", "false").lower() != "true":
@@ -26,14 +26,24 @@ def request_evaluation_policy(request):
     # capture by itself. Keep every omitted level on the safe default.
     level = request.headers.get("X-Evaluation-Level", "OFF")
     try:
-        return EvaluationContext(schema_version=request.headers.get("X-Evaluation-Version", "evaluation-context-v1"),
-                                 level=level, cache_mode="COLD" if cold else "WARM", run_id=run_id)
+        policy = EvaluationContext(schema_version=request.headers.get("X-Evaluation-Version", "evaluation-context-v1"),
+                                   level=level, cache_mode="COLD" if cold else "WARM", run_id=run_id)
     except ValueError as exc:
         raise HTTPException(400, "Invalid evaluation policy") from exc
+    return require_evaluation_profile(policy)
+
+
+def require_evaluation_profile(policy):
+    """Apply the same deployment policy at order ingress and internal services."""
+    from fastapi import HTTPException
+    if os.getenv("EVALUATION_POLICY_PROFILE", "desa").lower() == "prod" and (
+            policy.level != EvaluationLevel.OFF or policy.cache_mode != "WARM"):
+        raise HTTPException(403, "Production evaluation requires OFF/WARM")
+    return policy
 
 
 def evaluation_headers(context):
-    policy = evaluation_policy(context)
+    policy = require_evaluation_profile(evaluation_policy(context))
     headers = {"X-Evaluation-Level": policy.level.value, "X-Evaluation-Version": policy.schema_version,
                "X-Evaluation-Cache": policy.cache_mode}
     if policy.run_id:
@@ -56,7 +66,7 @@ def authorize_evaluation(context, request, *, order_id=None):
     """Use existing server identity; capture is never authorized by a header."""
     from fastapi import HTTPException
     from common.utils.evaluation_artifacts import artifact_root
-    policy = evaluation_policy(context)
+    policy = require_evaluation_profile(evaluation_policy(context))
     if policy.level != EvaluationLevel.OFF or policy.cache_mode == "COLD":
         if not may_read_evaluation(request):
             raise HTTPException(403, "Evaluation capture is not authorized")

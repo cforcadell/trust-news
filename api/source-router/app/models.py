@@ -198,7 +198,7 @@ class RoutedSource(BaseModel):
 
 RouteDiagnosticCode = Literal[
     "CLASSIFICATION_FAILED", "CLASSIFICATION_PARTIAL", "PROFILE_FALLBACK",
-    "NO_DISCOVERY_CANDIDATES", "NO_ELIGIBLE_SOURCES",
+    "CLASSIFICATION_TIMEOUT", "NO_DISCOVERY_CANDIDATES", "NO_ELIGIBLE_SOURCES",
 ]
 
 
@@ -216,6 +216,7 @@ class RouteDiagnostics(BaseModel):
     rejected_domain_details: list[RejectedDomainDetail] = Field(default_factory=list)
     failed_domains: list[str] = Field(default_factory=list)
     fallback_domains: list[str] = Field(default_factory=list)
+    classification_error_code: Literal["CLASSIFICATION_TIMEOUT", "CLASSIFICATION_FAILED"] | None = None
 
 
 class RouteDocument(BaseModel):

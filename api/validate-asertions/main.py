@@ -151,7 +151,7 @@ EVIDENCE_SEARCH_CIRCUIT_COOLDOWN_SECONDS = max(
     0.0, float(os.getenv("EVIDENCE_SEARCH_CIRCUIT_COOLDOWN_SECONDS", "30")),
 )
 SOURCE_ROUTER_URL = os.getenv("SOURCE_ROUTER_URL", "http://source-router.apis.svc.cluster.local:8075")
-SOURCE_ROUTER_TIMEOUT_SECONDS = max(1.0, float(os.getenv("SOURCE_ROUTER_TIMEOUT_SECONDS", "180")))
+SOURCE_ROUTER_TIMEOUT_SECONDS = max(1.0, float(os.getenv("SOURCE_ROUTER_TIMEOUT_SECONDS", "135")))
 AUTOMATIC_VALIDATOR_TYPES = {
     ValidatorType.LLM_MEMORY_VALIDATION,
     ValidatorType.LLM_SEARCH_VALIDATION,
@@ -221,10 +221,12 @@ class AIValidator(ABC):
 
 
 class SourceRouterRequestError(RuntimeError):
-    def __init__(self, cause: Exception):
+    def __init__(self, cause: Exception, *, code: str | None = None, retryable: bool | None = None):
         self.response = getattr(cause, "response", None)
         self.status_code = getattr(cause, "status_code", None) or getattr(self.response, "status_code", None)
         self.detail = getattr(cause, "detail", None)
+        self.code = code
+        self.retryable = retryable
         super().__init__(str(cause) or cause.__class__.__name__)
 
 
@@ -476,6 +478,9 @@ def evaluation_citation_claims(claimed_evidence: Any, canonical_evidence: Any) -
 
 def validation_error_details(failure: ValidationExecutionFailure) -> ValidationErrorDetails:
     cause = failure.cause
+    original_cause = cause
+    while isinstance(getattr(original_cause, "__cause__", None), Exception):
+        original_cause = original_cause.__cause__
     response = getattr(cause, "response", None)
     status_code = getattr(cause, "status_code", None) or getattr(response, "status_code", None)
     detail = getattr(cause, "detail", None)
@@ -489,7 +494,13 @@ def validation_error_details(failure: ValidationExecutionFailure) -> ValidationE
     else:
         message = str(cause) or cause.__class__.__name__
 
-    if failure.stage == "SOURCE_ROUTER" and status_code:
+    if failure.stage == "SOURCE_ROUTER" and getattr(cause, "code", None):
+        code = cause.code
+    elif failure.stage == "SOURCE_ROUTER" and isinstance(detail, dict) and detail.get("code") == "SOURCE_ROUTER_TIMEOUT":
+        code = "SOURCE_ROUTER_TIMEOUT"
+    elif failure.stage == "SOURCE_ROUTER" and isinstance(original_cause, httpx.TimeoutException):
+        code = "SOURCE_ROUTER_TIMEOUT"
+    elif failure.stage == "SOURCE_ROUTER" and status_code:
         code = f"SOURCE_ROUTER_HTTP_{status_code}"
     elif failure.stage == "SOURCE_ROUTER":
         code = "SOURCE_ROUTER_FAILED"
@@ -506,9 +517,10 @@ def validation_error_details(failure: ValidationExecutionFailure) -> ValidationE
     else:
         code = "VALIDATION_EXECUTION_ERROR"
     retryable = (
-        isinstance(cause, (httpx.TimeoutException, httpx.NetworkError))
+        isinstance(original_cause, (httpx.TimeoutException, httpx.NetworkError))
         or status_code in {408, 429}
         or bool(status_code and status_code >= 500)
+        or getattr(cause, "retryable", False) is True
     )
     return ValidationErrorDetails(
         stage=failure.stage,
@@ -705,6 +717,17 @@ def resolve_local_sources(payload_v2: AssertionValidationPayloadV2) -> tuple[Lis
         route = response.json()
     except Exception as exc:
         raise SourceRouterRequestError(exc) from exc
+    if not isinstance(route, dict) or not isinstance(route.get("sources"), list):
+        raise SourceRouterRequestError(ValueError("Source Router returned an invalid response"), code="SOURCE_ROUTER_INVALID_RESPONSE")
+    if not route.get("sources") and route.get("diagnostic_code") in {
+        "CLASSIFICATION_FAILED", "CLASSIFICATION_PARTIAL", "CLASSIFICATION_TIMEOUT",
+    }:
+        diagnostic = route["diagnostic_code"]
+        raise SourceRouterRequestError(
+            RuntimeError(f"Source Router returned {diagnostic} without eligible sources"),
+            code=f"SOURCE_ROUTER_{diagnostic}",
+            retryable=diagnostic == "CLASSIFICATION_TIMEOUT",
+        )
     return route.get("sources") or [], route
 
 

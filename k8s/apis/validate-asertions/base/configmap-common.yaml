@@ -23,7 +23,7 @@ data:
   EVIDENCE_SEARCH_CIRCUIT_FAILURE_THRESHOLD: "3"
   EVIDENCE_SEARCH_CIRCUIT_COOLDOWN_SECONDS: "30"
   SOURCE_ROUTER_URL: "http://source-router.apis.svc.cluster.local:8075"
-  SOURCE_ROUTER_TIMEOUT_SECONDS: "180"
+  SOURCE_ROUTER_TIMEOUT_SECONDS: "135"
   ADMIN_URL: "http://admin-service.apis.svc.cluster.local:8400"
   OPENROUTER_API_URL: "https://openrouter.ai/api/v1/chat/completions"
   MISTRAL_API_URL: "https://api.mistral.ai/v1/chat/completions"

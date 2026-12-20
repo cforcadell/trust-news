@@ -10,7 +10,7 @@ from common.search import get_search_plan, search_with_provider
 from common.search.normalization import normalize_domain
 from common.routing_taxonomy import MatchLevel
 
-from .classifier import classify_candidates
+from .classifier import ClassificationTimeoutError, classify_candidates
 from .config import Settings
 from .eligibility import eligible_sources
 from .evaluation_trace import classification_score_components, ranking_rows, rejection_reasons
@@ -293,18 +293,24 @@ class SourceRouterService:
             if evaluation_trace is not None and candidates:
                 evaluation_trace["classification_provider"] = self.llm_provider
                 evaluation_trace["classification_model"] = self.llm_model
+            classification_timed_out = False
             try:
                 classified = await classify_candidates(signature, request, candidates, self.classifier_settings())
+                classification_timed_out = bool(getattr(classified, "timed_out", False))
+                if classification_timed_out:
+                    diagnostics.classification_error_code = "CLASSIFICATION_TIMEOUT"
                 diagnostics.failed_domains = list(getattr(classified, "failed_domains", []))
                 execution_metrics["usage"].extend(getattr(classified, "usage", []))
                 if evaluation_trace is not None and candidates:
                     evaluation_trace["classification_usage"] = getattr(classified, "usage", [])
-            except (LLMProviderError, LLMResponseError):
+            except (LLMProviderError, LLMResponseError) as exc:
                 logger.warning("Classification failed route_key=%s; checking prior profiles", key, exc_info=True)
+                classification_timed_out = isinstance(exc, ClassificationTimeoutError)
+                diagnostics.classification_error_code = "CLASSIFICATION_TIMEOUT" if classification_timed_out else "CLASSIFICATION_FAILED"
                 classified = []
                 diagnostics.failed_domains = diagnostics.discovered_domains.copy()
                 if evaluation_trace is not None:
-                    evaluation_trace["classification_error_type"] = "LLM_CLASSIFICATION_ERROR"
+                    evaluation_trace["classification_error_type"] = diagnostics.classification_error_code
             if (fallback_search_type and not eligible_sources(signature, classified)):
                 try:
                     tier_candidates = await self._discover(
@@ -375,7 +381,8 @@ class SourceRouterService:
             diagnostic_code = None
             if diagnostics.failed_domains:
                 diagnostic_code = ("PROFILE_FALLBACK" if fallback else
-                                   "CLASSIFICATION_PARTIAL" if classified else "CLASSIFICATION_FAILED")
+                                   "CLASSIFICATION_PARTIAL" if classified else
+                                   "CLASSIFICATION_TIMEOUT" if classification_timed_out else "CLASSIFICATION_FAILED")
             elif not candidates:
                 diagnostic_code = "NO_DISCOVERY_CANDIDATES"
             elif not classifications:

@@ -392,6 +392,60 @@ def test_source_router_http_status_is_preserved_as_retryable(validator, monkeypa
     assert details.message == "classification failed"
 
 
+def test_source_router_wrapped_timeout_is_retryable(validator):
+    try:
+        raise validator.SourceRouterRequestError(validator.httpx.ReadTimeout("timed out")) from validator.httpx.ReadTimeout("timed out")
+    except validator.SourceRouterRequestError as exc:
+        details = validator.validation_error_details(validator.ValidationExecutionFailure("SOURCE_ROUTER", exc, [], None))
+    assert details.code == "SOURCE_ROUTER_TIMEOUT"
+    assert details.retryable is True
+
+
+@pytest.mark.parametrize("diagnostic,retryable", [("CLASSIFICATION_FAILED", False), ("CLASSIFICATION_TIMEOUT", True)])
+def test_router_technical_failure_without_sources_is_not_abstention(validator, monkeypatch, diagnostic, retryable):
+    class Response:
+        def raise_for_status(self): return None
+        def json(self): return {"sources": [], "degraded": True, "diagnostic_code": diagnostic}
+
+    monkeypatch.setattr(validator.httpx, "post", lambda *args, **kwargs: Response())
+    with pytest.raises(validator.SourceRouterRequestError) as captured:
+        validator.resolve_local_sources(minimal_payload())
+    details = validator.validation_error_details(validator.ValidationExecutionFailure("SOURCE_ROUTER", captured.value, [], None))
+    assert details.code == f"SOURCE_ROUTER_{diagnostic}"
+    assert details.retryable is retryable
+
+
+def test_router_classification_failure_reaches_validation_error(validator, monkeypatch):
+    monkeypatch.setattr(validator, "VALIDATOR_TYPE", validator.ValidatorType.RAG_EVIDENCE_VALIDATION)
+    monkeypatch.setattr(validator, "ai_validator", SimpleNamespace())
+    monkeypatch.setenv("EVIDENCE_SEARCH_STRATEGY", "LOCAL")
+
+    class Response:
+        def raise_for_status(self): return None
+        def json(self): return {"sources": [], "degraded": True, "diagnostic_code": "CLASSIFICATION_TIMEOUT"}
+
+    monkeypatch.setattr(validator.httpx, "post", lambda *args, **kwargs: Response())
+    payload = minimal_payload()
+    payload.mode = validator.ValidationMode.LIGHT
+    payload.assertion.assertion_id = "1"
+    with pytest.raises(validator.ValidationExecutionFailure) as captured:
+        validator.validate_payload_v2(payload)
+    assert captured.value.stage == "SOURCE_ROUTER"
+    assert validator.validation_error_details(captured.value).code == "SOURCE_ROUTER_CLASSIFICATION_TIMEOUT"
+
+
+def test_router_invalid_response_is_attributed_to_router(validator, monkeypatch):
+    class Response:
+        def raise_for_status(self): return None
+        def json(self): return []
+
+    monkeypatch.setattr(validator.httpx, "post", lambda *args, **kwargs: Response())
+    with pytest.raises(validator.SourceRouterRequestError) as captured:
+        validator.resolve_local_sources(minimal_payload())
+    details = validator.validation_error_details(validator.ValidationExecutionFailure("SOURCE_ROUTER", captured.value, [], None))
+    assert details.code == "SOURCE_ROUTER_INVALID_RESPONSE"
+
+
 def test_source_router_uses_configured_timeout(validator, monkeypatch):
     monkeypatch.setattr(validator, "SOURCE_ROUTER_TIMEOUT_SECONDS", 145.0)
     observed = {}

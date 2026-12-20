@@ -1,6 +1,6 @@
 # v0.0.14 — Rediseño frontend y fiabilidad de la validación
 
-**Estado al 20-12-2026: v0.0.14 en desarrollo, rama `feature/assermetry-ux-v2`, HEAD `82ef4ff`.** Ocho commits adicionales respecto a `postTFM`, sin commits de esa base pendientes de incorporar. GUI, F01-C experimental, concurrencia LIGHT, captura de evaluación por orden y entrega Kafka persistente están versionados. Pendiente la aceptación integrada y promoción.
+**Estado al 20-12-2026: v0.0.14 en desarrollo, rama `feature/assermetry-ux-v2`, HEAD `06c66a4`.** Nueve commits adicionales respecto a `postTFM`, sin commits de esa base pendientes de incorporar. GUI, F01-C experimental, concurrencia LIGHT, captura de evaluación por orden, entrega Kafka persistente y descarte parcial de aserciones están versionados. El fix de Source Router descrito abajo permanece en el árbol local. Pendiente la aceptación integrada y promoción.
 
 **Decisión de alcance:** las seis primeras observaciones de la auditoría técnica del 20-12 son prioritarias; las restantes son opcionales. Sólo bloquean la release los criterios que afecten al funcionamiento, seguridad o despliegue del producto en el perfil prod. Los pendientes exclusivos de desa, evaluación y experimentación tienen su propio cierre y pueden continuar tras la promoción. Se mantienen los límites de acceso de [v0.0.13d](releases.md#v0013d--integraciones-oauth-y-cuotas-idempotentes) y las puertas de [backlog.md](backlog.md) para sus hitos respectivos.
 
@@ -14,18 +14,18 @@ Fuente del alcance: [v0.0.14 — Rediseño frontend](next_releases.md#v0014--red
 
 ## Base Git y commits incluidos
 
-Referencias Git comprobadas en el checkout el 20-12. El seguimiento local `origin/feature/assermetry-ux-v2` coincide con HEAD; la auditoría aportada también registra ese SHA remoto. Ambas `main` conservan la fotografía del 19-12, sin nueva consulta remota.
+Referencias Git comprobadas en el checkout el 20-12. El seguimiento local `origin/feature/assermetry-ux-v2` coincide con HEAD; no se ha consultado de nuevo el remoto en esta revisión. Ambas `main` conservan la fotografía del 19-12, sin nueva consulta remota.
 
 | Referencia | SHA |
 | --- | --- |
-| Rama actual `feature/assermetry-ux-v2` (HEAD local) | `82ef4ffe6076d0a06e74eea94869bfc3d9cd8dd6` |
-| Seguimiento local `origin/feature/assermetry-ux-v2` | `82ef4ffe6076d0a06e74eea94869bfc3d9cd8dd6` |
+| Rama actual `feature/assermetry-ux-v2` (HEAD local) | `06c66a446fa4767b39eedf12200d281243b6041d` |
+| Seguimiento local `origin/feature/assermetry-ux-v2` | `06c66a446fa4767b39eedf12200d281243b6041d` |
 | GitHub `main` (fotografía anterior, no revalidada) | `f0005abe3fadd6ffa04c3788fdfd76fa5c1b38a4` |
 | GitLab `main` (fotografía anterior, no revalidada) | `ca3e754aa2633d9adec4134d671f90d93729dabb` |
 | Base común con ambas `main` (v0.0.13d) | `3992841355ae0732b257597bae82c6f08e83f69a` |
 | Punto de partida de la rama UX (`postTFM`) | `31d94dbb9623932a37e3da32a410b07ec13613db` |
 
-**Nueve commits desde la base común indicada, ocho desde `postTFM`.**
+**Diez commits desde la base común indicada, nueve desde `postTFM`.**
 
 | Commit | Fecha | Contenido verificado |
 | --- | --- | --- |
@@ -38,6 +38,7 @@ Referencias Git comprobadas en el checkout el 20-12. El seguimiento local `origi
 | `73f3d0c` — verison reshaped, changed paralelism to validators to 5 and changed generation assertion model to MoE | 19-12 | Ficha v0.0.14, motor y configuración experimental F01-C, benchmark versionado, y límite LIGHT de cinco tareas por worker en los overlays local y productivo. |
 | `d440eb6` — two source router concurrent pods | 19-12 | Despliegue base de Source Router con dos réplicas; no incorpora coordinación single-flight ni limita el trabajo interno por réplica. |
 | `82ef4ff` — evaluation policies, durable Kafka delivery and replay | 20-12 | Captura por orden, proyección y artefactos privados, publicación acotada, diarios SQLite, PVC de runtime, diagnósticos LIGHT/BLOCKCHAIN, pruebas y skills. PVC de evaluación y overlays kind. Restablece Source Router a una réplica. |
+| `06c66a4` — exception recovery algorithm | 20-12 | Reintentos Kafka acotados, respuesta terminal persistente, validación y descarte individual de aserciones, propagación del fallo de generación, métricas funcionales y cierre de orden con errores; incluye pruebas y diseños. No contiene el fix de Source Router de esta ficha. |
 
 El árbol estaba limpio al iniciar la revisión. El perfil actual de Source Router es de una réplica, que sustituye las dos de `d440eb6`.
 
@@ -61,7 +62,7 @@ Hetzner/K3s es preproducción y usa los overlays denominados `prod`. En esta fic
 - Implementados los flujos de navegación y presentación, la revisión de aserciones, el historial y el detalle con Resumen, Workbench, Proceso y Auditoría, incluidas las vistas de evidencias, validaciones y consenso.
 - Seguimiento de órdenes, cierre automático, estados de error y tiempos en pantalla. El seguimiento actual usa los eventos disponibles de la API. El límite de 100 registros, la ausencia de identificador único de evento y el orden no garantizado permanecen como restricciones del contrato.
 - Mantenidos los contratos OIDC de `TrustNewsWeb`, rutas públicas `/gui/`, `/backend`, `/auth`, permisos, separación de organizaciones y semántica LIGHT/BLOCKCHAIN. Las [restricciones Cloudflare de UX 2.0](security/cloudflare-ux2-constraints.md) son invariantes del candidato. Se mantiene la comprobación de integridad exclusivamente para órdenes BLOCKCHAIN.
-- La [bitácora UX](../working.md) registra 81 pruebas unitarias frontend correctas y comprobaciones de navegador con datos sintéticos al cierre del avance 25. En la revisión local del 19-12 se repitieron 14/14 archivos de pruebas unitarias y se validó la configuración de dos casos E2E; esta validación no ejecuta órdenes. La evidencia visual previa incluye ES/EN, claro/oscuro, teclado, foco y anchuras de 320 y 390 píxeles. Queda aceptación integral con servicios reales y datos históricos, incluidos los flujos de revisión, evidencia, auditoría y administración.
+- La evidencia histórica UX incluía 81 pruebas unitarias frontend correctas y comprobaciones de navegador con datos sintéticos al cierre del avance 25. En la revisión local del 19-12 se repitieron 14/14 archivos de pruebas unitarias y se validó la configuración de dos casos E2E; esta validación no ejecuta órdenes. La evidencia visual previa incluye ES/EN, claro/oscuro, teclado, foco y anchuras de 320 y 390 píxeles. La [bitácora actual](../working.md) concentra el estado de v0.0.14. Queda aceptación integral con servicios reales y datos históricos, incluidos los flujos de revisión, evidencia, auditoría y administración.
 
 ## Optimización de Generate Assertions incorporada al trabajo de v0.0.14
 
@@ -130,6 +131,10 @@ Los identificadores corresponden a la auditoría. Las seis primeras observacione
 - [ ] Reproducir el incidente de `9f2c8c6e-c338-479b-9a1a-7a2d1fe56f46`, aserción 3, worker 2 (EXT_OFFICIAL_FIRST): búsqueda 1,48 s, HTTP 200 tras 7,48 s, sin respuesta de validación y abandono del grupo Kafka a los 300 s. Localizar bloqueo mediante tiempos de lectura, procesamiento y envío.
 - [ ] Integrar los timeouts de Source Router de 180 s (validaciones de 200,7 s y 196,0 s en las otras dos órdenes) en el mismo presupuesto y preservar la semántica de reintento de `SOURCE_ROUTER_FAILED`. Relacionado con ISSUE-025 y ISSUE-027 del [backlog](backlog.md).
 
+**Incidente adicional en kind, 20-12:** la orden LIGHT `fb1c4e2c-4d49-484b-a533-d39932db0109` cerró a las 18:00:04 UTC como `VALIDATED_WITH_ERRORS`, con 18/18 respuestas: 17 `COMPLETED` y una `ERROR`. En la aserción 1, worker 3 (LOCAL), Source Router completó dos búsquedas Exa para la ruta `HEALTH_PUBLIC_HEALTH|RESEARCH_PUBLICATION|COUNTRY:US`, pero no registró fin de clasificación ni respuesta. El cliente agotó `SOURCE_ROUTER_TIMEOUT_SECONDS=180` y publicó `SOURCE_ROUTER_FAILED: The read operation timed out`; la ruta no estaba persistida a las 18:07 UTC. El pod no se reinició. La espera queda acotada a la clasificación, sin evidencia para atribuirla con certeza a una operación concreta de OpenRouter. `LLM_TIMEOUT=60` limita operaciones de transporte, no la resolución completa. La excepción `SourceRouterRequestError` envuelve el timeout y provoca `retryable=false` en el error de validación.
+
+**Corrección local implementada, pendiente de aceptación integrada (prod y desa; prioridad 4):** Router limita la resolución completa a `SOURCE_ROUTER_REQUEST_BUDGET_SECONDS=120` y la clasificación a `SOURCE_ROUTER_CLASSIFICATION_BUDGET_SECONDS=90`; el cliente espera 135 s. El clasificador conserva candidatos ya validados cuando vence su presupuesto y reintenta una vez un timeout de transporte dentro del mismo plazo. Se reutilizan perfiles previos compatibles y la respuesta se marca degradada; no se aceptan dominios sin clasificación y elegibilidad. Si no quedan fuentes seguras por fallo técnico, sólo esa validación termina en `ERROR`, distinguiendo `CLASSIFICATION_FAILED`/`CLASSIFICATION_TIMEOUT` de `NO_ELIGIBLE_SOURCES` y `NO_DISCOVERY_CANDIDATES`. El timeout envuelto se identifica como reintentable, las respuestas mal formadas se atribuyen a Router y se registran tiempo y resultado por intento sin prompts ni respuestas. El límite global devuelve HTTP 504 tipado si se agota antes de obtener una ruta. Verificación local: 95 pruebas focalizadas correctas; dos pruebas HTTP preexistentes bloqueadas por el sandbox quedaron excluidas. Falta aceptación en kind y en el candidato prod. No se relanzó ni alteró la orden.
+
 ### 5. Contrato FULL y equivalencia funcional (P0-05)
 
 - [ ] **Desa, prioritario y no bloqueante para prod.** Completar exportación e hidratación de generación. News Handler persiste `generation_evaluation_capture`, pero la exportación sólo hidrata validaciones y el visor espera `generation_evaluation_trace`. Completar almacenamiento compartido, recuperación verificable de manifiestos y pruebas del visor, campañas y retención FULL. Distinguir NOT_CAPTURED, TRUNCATED y COMPLETE.
@@ -169,7 +174,7 @@ La optimización de latencia se conserva como mejora guiada por medidas. En kind
 
 ## Pruebas y evidencia disponible
 
-La [bitácora](../working.md) registra 200 pruebas API/evaluación correctas, 71 focalizadas de política/documento/orquestación según la revisión previa y 14/14 archivos unitarios de frontend aprobados. Son ejecuciones históricas que pueden solaparse. Dos pruebas HTTP de Source Router y una del visor quedaron bloqueadas en el sandbox. La configuración E2E de dos casos se validó sin publicar órdenes.
+La [bitácora actual](../working.md) distingue verificaciones locales, observación en kind y aceptación pendiente. La revisión previa registró 200 pruebas API/evaluación correctas, 71 focalizadas de política/documento/orquestación y 14/14 archivos unitarios de frontend; son ejecuciones históricas que pueden solaparse. Dos pruebas HTTP de Source Router y una del visor quedaron bloqueadas en el sandbox. La configuración E2E de dos casos se validó sin publicar órdenes.
 
 | Tipo | Objetivo | Entorno de aceptación |
 | --- | --- | --- |

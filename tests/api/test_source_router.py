@@ -4,7 +4,8 @@ from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
-from common.llm import LLMResponseError
+import httpx
+from common.llm import LLMProviderError, LLMResponseError
 
 
 models = importlib.import_module("source-router.app.models")
@@ -247,6 +248,61 @@ async def test_classifier_preserves_valid_domain_when_other_jurisdiction_fails(m
     assert '"domain": "idescat.cat"' in calls[0].prompt
     assert '"domain": "idescat.cat"' not in calls[1].prompt
     assert '"domain": "bad.example"' in calls[1].prompt
+
+
+@pytest.mark.asyncio
+async def test_classifier_timeout_preserves_valid_candidates(monkeypatch):
+    valid = classified().model_dump(mode="json")
+    calls = 0
+
+    async def complete(*args):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return SimpleNamespace(content=json.dumps({"classifications": [valid]}))
+        raise TimeoutError("provider stalled")
+
+    monkeypatch.setattr(classifier, "acomplete", complete)
+    result = await classifier.classify_candidates(
+        signatures.build_route_signature(request()), request(),
+        [models.CandidateSource(domain=d, url=f"https://{d}/") for d in ("idescat.cat", "missing.example")], settings(),
+    )
+    assert [item.domain for item in result] == ["idescat.cat"]
+    assert result.failed_domains == ["missing.example"]
+    assert result.timed_out is True
+
+
+@pytest.mark.asyncio
+async def test_classifier_timeout_without_valid_candidates_is_typed(monkeypatch):
+    async def timeout(*args):
+        raise TimeoutError("provider stalled")
+
+    monkeypatch.setattr(classifier, "acomplete", timeout)
+    with pytest.raises(classifier.ClassificationTimeoutError):
+        await classifier.classify_candidates(
+            signatures.build_route_signature(request()), request(),
+            [models.CandidateSource(domain="idescat.cat", url="https://idescat.cat/")], settings(),
+        )
+
+
+@pytest.mark.asyncio
+async def test_classifier_retries_provider_read_timeout_within_budget(monkeypatch):
+    calls = 0
+
+    async def complete(*args):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise LLMProviderError("openrouter", "read timeout") from httpx.ReadTimeout("read timeout")
+        return SimpleNamespace(content=json.dumps({"classifications": [classified().model_dump(mode="json")]}))
+
+    monkeypatch.setattr(classifier, "acomplete", complete)
+    result = await classifier.classify_candidates(
+        signatures.build_route_signature(request()), request(),
+        [models.CandidateSource(domain="idescat.cat", url="https://idescat.cat/")], settings(),
+    )
+    assert calls == 2
+    assert [item.domain for item in result] == ["idescat.cat"]
 
 
 def test_jurisdiction_repairs_only_redundant_codes_without_broadening_coverage():
@@ -679,6 +735,27 @@ async def test_missing_route_degrades_when_classification_fails(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_missing_route_marks_classification_timeout_without_inventing_sources(monkeypatch):
+    repo = MemoryRepository()
+    router = service_module.SourceRouterService(repo, settings())
+
+    async def search(*args, **kwargs):
+        return {"results": [{"url": "https://idescat.cat/data"}]}
+
+    async def timeout(*args, **kwargs):
+        raise classifier.ClassificationTimeoutError("openrouter")
+
+    monkeypatch.setattr(service_module, "search_with_provider", search)
+    monkeypatch.setattr(service_module, "classify_candidates", timeout)
+    result = await router.resolve(request())
+    assert result.sources == []
+    assert result.degraded is True
+    assert result.diagnostic_code == "CLASSIFICATION_TIMEOUT"
+    assert result.diagnostics.classification_error_code == "CLASSIFICATION_TIMEOUT"
+    assert repo.saved_routes == []
+
+
+@pytest.mark.asyncio
 async def test_classification_failure_uses_only_recent_compatible_discovered_profiles(monkeypatch):
     sources = [classified(), classified("old.example"), classified("wrong-country.example", {"scope": "COUNTRY", "country_code": "NZ"}),
                classified("wrong-topic.example"), classified("wrong-kind.example"), classified("media.example"), classified("undiscovered.example")]
@@ -732,6 +809,27 @@ async def test_partial_classification_preserves_rejection_diagnostics_and_short_
         "domain": "wrong.example", "reasons": ["JURISDICTION_MISMATCH"]}
     assert result.diagnostics.failed_domains == ["bad.example"]
     assert repo.route.refresh_after - repo.route.updated_at == timedelta(seconds=300)
+
+
+@pytest.mark.asyncio
+async def test_classification_timeout_keeps_only_eligible_partial_sources(monkeypatch):
+    repo = MemoryRepository()
+    router = service_module.SourceRouterService(repo, settings())
+
+    async def search(*args, **kwargs):
+        return {"results": [{"url": "https://idescat.cat/data"}, {"url": "https://missing.example/data"}]}
+
+    async def classify(*args, **kwargs):
+        return classifier.ClassificationResults([classified()], {"missing.example"}, timed_out=True)
+
+    monkeypatch.setattr(service_module, "search_with_provider", search)
+    monkeypatch.setattr(service_module, "classify_candidates", classify)
+    result = await router.resolve(request())
+    assert [item.domain for item in result.sources] == ["idescat.cat"]
+    assert result.degraded is True
+    assert result.diagnostic_code == "CLASSIFICATION_PARTIAL"
+    assert result.diagnostics.classification_error_code == "CLASSIFICATION_TIMEOUT"
+    assert result.diagnostics.failed_domains == ["missing.example"]
 
 
 @pytest.mark.asyncio
@@ -825,6 +923,23 @@ async def test_cold_header_is_gated_and_forwarded_by_http_route(monkeypatch):
         response = await client.post("/routes/resolve", json=payload, headers={"X-Evaluation-Run-ID": "invalid"})
         assert response.status_code == 400
         assert service.resolve.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_route_request_budget_returns_typed_timeout_without_waiting_for_provider(monkeypatch):
+    import asyncio
+    from fastapi import HTTPException
+
+    async def stalled(*args, **kwargs):
+        await asyncio.sleep(10)
+
+    monkeypatch.setattr(routes_module, "evaluation_context", lambda request: (False, None))
+    monkeypatch.setenv("SOURCE_ROUTER_REQUEST_BUDGET_SECONDS", "1")
+    service = SimpleNamespace(resolve=stalled)
+    with pytest.raises(HTTPException) as captured:
+        await routes_module.resolve_route(request(), source_router=service, request=None)
+    assert captured.value.status_code == 504
+    assert captured.value.detail["code"] == "SOURCE_ROUTER_TIMEOUT"
 
 @pytest.mark.asyncio
 async def test_evaluation_trace_records_discovery_decisions_rejections_and_score_terms(monkeypatch):

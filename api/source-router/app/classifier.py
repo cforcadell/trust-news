@@ -1,5 +1,9 @@
+import asyncio
 import json
 import logging
+import os
+
+import httpx
 
 from pydantic import ValidationError
 
@@ -18,10 +22,18 @@ logger = logging.getLogger(__name__)
 class ClassificationResults(list):
     """Valid classifications plus unresolved domains for retries and auditing."""
 
-    def __init__(self, values, failed_domains, usage=None):
+    def __init__(self, values, failed_domains, usage=None, *, timed_out=False):
         super().__init__(values)
         self.failed_domains = sorted(failed_domains)
         self.usage = usage or []
+        self.timed_out = timed_out
+
+
+class ClassificationTimeoutError(LLMProviderError):
+    """The route classification budget expired without a usable result."""
+
+    def __init__(self, provider: str):
+        super().__init__(provider, "Source classification time budget exhausted")
 
 
 def normalize_classification(row):
@@ -110,9 +122,18 @@ async def classify_candidates(
     accepted: dict[str, SourceClassification] = {}
     usage = []
     key = route_key(signature)
+    budget = max(1.0, float(os.getenv("SOURCE_ROUTER_CLASSIFICATION_BUDGET_SECONDS", "90")))
+    deadline = asyncio.get_running_loop().time() + budget
+    timed_out = False
     for attempt in range(CLASSIFICATION_MAX_ATTEMPTS):
+        remaining = deadline - asyncio.get_running_loop().time()
+        if remaining <= 0:
+            timed_out = True
+            break
+        started = asyncio.get_running_loop().time()
         try:
-            response = await acomplete(
+            logger.info("Classification attempt started route_key=%s attempt=%s candidates=%s", key, attempt + 1, len(allowed - accepted.keys()))
+            response = await asyncio.wait_for(acomplete(
                 settings.llm_provider,
                 LLMRequest(
                     prompt=prompt,
@@ -123,10 +144,23 @@ async def classify_candidates(
                     # The provider still receives the complete strict schema.
                     strict_response_validation=False,
                 ),
-            )
+            ), timeout=remaining)
+            logger.info("Classification attempt finished route_key=%s attempt=%s seconds=%.3f", key, attempt + 1, asyncio.get_running_loop().time() - started)
             reported_usage = getattr(response, "usage", None)
             usage.append(reported_usage.model_dump(mode="json") if reported_usage else {})
-        except (LLMProviderError, LLMResponseError):
+        except TimeoutError:
+            timed_out = True
+            logger.warning("Classification attempt timed out route_key=%s attempt=%s seconds=%.3f", key, attempt + 1, asyncio.get_running_loop().time() - started)
+            break
+        except (LLMProviderError, LLMResponseError) as exc:
+            if isinstance(getattr(exc, "__cause__", None), httpx.TimeoutException):
+                logger.warning("Classification provider timed out route_key=%s attempt=%s seconds=%.3f", key, attempt + 1, asyncio.get_running_loop().time() - started)
+                if accepted:
+                    timed_out = True
+                    break
+                if attempt + 1 < CLASSIFICATION_MAX_ATTEMPTS and asyncio.get_running_loop().time() < deadline:
+                    continue
+                raise ClassificationTimeoutError(settings.llm_provider) from exc
             if not accepted:
                 raise
             logger.warning("Classification retry failed route_key=%s; retaining valid domains=%s", key, sorted(accepted), exc_info=True)
@@ -178,7 +212,9 @@ async def classify_candidates(
     missing = allowed - accepted.keys()
     logger.info("Classification finished route_key=%s accepted=%s failed=%s", key, sorted(accepted), sorted(missing))
     if not accepted:
+        if timed_out:
+            raise ClassificationTimeoutError(settings.llm_provider)
         raise LLMResponseError(
             f"Source classification failed for domains: {', '.join(sorted(missing))}"
         )
-    return ClassificationResults(accepted.values(), missing, usage)
+    return ClassificationResults(accepted.values(), missing, usage, timed_out=timed_out)

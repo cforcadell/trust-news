@@ -7,8 +7,6 @@ spec:
   strategy:
     type: Recreate
   replicas: 0
-  strategy:
-    type: Recreate
   selector:
     matchLabels:
       app: news-chain

@@ -6,14 +6,7 @@ import subprocess
 import sys
 
 import yaml
-
-
-def render(overlay):
-    result = subprocess.run(
-        ["kubectl", "kustomize", "--load-restrictor", "LoadRestrictionsNone", overlay],
-        check=True, capture_output=True, text=True,
-    )
-    return list(yaml.safe_load_all(result.stdout))
+from kustomize_resources import render
 
 
 def check(runtime_overlay, consumer_overlays, *, configmap, key, value):

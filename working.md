@@ -1,6 +1,6 @@
 # v0.0.14 — estado de trabajo
 
-Actualizado: 2026-12-20 (Europe/Paris). Rama `feature/assermetry-ux-v2`, HEAD `f73314d34ce01bda86dfc03edf56c6a2798b67dd`. Esta bitácora sustituye el seguimiento detallado de la implementación UX anterior y se limita a la versión vigente. La ficha de alcance, prioridades y separación prod/desa está en [docs/version.md](docs/version.md).
+Actualizado: 2026-12-20 (Europe/Paris). Rama `feature/assermetry-ux-v2`, HEAD de partida para este cambio `3f25487`. Esta bitácora sustituye el seguimiento detallado de la implementación UX anterior y se limita a la versión vigente. La ficha de alcance, prioridades y separación prod/desa está en [docs/version.md](docs/version.md).
 
 ## Decisiones de alcance
 
@@ -18,6 +18,7 @@ Actualizado: 2026-12-20 (Europe/Paris). Rama `feature/assermetry-ux-v2`, HEAD `f
 - El fix de Source Router está versionado en `f73314d`. El despliegue efectivo y la cobertura de aceptación por entorno no se han verificado en este análisis.
 - El propietario confirma «pruebas E2E OK» en esta conversación. Faltan entorno, órdenes/campaña, escenarios y SHA servido para asociarlas a los criterios prod concretos; su confirmación se conserva separada de la verificación independiente.
 - Verificación del fix de Router y validador: 95 pruebas focalizadas correctas; dos pruebas HTTP preexistentes no ejecutadas porque se bloquean al abrir el servidor de pruebas en este sandbox. Los overlays local y prod de Router y worker 3 contienen los nuevos límites al renderizar Kustomize.
+- Topología de diarios: `check-runtime-topology.py` comprueba overlays y recursos efectivos con un solo motor. CI valida el render, captura identidad de PVC antes del despliegue y verifica réplica, estrategia, pod listo, PVC privado `Bound`, capacidad y continuidad del PVC/volumen después. Con Blockchain OFF se comprueban cinco consumidores; con ON se añade News Chain. La clave `strategy` duplicada se corrigió. Verificación local: dos pruebas del comprobador y renders de ambos modos correctos; falta ejecutar CI y verificar el candidato real.
 
 ## Corrección local de Source Router — pendiente de aceptación
 

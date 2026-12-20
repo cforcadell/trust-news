@@ -150,7 +150,8 @@ El incidente de `9f2c8c6e-c338-479b-9a1a-7a2d1fe56f46` (aserción 3, worker 2, s
 
 ### 6. Topología de ejecución y SQLite (P1-01)
 
-- [ ] **Prod y desa.** Confirmar una réplica por consumidor con diario privado, identidad estable, PVC adecuado y comportamiento durante actualización/reinicio. Capacidad actual de cinco validaciones LIGHT por worker y Source Router con una réplica. Validar manifiestos base/prod, incluida la clave `strategy` duplicada en [news-chain](../k8s/apis/news-chain/deployment.yaml), y compatibilidad de volúmenes con la topología efectiva.
+- [x] **Implementación local, perfil prod.** Un comprobador común renderiza los overlays de los consumidores con diario SQLite y exige una réplica, `Recreate`, un PVC privado por consumidor, montaje escribible y capacidad solicitada. El preflight de CI lo ejecuta y guarda la identidad de los PVC existentes. Tras el rollout, CI verifica Deployments, pods listos, PVC `Bound`, capacidad y conservación del mismo PVC y volumen; News Chain entra sólo con `BLOCKCHAIN_ENABLED=ON`. Se eliminó la clave `strategy` duplicada en [news-chain](../k8s/apis/news-chain/deployment.yaml).
+- [ ] **Aceptación prod.** Ejecutar el preflight y el despliegue del candidato para acreditar la topología efectiva y la continuidad del PVC durante su actualización. No se ha ejecutado un reinicio forzado ni una prueba de replay con broker real; esta última es mejora no obligatoria. Capacidad actual de cinco validaciones LIGHT por worker y Source Router con una réplica.
 - [ ] **Opcional, evolución de capacidad.** Diseñar coordinación y recuperación con múltiples réplicas del mismo consumidor antes de habilitarlas. Un PVC compartido no garantiza coordinación entre procesos. El escalado puede quedar para una versión posterior mientras se valide la topología vigente.
 
 ## Mejoras opcionales

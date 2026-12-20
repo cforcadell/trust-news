@@ -15,7 +15,7 @@ Este documento contiene los hitos posteriores a [v0.0.13d](releases.md#v0013d--i
 
 ## v0.0.14 — Rediseño frontend
 
-**En desarrollo.** Rediseñar de forma transversal la GUI existente: navegación, jerarquía visual, formularios, estados de orden, revisión de aserciones, evidencias y resultados. Conservar acciones, rutas, permisos, datos de auditoría y flujos OIDC; unificar componentes y patrones compartidos para escritorio y móvil. Incluir accesibilidad, teclado, foco, ES/EN y las incidencias [009, 010 y 020](issues.md). Validar los recorridos LIGHT y SMART con pruebas de navegador y sin ampliar el acceso autónomo. La [ficha vigente de v0.0.14](version.md) recoge además los commits pendientes de promoción, la optimización experimental de Generate Assertions y los bloqueos de validación detectados en kind. Las puertas técnicas y operativas pendientes siguen en [backlog.md](backlog.md).
+**En desarrollo.** Rediseñar de forma transversal la GUI existente: navegación, jerarquía visual, formularios, estados de orden, revisión de aserciones, evidencias y resultados. Conservar acciones, rutas, permisos, datos de auditoría y flujos OIDC; unificar componentes y patrones compartidos para escritorio y móvil. Incluir accesibilidad, teclado, foco, ES/EN y las incidencias [009, 010 y 020](issues.md). Validar los recorridos LIGHT y SMART con pruebas de navegador y sin ampliar el acceso autónomo. La [ficha vigente de v0.0.14](version.md) distingue los commits locales de la GUI, F01-C y capacidad configurada de Source Router/validadores, los cambios sin commit de evaluación/Kafka y la aceptación todavía pendiente en entornos reales. Las puertas técnicas y operativas posteriores siguen en [backlog.md](backlog.md).
 
 ## v0.0.15 - Beta closed by invitation
 

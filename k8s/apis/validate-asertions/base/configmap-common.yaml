@@ -11,7 +11,6 @@ data:
   
 
   VALIDATOR_TYPE: "1"
-  EVALUATION_CAPTURE_PIPELINE: "true"
   EVIDENCE_SEARCH_URL: "http://evidence-search.apis.svc.cluster.local:8074"
   EVIDENCE_SEARCH_TIMEOUT_SECONDS: "90"
   # A transient dependency failure gets one extra attempt, but both attempts
@@ -94,6 +93,7 @@ data:
   # Kafka (Namespace infra)
   KAFKA_BOOTSTRAP: "kafka.infra.svc.cluster.local:9092"
   KAFKA_MAX_MESSAGE_BYTES: "4194304"
+  TOPIC_REQUESTS_VALIDATE: "fake_news_requests_validate"
   TOPIC_RESPONSES: "fake_news_responses"
   TOPIC_LIGHT_VALIDATION_REQUESTS: "fake_news_requests_light_validation"
 

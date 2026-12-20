@@ -8,7 +8,8 @@ import time
 from typing import Optional
 
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException
-from aiokafka import AIOKafkaConsumer, AIOKafkaProducer
+from aiokafka import AIOKafkaConsumer
+from common.utils.kafka_delivery import BoundedKafkaProducer as AIOKafkaProducer, consumer_size_kwargs
 from dotenv import load_dotenv
 from pydantic import ValidationError
 
@@ -130,6 +131,7 @@ async def consume_and_process():
         bootstrap_servers=KAFKA_BOOTSTRAP,
         group_id="ipfs-agent-group",
         auto_offset_reset="earliest",
+        **consumer_size_kwargs(),
         **kafka_security_kwargs(),
     )
     producer = AIOKafkaProducer(bootstrap_servers=KAFKA_BOOTSTRAP, **kafka_security_kwargs())
@@ -186,6 +188,7 @@ async def consume_and_process():
 
                 # 4. Publicar CID en Kafka usando el modelo de respuesta
                 response_model = IpfsUploadedResponse(
+                    evaluation=request_model.evaluation,
                     action="ipfs_uploaded",
                     order_id=order_id,
                     payload={"cid": cid}

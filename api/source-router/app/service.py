@@ -281,6 +281,7 @@ class SourceRouterService:
             )
 
         initial_state = "STALE" if previous else "MISSING"
+        execution_metrics = {"provider": self.llm_provider, "model": self.llm_model, "usage": []}
         try:
             primary_search_type = search_plan["primary_mode"]
             fallback_search_type = search_plan["fallback_mode"]
@@ -295,6 +296,7 @@ class SourceRouterService:
             try:
                 classified = await classify_candidates(signature, request, candidates, self.classifier_settings())
                 diagnostics.failed_domains = list(getattr(classified, "failed_domains", []))
+                execution_metrics["usage"].extend(getattr(classified, "usage", []))
                 if evaluation_trace is not None and candidates:
                     evaluation_trace["classification_usage"] = getattr(classified, "usage", [])
             except (LLMProviderError, LLMResponseError):
@@ -315,6 +317,7 @@ class SourceRouterService:
                             signature, request, new_candidates, self.classifier_settings())
                         candidates.extend(new_candidates)
                         classified.extend(auto_classified)
+                        execution_metrics["usage"].extend(getattr(auto_classified, "usage", []))
                         diagnostics.failed_domains.extend(getattr(auto_classified, "failed_domains", []))
                         if evaluation_trace is not None:
                             evaluation_trace.setdefault("classification_usage", []).extend(
@@ -383,12 +386,12 @@ class SourceRouterService:
                 if previous:
                     if evaluation_trace is not None:
                         evaluation_trace["diagnostics_origin"] = "current_resolution"
-                    return ResolveRouteResponse(
+                    return ResolveRouteResponse(execution_metrics=execution_metrics,
                         route_key=key, route_state="STALE", sources=await self._rank_route(previous, request, evaluation_trace),
                         router_version=previous.router_version, stale_route_used=True,
                         degraded=True, diagnostic_code=diagnostic_code, diagnostics=diagnostics,
                     )
-                return ResolveRouteResponse(
+                return ResolveRouteResponse(execution_metrics=execution_metrics,
                     route_key=key, route_state="MISSING", sources=[], router_version=self.settings.router_version,
                     degraded=bool(diagnostics.failed_domains), diagnostic_code=diagnostic_code, diagnostics=diagnostics,
                 )
@@ -418,7 +421,7 @@ class SourceRouterService:
                 diagnostics=diagnostics,
             )
             await self.repository.save(route)
-            return ResolveRouteResponse(
+            return ResolveRouteResponse(execution_metrics=execution_metrics,
                 route_key=key,
                 route_state=initial_state,
                 sources=await self._rank_route(route, request, evaluation_trace),
@@ -434,7 +437,7 @@ class SourceRouterService:
                 if evaluation_trace is not None:
                     evaluation_trace["diagnostics_origin"] = "stored_route"
                 logger.warning("Route refresh failed route_key=%s; reusing stale route", key, exc_info=True)
-                return ResolveRouteResponse(
+                return ResolveRouteResponse(execution_metrics=execution_metrics,
                     route_key=key,
                     route_state="STALE",
                     sources=await self._rank_route(previous, request, evaluation_trace),

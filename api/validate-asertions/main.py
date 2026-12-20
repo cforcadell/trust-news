@@ -1,3 +1,8 @@
+from common.models.evaluation import EvaluationLevel, evaluation_policy
+from common.utils.evaluation_context import evaluation_headers
+from common.utils.evaluation_projection import project_evaluation, project_message
+from common.utils.evaluation_artifacts import canonical_bytes
+from common.utils.kafka_delivery import BoundedKafkaProducer, consumer_size_kwargs, prepare_message, runtime_journal, consume_durable
 import os
 import json
 import uuid
@@ -23,7 +28,7 @@ from abc import ABC, abstractmethod
 from common.utils.blockchain import send_signed_tx, wait_for_receipt_blocking, send_and_wait, receipt_succeeded, require_successful_receipt
 from common.utils.hash_utils import hash_text_to_multihash, multihash_to_base58,multihash_to_base58_dict, uuid_to_uint256,safe_multihash_to_tuple,cid_to_multihash_tuple
 from common.models.veredicto import Veredicto, Validacion
-from common.models.async_models import VerifyInputModel, ValidatorAPIResponse, RAGValidatorAPIResponse,ValidatorRegistrationInput,Multihash, ValidatorConfig, ValidatorType, ValidatorStatus, LightValidationRequest, LightValidationResponse, ValidationCompletedResponse, ValidationMode, ValidationErrorDetails, ValidationExecutionStatus, ValidatorConfigEvent, ValidatorConfigEventPayload, EvidenceSearchStrategy, evidence_search_strategy_supported
+from common.models.async_models import VerifyInputModel, ValidatorAPIResponse, RAGValidatorAPIResponse,ValidatorRegistrationInput,Multihash, ValidatorConfig, ValidatorType, ValidatorStatus, LightValidationRequest, LightValidationResponse, RequestValidationRequest, ValidationCompletedResponse, ValidationMode, ValidationErrorDetails, ValidationExecutionStatus, ValidatorConfigEvent, ValidatorConfigEventPayload, EvidenceSearchStrategy, evidence_search_strategy_supported
 from common.models.protocol_models import (
     AssertionsDocumentV2,
     AssertionValidationPayloadV2,
@@ -46,7 +51,8 @@ from common.utils.evidence import evaluate_evidence_grounding
 from common.utils.evidence_bundle import evidence_bundle_hash, evidence_bundle_hash_v2
 from common.utils.validation_prompt import DEFAULT_RAG_PROMPT, format_evidences_for_prompt
 from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
-from aiokafka import AIOKafkaConsumer, AIOKafkaProducer
+from aiokafka import AIOKafkaConsumer
+AIOKafkaProducer = BoundedKafkaProducer
 
 
 # =========================================================
@@ -401,7 +407,7 @@ def no_citable_evidence_result(payload_v2: AssertionValidationPayloadV2) -> tupl
             "issues": [issue],
         },
     }
-    if evaluation_headers_for_payload(payload_v2):
+    if capture_evaluation_for_payload(payload_v2):
         extras["evaluation_citation_trace"] = {"claims": [], "issues": [issue]}
     return (
         Validacion.UNKNOWN,
@@ -432,7 +438,7 @@ def router_no_source_result(payload_v2: AssertionValidationPayloadV2) -> tuple[V
             "issues": [issue],
         },
     }
-    if evaluation_headers_for_payload(payload_v2):
+    if capture_evaluation_for_payload(payload_v2):
         extras["evaluation_citation_trace"] = {"claims": [], "issues": [issue]}
     return (
         Validacion.UNKNOWN,
@@ -598,7 +604,7 @@ def validate_payload_v2(payload_v2: AssertionValidationPayloadV2) -> tuple[Valid
     extras["sources_declared"] = declared_sources if uses_online_search() else []
     extras["evidence_used"] = grounding["evidence_used"]
     extras["evidence_validation"] = grounding["validation"]
-    if evaluation_headers_for_payload(payload_v2):
+    if capture_evaluation_for_payload(payload_v2):
         extras["evaluation_citation_trace"] = {
             "claims": evaluation_citation_claims(claimed_evidence, grounding["evidence_used"]),
             "issues": grounding["validation"].get("issues", []),
@@ -666,19 +672,18 @@ def source_route_payload(payload_v2: AssertionValidationPayloadV2) -> Dict[str, 
 
 
 def evaluation_headers_for_payload(payload_v2: AssertionValidationPayloadV2) -> Dict[str, str]:
-    if (getattr(payload_v2, "mode", None) != ValidationMode.LIGHT
-            or os.getenv("EVALUATION_CAPTURE_PIPELINE", "false").lower() != "true"):
+    policy = evaluation_policy(getattr(getattr(payload_v2, "correlation", None), "evaluation", None))
+    if policy.level == EvaluationLevel.OFF and policy.cache_mode == "WARM" and policy.run_id is None:
         return {}
+    headers = evaluation_headers(policy)
     order_id = getattr(getattr(payload_v2, "correlation", None), "order_id", None)
-    try:
-        if not order_id:
-            return {}
-        headers = {"X-Evaluation-Run-ID": str(uuid.UUID(str(order_id)))}
-        if os.getenv("EVALUATION_CAPTURE_COLD", "false").lower() == "true":
-            headers["X-Evaluation-Cache"] = "COLD"
-        return headers
-    except (TypeError, ValueError):
-        return {}
+    if order_id:
+        headers["X-Evaluation-Order-ID"] = str(order_id)
+    return headers
+
+
+def capture_evaluation_for_payload(payload_v2):
+    return evaluation_policy(getattr(getattr(payload_v2, "correlation", None), "evaluation", None)).level != EvaluationLevel.OFF
 
 
 def resolve_local_sources(payload_v2: AssertionValidationPayloadV2) -> tuple[List[Dict[str, Any]], Dict[str, Any]]:
@@ -820,14 +825,15 @@ def fetch_evidences_for_payload(payload_v2: AssertionValidationPayloadV2) -> tup
         except Exception:
             pass
         evidence_response = None
-        if isinstance(detail, dict) and isinstance(detail.get("provider_trace"), dict):
+        if isinstance(detail, dict) and (isinstance(detail.get("provider_trace"), dict) or detail.get("evaluation_capture")):
             evidence_response = {
                 "schema_version": "evidence-search-response-v2",
                 "assertion_id": str(getattr(payload_v2.assertion, "assertion_id", "")),
                 "search_policy": search_policy,
                 "evidences": [],
                 "cached": False,
-                "provider_trace": detail["provider_trace"],
+                "provider_trace": detail.get("provider_trace"),
+                "evaluation_capture": detail.get("evaluation_capture"),
             }
             if route_response is not None:
                 evidence_response["route"] = route_response
@@ -981,6 +987,14 @@ async def handle_light_validation_request(req: LightValidationRequest):
     if validator_id.lower() != ACCOUNT_ADDRESS.lower():
         return
 
+    journal = runtime_journal()
+    result_key = f"light:{payload.order_id}:{payload.idAssertion}:{validator_id.lower()}"
+    previous = journal.result(result_key)
+    if previous:
+        await light_producer.send_and_wait(TOPIC_RESPONSES, canonical_bytes(previous))
+        journal.db.close()
+        return
+
     logger.info(
         f"[LIGHT] Request received | order_id={payload.order_id} "
         f"assertion={payload.assertion_index} validator={ACCOUNT_ADDRESS} category={payload.categoryId}"
@@ -994,6 +1008,8 @@ async def handle_light_validation_request(req: LightValidationRequest):
     extras = {}
     evidence_response = None
     try:
+        if payload.assertion_validation_payload is not None and payload.assertion_validation_payload.correlation.evaluation != req.evaluation:
+            raise ValueError("EVALUATION_POLICY_MISMATCH")
         if payload.assertion_validation_payload is None:
             raise ValueError("Missing assertion-validation-payload-v2 in LIGHT request")
         verdict, description, extras, evidence_response = await asyncio.to_thread(
@@ -1026,6 +1042,7 @@ async def handle_light_validation_request(req: LightValidationRequest):
         )
 
     response = LightValidationResponse(
+        evaluation=req.evaluation,
         order_id=payload.order_id,
         payload={
             "order_id": payload.order_id,
@@ -1057,7 +1074,10 @@ async def handle_light_validation_request(req: LightValidationRequest):
             "error_details": error_details
         }
     )
-    await light_producer.send_and_wait(TOPIC_RESPONSES, response.model_dump_json().encode("utf-8"))
+    response_data = project_message(response.model_dump(mode="json"))
+    journal.save_result(result_key, response_data)
+    journal.db.close()
+    await light_producer.send_and_wait(TOPIC_RESPONSES, canonical_bytes(response_data))
     logger.info(
         f"[LIGHT] Response sent | order_id={payload.order_id} assertion={payload.assertion_index} "
         f"validator={ACCOUNT_ADDRESS} category={payload.categoryId} status={execution_status.value} "
@@ -1065,51 +1085,104 @@ async def handle_light_validation_request(req: LightValidationRequest):
     )
 
 
+async def handle_blockchain_validation_request(req):
+    payload = req.payload
+    if str(payload.idValidator).lower() != ACCOUNT_ADDRESS.lower() or not BLOCKCHAIN_ENABLED:
+        return
+    policy = req.evaluation
+    payload_v2 = payload.assertion_validation_payload
+    if payload_v2 is None or payload_v2.correlation.evaluation != policy:
+        await publish_blockchain_validation_error(payload.postId, payload.idAssertion,
+            ValueError("EVALUATION_POLICY_MISMATCH"), req=req)
+        return
+    journal = runtime_journal()
+    key = f"blockchain:{payload.postId}:{payload.idAssertion}:{ACCOUNT_ADDRESS.lower()}"
+    saved = journal.result(key)
+    if saved and saved.get("submitted"):
+        journal.db.close()
+        return
+    try:
+        if saved:
+            verdict, description, extras, evidence_response = (Validacion(saved["verdict"]), saved["description"],
+                saved["extras"], saved["evidence_response"])
+        else:
+            verdict, description, extras, evidence_response = await asyncio.to_thread(validate_payload_v2, payload_v2)
+            saved = {"verdict": int(verdict), "description": description, "extras": extras,
+                     "evidence_response": evidence_response}
+            # Persist the functional outcome and capture manifest, never bulk traces.
+            saved["evidence_response"] = project_evaluation(evidence_response, policy,
+                order_id=req.order_id, validation_id=key, stage="retrieval") if evidence_response else None
+            journal.save_result(key, saved)
+        intent_key = key + ":submission"
+        confirmed = journal.result(key + ":confirmed")
+        if confirmed:
+            return
+        intent = journal.result(intent_key)
+        if intent:
+            tx_hash = intent["tx_hash"]
+            try:
+                receipt = dict(w3.eth.get_transaction_receipt(tx_hash))
+            except Exception:
+                try:
+                    w3.eth.send_raw_transaction(bytes.fromhex(intent["raw_transaction"]))
+                except Exception:
+                    pass  # Already known, pending, or transport down; check receipt on retry.
+                raise RuntimeError("BLOCKCHAIN_CONFIRMATION_PENDING")
+        else:
+            tx_hash, receipt = await registrar_validacion_internal(int(payload.postId), payload_v2.assertion.assertion_index,
+                Veredicto(description, verdict), extras, saved["evidence_response"], evaluation=policy, order_id=req.order_id,
+                before_send=lambda tx_hash, raw: journal.save_result(intent_key,
+                    {"tx_hash": tx_hash, "raw_transaction": raw}))
+            if not receipt:
+                if journal.result(intent_key):
+                    raise RuntimeError("BLOCKCHAIN_CONFIRMATION_PENDING")
+                raise ValueError("BLOCKCHAIN_SUBMISSION_FAILED")
+        if receipt.get("status") != 1:
+            raise ValueError("BLOCKCHAIN_TRANSACTION_REVERTED")
+        journal.save_result(key + ":confirmed", {"tx_hash": str(tx_hash)})
+    except RuntimeError as exc:
+        if str(exc) == "BLOCKCHAIN_CONFIRMATION_PENDING":
+            raise
+        await publish_blockchain_validation_error(payload.postId, payload.idAssertion, exc, req=req)
+    except Exception as exc:
+        await publish_blockchain_validation_error(payload.postId, payload.idAssertion, exc, req=req)
+    finally:
+        journal.db.close()
+
+
 async def consume_light_validation_requests():
     global light_consumer, light_producer
-    max_in_flight = max(1, int(os.getenv("LIGHT_VALIDATION_MAX_IN_FLIGHT", "1")))
-    light_consumer = AIOKafkaConsumer(
-        TOPIC_LIGHT_VALIDATION_REQUESTS,
-        bootstrap_servers=KAFKA_BROKER,
-        group_id=f"validate-asertions-light-{ACCOUNT_ADDRESS.lower()}",
-        auto_offset_reset="earliest",
-        **kafka_security_kwargs()
-    )
-    light_producer = AIOKafkaProducer(
-        bootstrap_servers=KAFKA_BROKER,
-        max_request_size=KAFKA_MAX_MESSAGE_BYTES,
-        **kafka_security_kwargs()
-    )
-
+    topics = [TOPIC_LIGHT_VALIDATION_REQUESTS]
+    if BLOCKCHAIN_ENABLED:
+        topics.append(os.getenv("TOPIC_REQUESTS_VALIDATE", "fake_news_requests_validate"))
+    light_consumer = AIOKafkaConsumer(*topics, bootstrap_servers=KAFKA_BROKER,
+        group_id=f"validate-asertions-light-{ACCOUNT_ADDRESS.lower()}", auto_offset_reset="earliest",
+        enable_auto_commit=False, **consumer_size_kwargs(), **kafka_security_kwargs())
+    light_producer = AIOKafkaProducer(bootstrap_servers=KAFKA_BROKER, **kafka_security_kwargs())
     await light_consumer.start()
     await light_producer.start()
-    logger.info(f"[LIGHT] Kafka consumer subscribed to {TOPIC_LIGHT_VALIDATION_REQUESTS} as {ACCOUNT_ADDRESS}")
+    locks = {}
 
-    in_flight: set[asyncio.Task] = set()
-    slots = asyncio.Semaphore(max_in_flight)
-
-    async def process_message(msg):
+    async def process_message(value):
         try:
-            data = json.loads(msg.value.decode("utf-8"))
-            req = LightValidationRequest(**data)
-            if req.payload.validation_mode == ValidationMode.LIGHT:
+            data = json.loads(value)
+            blockchain = data.get("action") == "request_validation"
+            req = RequestValidationRequest(**data) if blockchain else LightValidationRequest(**data)
+        except (ValueError, ValidationError):
+            logger.warning("validation_request invalid=true")
+            return
+        identity = (req.order_id, req.payload.idAssertion)
+        lock = locks.setdefault(identity, asyncio.Lock())
+        async with lock:
+            if blockchain:
+                await handle_blockchain_validation_request(req)
+            else:
                 await handle_light_validation_request(req)
-        except ValidationError as exc:
-            logger.warning("[LIGHT] Invalid Kafka request ignored: %s", exc)
-        except Exception:
-            logger.exception("[LIGHT] Error processing Kafka request")
-        finally:
-            slots.release()
 
     try:
-        async for msg in light_consumer:
-            await slots.acquire()
-            task = asyncio.create_task(process_message(msg))
-            in_flight.add(task)
-            task.add_done_callback(in_flight.discard)
+        await consume_durable(light_consumer, process_message,
+            concurrency=max(1, int(os.getenv("LIGHT_VALIDATION_MAX_IN_FLIGHT", "1"))))
     finally:
-        if in_flight:
-            await asyncio.gather(*in_flight, return_exceptions=True)
         await light_consumer.stop()
         await light_producer.stop()
 
@@ -1196,6 +1269,9 @@ async def registrar_validacion_internal(
     veredicto: Veredicto,
     extras: Optional[Dict[str, Any]] = None,
     evidence_response: Optional[Dict[str, Any]] = None,
+    evaluation=None,
+    order_id=None,
+    before_send=None,
 ) -> Tuple[Optional[str], Optional[Dict[str, Any]]]:
     """
     Sube primero el documento de validación a IPFS
@@ -1223,9 +1299,15 @@ async def registrar_validacion_internal(
             "search_policy": current_evidence_search_policy() if uses_evidence_search() else None,
         }
 
-        validation_doc_bytes = json.dumps(
-            validation_doc, ensure_ascii=False
-        ).encode("utf-8")
+        validation_doc = project_evaluation(validation_doc, evaluation, order_id=order_id,
+            validation_id=f"{postId}:{assertion_id}:{ACCOUNT_ADDRESS}")
+        validation_doc["evaluation"] = evaluation_policy(evaluation).model_dump(mode="json")
+        validation_doc["order_id"] = order_id
+        _, terminal, _ = prepare_message({"action": "validation_completed", "order_id": order_id,
+            "evaluation": validation_doc["evaluation"], "payload": validation_doc})
+        if terminal:
+            raise ValueError("KAFKA_MESSAGE_TOO_LARGE")
+        validation_doc_bytes = canonical_bytes(validation_doc)
 
         # -----------------------------------------
         # 2. Subir a IPFS → CID (base58)
@@ -1253,7 +1335,7 @@ async def registrar_validacion_internal(
             (hash_function, hash_size, digest)   
         )
 
-        tx_hash = send_signed_tx(w3, func_call, ACCOUNT_ADDRESS, PRIVATE_KEY)
+        tx_hash = send_signed_tx(w3, func_call, ACCOUNT_ADDRESS, PRIVATE_KEY, before_send=before_send)
         receipt = wait_for_receipt_blocking(w3, tx_hash)
 
         logger.info(f"⛓️ Validación registrada en blockchain: {tx_hash}")
@@ -1527,6 +1609,7 @@ async def publish_blockchain_validation_error(
     post_id: Any,
     assertion_id: str,
     failure: Exception,
+    req=None,
 ) -> None:
     if isinstance(failure, ValidationExecutionFailure):
         error_details = validation_error_details(failure)
@@ -1542,6 +1625,8 @@ async def publish_blockchain_validation_error(
         evidence_response = None
 
     response = ValidationCompletedResponse(
+        order_id=req.order_id if req else "",
+        evaluation=req.evaluation if req else evaluation_policy(),
         payload={
             "postId": str(post_id),
             "idValidator": ACCOUNT_ADDRESS,
@@ -1667,10 +1752,6 @@ async def startup_event():
         except Exception as exc:
             logger.warning("Invalid persisted LLM override; using deployment defaults: %s", exc.__class__.__name__)
     ipfs_api_url = os.getenv("IPFS_API_URL", "http://127.0.0.1:8000")
-    if is_automatic_validator() and BLOCKCHAIN_ENABLED:
-        agent = BlockchainEventAgent(w3, contract, ACCOUNT_ADDRESS, ipfs_api_url)
-        asyncio.create_task(agent.start())
-        logger.info("🟢 Blockchain Event Agent iniciado")
     if is_automatic_validator():
         asyncio.create_task(consume_light_validation_requests())
         logger.info("[LIGHT] Kafka validation request listener started")

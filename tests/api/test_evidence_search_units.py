@@ -7,8 +7,22 @@ from types import SimpleNamespace
 
 import pytest
 from pydantic import ValidationError
+from starlette.requests import Request
 
 from common.models.evidence_models import EvidenceSearchPolicy, EvidenceSearchRequestV2, EvidenceSearchResponseV2
+from common.utils.evaluation_projection import hydrate_evaluation
+
+
+CAPTURE_ORDER_ID = "123e4567-e89b-12d3-a456-426614174000"
+
+
+def capture_request(monkeypatch, tmp_path):
+    monkeypatch.setenv("EVALUATION_ARTIFACT_ROOT", str(tmp_path))
+    return Request({"type": "http", "headers": [(b"x-evaluation-run-id", CAPTURE_ORDER_ID.encode())]})
+
+
+def captured_detail(response):
+    return hydrate_evaluation(response, order_id=CAPTURE_ORDER_ID)
 
 
 ROOT = Path(__file__).resolve().parents[2] / "api" / "evidence-search"
@@ -1552,7 +1566,7 @@ async def test_unusable_fetch_is_replaced_from_same_provider_batch_without_new_s
 
 
 @pytest.mark.asyncio
-async def test_replacement_and_fallback_share_max_results_budget(monkeypatch):
+async def test_replacement_and_fallback_share_max_results_budget(monkeypatch, tmp_path):
     """A bad provider batch cannot expand five allowed documents into dozens."""
     search_calls = []
     fetch_calls = []
@@ -1579,7 +1593,8 @@ async def test_replacement_and_fallback_share_max_results_budget(monkeypatch):
     monkeypatch.setattr(evidence, "search_with_provider", fake_search)
     monkeypatch.setattr(evidence, "fetch_main_text", fake_fetch)
 
-    response = await evidence.search_evidence(request("EXT_OFFICIAL_FIRST"))
+    response = captured_detail(await evidence.search_evidence(
+        request("EXT_OFFICIAL_FIRST"), capture_request(monkeypatch, tmp_path)))
 
     assert len(fetch_calls) == response["search_policy"]["max_results"]
     assert len(set(fetch_calls)) == len(fetch_calls)
@@ -1661,7 +1676,7 @@ async def test_local_search_refill_preserves_routed_domains_after_unusable_fetch
 
 
 @pytest.mark.asyncio
-async def test_official_refill_never_relaxes_the_official_only_policy(monkeypatch):
+async def test_official_refill_never_relaxes_the_official_only_policy(monkeypatch, tmp_path):
     calls = []
     document = " ".join(["Eurostat publica la estadística oficial solicitada."] * 12)
 
@@ -1683,7 +1698,8 @@ async def test_official_refill_never_relaxes_the_official_only_policy(monkeypatc
     monkeypatch.setattr(evidence, "EVIDENCE_FETCH_FULL_TEXT", True)
     monkeypatch.setattr(evidence, "search_with_provider", fake_search)
     monkeypatch.setattr(evidence, "fetch_main_text", fake_fetch)
-    response = await evidence.search_evidence(request("EXT_ONLY_OFFICIAL"))
+    response = captured_detail(await evidence.search_evidence(
+        request("EXT_ONLY_OFFICIAL"), capture_request(monkeypatch, tmp_path)))
 
     assert calls == ["only_official", "only_official"]
     assert [item["domain"] for item in response["evidences"]] == ["ec.europa.eu", "ec.europa.eu"]
@@ -1716,7 +1732,7 @@ async def test_local_search_does_not_fallback_when_a_routed_source_is_citable(mo
 
 
 @pytest.mark.asyncio
-async def test_exa_auto_tier_recovers_when_lite_results_are_not_citable(monkeypatch):
+async def test_exa_auto_tier_recovers_when_lite_results_are_not_citable(monkeypatch, tmp_path):
     calls = []
     document = " ".join(["El instituto publica la estadística oficial solicitada."] * 12)
 
@@ -1739,7 +1755,8 @@ async def test_exa_auto_tier_recovers_when_lite_results_are_not_citable(monkeypa
     monkeypatch.setattr(evidence, "EVIDENCE_FETCH_FULL_TEXT", True)
     monkeypatch.setattr(evidence, "search_with_provider", fake_search)
     monkeypatch.setattr(evidence, "fetch_main_text", fake_fetch)
-    response = await evidence.search_evidence(request("LOCAL", [preferred_source()]))
+    response = captured_detail(await evidence.search_evidence(
+        request("LOCAL", [preferred_source()]), capture_request(monkeypatch, tmp_path)))
 
     assert calls[-1] == "auto"
     assert all(tier == "lite" for tier in calls[:-1])
@@ -1749,7 +1766,7 @@ async def test_exa_auto_tier_recovers_when_lite_results_are_not_citable(monkeypa
 
 
 @pytest.mark.asyncio
-async def test_exa_auto_tier_is_skipped_when_lite_is_citable(monkeypatch):
+async def test_exa_auto_tier_is_skipped_when_lite_is_citable(monkeypatch, tmp_path):
     calls = []
     document = " ".join(["El instituto publica la estadística oficial solicitada."] * 12)
 
@@ -1768,14 +1785,15 @@ async def test_exa_auto_tier_is_skipped_when_lite_is_citable(monkeypatch):
     monkeypatch.setattr(evidence, "EVIDENCE_FETCH_FULL_TEXT", True)
     monkeypatch.setattr(evidence, "search_with_provider", fake_search)
     monkeypatch.setattr(evidence, "fetch_main_text", fake_fetch)
-    response = await evidence.search_evidence(request("LOCAL", [preferred_source()]))
+    response = captured_detail(await evidence.search_evidence(
+        request("LOCAL", [preferred_source()]), capture_request(monkeypatch, tmp_path)))
 
     assert calls == ["lite"]
     assert [item["search_type"] for item in response["provider_trace"]["requests"]] == ["lite"]
 
 
 @pytest.mark.asyncio
-async def test_registered_provider_fallback_recovers_uncitable_evidence(monkeypatch):
+async def test_registered_provider_fallback_recovers_uncitable_evidence(monkeypatch, tmp_path):
     import common.search.factory as search_factory
     from common.search import SearchProvider
 
@@ -1811,7 +1829,8 @@ async def test_registered_provider_fallback_recovers_uncitable_evidence(monkeypa
     monkeypatch.setattr(evidence, "EVIDENCE_FETCH_FULL_TEXT", True)
     monkeypatch.setattr(evidence, "search_with_provider", fake_search)
     monkeypatch.setattr(evidence, "fetch_main_text", fake_fetch)
-    response = await evidence.search_evidence(request("LOCAL", [preferred_source()]))
+    response = captured_detail(await evidence.search_evidence(
+        request("LOCAL", [preferred_source()]), capture_request(monkeypatch, tmp_path)))
 
     assert calls == ["primary", "fallback"]
     assert any(item["citation_status"] == "available" for item in response["evidences"])
@@ -2036,7 +2055,7 @@ async def test_provider_extract_budget_and_url_guard_do_not_call_provider(monkey
 
 
 @pytest.mark.asyncio
-async def test_initial_batch_stops_before_unused_provider_candidates(monkeypatch):
+async def test_initial_batch_stops_before_unused_provider_candidates(monkeypatch, tmp_path):
     document = " ".join(["El informe oficial sitúa la cifra de Barcelona en 2024."] * 10)
     fetch_urls = []
     results = [{"url": f"https://source-{index}.example/report", "title": str(index)}
@@ -2059,7 +2078,8 @@ async def test_initial_batch_stops_before_unused_provider_candidates(monkeypatch
     monkeypatch.setattr(evidence, "EVIDENCE_TARGET_CITABLE_SOURCES", 1)
     monkeypatch.setattr(evidence, "search_with_provider", fake_search)
     monkeypatch.setattr(evidence, "fetch_main_text", fake_fetch)
-    response = await evidence.search_evidence(request())
+    response = captured_detail(await evidence.search_evidence(
+        request(), capture_request(monkeypatch, tmp_path)))
     assert fetch_urls == [item["url"] for item in results[:2]]
     assert response["retrieval_summary"]["stop_reason"] == "TARGET_REACHED"
     monkeypatch.setattr(evidence, "EVIDENCE_FETCH_FULL_TEXT", False)
@@ -2069,7 +2089,7 @@ async def test_initial_batch_stops_before_unused_provider_candidates(monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_search_endpoint_raises_when_every_provider_call_fails(monkeypatch):
+async def test_search_endpoint_raises_when_every_provider_call_fails(monkeypatch, tmp_path):
     async def fail(*args, **kwargs):
         raise RuntimeError("provider unavailable")
 
@@ -2077,10 +2097,10 @@ async def test_search_endpoint_raises_when_every_provider_call_fails(monkeypatch
     monkeypatch.setattr(evidence, "search_with_provider", fail)
     monkeypatch.setattr(evidence, "cache_collection", None)
     with pytest.raises(evidence.HTTPException) as exc_info:
-        await evidence.search_evidence(request("EXT_ONLY_OFFICIAL"))
+        await evidence.search_evidence(request("EXT_ONLY_OFFICIAL"), capture_request(monkeypatch, tmp_path))
     assert exc_info.value.status_code == 502
     assert exc_info.value.detail["code"] == "EVIDENCE_PROVIDER_FAILED"
-    provider_trace = exc_info.value.detail["provider_trace"]
+    provider_trace = captured_detail(exc_info.value.detail)["provider_trace"]
     assert provider_trace["summary"]["calls_attempted"] == 1
     assert provider_trace["summary"]["calls_failed"] == 1
     assert provider_trace["requests"][0]["provider_call_id"] == "exa-1"
@@ -2120,7 +2140,7 @@ async def test_evaluation_cold_bypasses_cache_without_deleting_it(monkeypatch):
     assert cache.find_one.await_count == 1
 
 @pytest.mark.asyncio
-async def test_evaluation_trace_keeps_all_chunks_out_of_shared_cache(monkeypatch):
+async def test_evaluation_trace_keeps_all_chunks_out_of_shared_cache(monkeypatch, tmp_path):
     from unittest.mock import AsyncMock
     from starlette.requests import Request
 
@@ -2140,10 +2160,10 @@ async def test_evaluation_trace_keeps_all_chunks_out_of_shared_cache(monkeypatch
     monkeypatch.setattr(evidence, "EVIDENCE_CHUNK_SIZE_CHARS", 160)
     monkeypatch.setattr(evidence, "EVIDENCE_CONTEXT_WINDOW_BEFORE", 0)
     monkeypatch.setattr(evidence, "EVIDENCE_CONTEXT_WINDOW_AFTER", 0)
-    run_id = "123e4567-e89b-12d3-a456-426614174000"
-    http_request = Request({"type": "http", "headers": [(b"x-evaluation-run-id", run_id.encode())]})
-    response = await evidence.search_evidence(request("EXT_ONLY_OFFICIAL"), http_request)
+    response = await evidence.search_evidence(request("EXT_ONLY_OFFICIAL"), capture_request(monkeypatch, tmp_path))
     EvidenceSearchResponseV2(**response)
+    assert response["evaluation_capture"]["capture_status"] == "COMPLETE"
+    response = captured_detail(response)
     source = response["evidences"][0]
     chunks = source["evaluation_chunks"]
     assert len(chunks) == source["chunks_total"] > 1
@@ -2180,11 +2200,11 @@ async def test_evaluation_trace_keeps_all_chunks_out_of_shared_cache(monkeypatch
     stored = cache.update_one.call_args.args[1]["$set"]["response"]
     assert "evaluation_chunks" not in stored["evidences"][0]
     assert "evaluation_trace" not in stored
-    assert stored["provider_trace"]["requests"][0]["provider_call_id"] == expected_call_id
+    assert "provider_trace" not in stored
 
 
 @pytest.mark.asyncio
-async def test_evaluation_cache_hit_does_not_claim_queries_or_chunks(monkeypatch):
+async def test_evaluation_cache_hit_does_not_claim_queries_or_chunks(monkeypatch, tmp_path):
     from unittest.mock import AsyncMock
     from starlette.requests import Request
 
@@ -2192,8 +2212,7 @@ async def test_evaluation_cache_hit_does_not_claim_queries_or_chunks(monkeypatch
     search = AsyncMock()
     monkeypatch.setattr(evidence, "cache_collection", cache)
     monkeypatch.setattr(evidence, "search_with_provider", search)
-    http_request = Request({"type": "http", "headers": [(b"x-evaluation-run-id", b"123e4567-e89b-12d3-a456-426614174000")]})
-    response = await evidence.search_evidence(request(), http_request)
+    response = captured_detail(await evidence.search_evidence(request(), capture_request(monkeypatch, tmp_path)))
     assert response["cached"] is True
     assert response["provider_trace"]["capture_status"] == "NOT_RECORDED_LEGACY_CACHE"
     assert response["provider_trace"]["summary"]["calls_attempted"] == 0
@@ -2204,7 +2223,7 @@ async def test_evaluation_cache_hit_does_not_claim_queries_or_chunks(monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_cache_hit_separates_current_calls_from_original_retrieval(monkeypatch):
+async def test_cache_hit_separates_current_calls_from_original_retrieval(monkeypatch, tmp_path):
     from unittest.mock import AsyncMock
     from starlette.requests import Request
 
@@ -2226,7 +2245,7 @@ async def test_cache_hit_separates_current_calls_from_original_retrieval(monkeyp
     monkeypatch.setattr(evidence, "cache_collection", cache)
     monkeypatch.setattr(evidence, "search_with_provider", search)
 
-    response = await evidence.search_evidence(request(), Request({"type": "http", "headers": []}))
+    response = captured_detail(await evidence.search_evidence(request(), capture_request(monkeypatch, tmp_path)))
 
     assert response["cached"] is True
     assert response["provider_trace"]["summary"]["calls_attempted"] == 0

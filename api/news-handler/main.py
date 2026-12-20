@@ -1,3 +1,6 @@
+from common.models.evaluation import evaluation_policy
+from common.utils.evaluation_context import authorize_evaluation, may_read_evaluation
+from common.utils.evaluation_projection import project_evaluation, project_message, public_evaluation, hydrate_evaluation
 # fake_news_orchestrator_typed.py
 import os
 import uuid
@@ -16,7 +19,8 @@ from typing import Any, Dict, List, Optional, Tuple
 from common.utils.hash_utils import hash_text_to_multihash,hash_text_to_hash
 from fastapi import FastAPI, HTTPException, Query,APIRouter, Request
 from pydantic import ValidationError
-from aiokafka import AIOKafkaProducer, AIOKafkaConsumer
+from aiokafka import AIOKafkaConsumer
+from common.utils.kafka_delivery import BoundedKafkaProducer as AIOKafkaProducer, consumer_size_kwargs, consume_durable
 from motor.motor_asyncio import AsyncIOMotorClient
 from dotenv import load_dotenv
 from bson import ObjectId
@@ -251,7 +255,7 @@ async def reserve_order_integration_quota(request: Request, client_id: str, body
         previous = await orders_collection.find_one(
             {"client_id": client_id, "idempotency_key": payload["operation_id"]},
             {"_id": 0, "order_id": 1, "status": 1, "validation_mode": 1,
-             "validation_deadline_minutes": 1})
+             "validation_deadline_minutes": 1, "evaluation": 1})
         if previous:
             return payload, previous
     raise HTTPException(status_code=409, detail="Integration operation already in progress")
@@ -786,10 +790,12 @@ async def dispatch_light_validation_requests(order_id: str, text: str, assertion
                 post_id=None,
                 cid=None,
                 order_id=order_id,
+                evaluation=evaluation_policy((await get_order_doc(order_id) or {}).get("evaluation")),
                 origin_url=assertions_document.post.source_url,
                 origin_domain=assertions_document.post.source_domain,
             )
             msg = LightValidationRequest(
+                evaluation=payload_v2.correlation.evaluation,
                 order_id=order_id,
                 payload={
                     "order_id": order_id,
@@ -1027,6 +1033,8 @@ async def log_event(order_id: str, action: str, topic: str, payload: dict):
         logger.warning(f"Evento con order_id vacío ignorado: action={action}, topic={topic}")
         return
 
+    policy = evaluation_policy((await get_order_doc(order_id) or {}).get("evaluation"))
+    payload = project_evaluation(payload, policy, order_id=order_id, stage=action)
     events_col = events_collection
     
     event_doc = {
@@ -1045,6 +1053,8 @@ async def log_validation(order_id: str, post_id: str, id_assertion: str, id_vali
         logger.warning(f"Intento de log_validation sin order_id, ignorado.")
         return
 
+    policy = evaluation_policy((await get_order_doc(order_id) or {}).get("evaluation"))
+    payload = project_evaluation(payload, policy, order_id=order_id, validation_id=f"{id_assertion}:{id_validator}")
     validations_col = validations_collection
     recorded_at = datetime.now(timezone.utc).isoformat()
     val_doc = {
@@ -1090,10 +1100,33 @@ async def update_client_consumed(client_id: str, field: str, new_value: int, *, 
 # ===========================
 # manejo blockchain
 # ===========================
+async def dispatch_blockchain_validation_requests(order_id):
+    order = await get_order_doc(order_id)
+    if not order or order.get("status") != PENDING_STATUS:
+        return
+    policy = evaluation_policy(order.get("evaluation"))
+    document = AssertionsDocumentV2(**order["document"])
+    assertions = {str(item.assertion_id): item for item in document.assertions}
+    for assignment in order.get("validators", []):
+        assertion = assertions[str(assignment["idAssertion"])]
+        for validator_id in assignment["validatorAddresses"]:
+            payload_v2 = build_assertion_validation_payload_v2(
+                mode=ValidationMode.BLOCKCHAIN, assertion=assertion, storage=SourceDocumentStorage.IPFS,
+                order_id=order_id, post_id=order["post_id"], cid=order.get("cid"), evaluation=policy,
+                origin_url=document.post.source_url, origin_domain=document.post.source_domain)
+            message = RequestValidationRequest(evaluation=policy, order_id=order_id, payload={
+                "postId": str(order["post_id"]), "idValidator": validator_id,
+                "idAssertion": str(assertion.assertion_id), "text": assertion.text,
+                "assertion_validation_payload": payload_v2})
+            await producer.send_and_wait(TOPIC_REQUESTS_VALIDATE, message.model_dump_json().encode())
+            await log_event(order_id, message.action, TOPIC_REQUESTS_VALIDATE, message.payload.model_dump(mode="json"))
+
+
 async def handle_blockchain_request(order_id: str, cid: str):
     global producer
 
     req = RegisterBlockchainRequest(
+        evaluation=evaluation_policy((await get_order_doc(order_id) or {}).get("evaluation")),
         action="register_blockchain",
         order_id=order_id,
         payload={
@@ -1169,6 +1202,15 @@ async def process_kafka_message(data: dict):
         # 🔒 A partir de aquí order_id EXISTE siempre
 
 
+        order_snapshot = await get_order_doc(order_id)
+        policy = evaluation_policy((order_snapshot or {}).get("evaluation"))
+        if data.get("evaluation") is not None and action not in {"request_validation", "blockchain_registered"}:
+            if evaluation_policy(data["evaluation"]) != policy:
+                await log_event(order_id, "evaluation_policy_mismatch", TOPIC_RESPONSES,
+                                {"action": action, "code": "EVALUATION_POLICY_MISMATCH"})
+                return
+        data = project_message(data, policy)
+
         # Si existe un modelo de respuesta para esa acción, validamos
         model_cls = ACTION_TO_MODEL_RESPONSE.get(action)
         parsed = None
@@ -1179,12 +1221,12 @@ async def process_kafka_message(data: dict):
             except ValidationError as e:
                 logger.error(f"[{order_id}] ❌ Error de validación para '{action}': {e}")
                 # Log evento de error (payload original)
-                await log_event(order_id, f"{action}_invalid", TOPIC_RESPONSES, {"error": str(e), "raw": data})
+                await log_event(order_id, f"{action}_invalid", TOPIC_RESPONSES, {"code": "INVALID_MESSAGE", "error_count": e.error_count()})
                 return
         else:
             # Si no existe modelo para la acción entrante, registrar y continuar
             logger.warning(f"[{order_id}] ⚠️ Acción entrante no mapeada a modelo: {action}")
-            await log_event(order_id, f"{action}_unknown", TOPIC_RESPONSES, data)
+            await log_event(order_id, "unknown_message", TOPIC_RESPONSES, {"code": "UNKNOWN_ACTION"})
             return
 
         # Registrar evento de entrada
@@ -1200,6 +1242,8 @@ async def process_kafka_message(data: dict):
             if not doc:
                 return
 
+            await update_order(order_id, {"generation_execution_metrics": parsed.payload.execution_metrics,
+                                          "generation_evaluation_capture": parsed.payload.evaluation_capture})
             if parsed.payload.evaluation_trace is not None:
                 await update_order(order_id, {"generation_evaluation_trace": parsed.payload.evaluation_trace.model_dump(mode="json")})
 
@@ -1208,6 +1252,11 @@ async def process_kafka_message(data: dict):
             expected_mode = normalize_validation_mode(doc.get("validation_mode", ValidationMode.BLOCKCHAIN))
             if validation_mode != expected_mode:
                 raise ValueError("Generated document mode does not match the order validation mode")
+            if validation_mode == ValidationMode.BLOCKCHAIN and doc.get("status") not in {
+                "CREATED", "ASSERTIONS_REQUESTED"
+            }:
+                logger.info("[%s] Duplicate or stale blockchain assertions result ignored", order_id)
+                return
             assertions_list = protocol_assertions_for_mongo(assertions_document)
             chain_assertions = chain_assertions_for_contract(assertions_document)
             num_assertions = len(assertions_list)
@@ -1266,6 +1315,7 @@ async def process_kafka_message(data: dict):
             # Enviar upload_ipfs request usando UploadIpfsRequest
             try:
                 upload_req = UploadIpfsRequest(
+                    evaluation=parsed.evaluation,
                     action="upload_ipfs",
                     order_id=order_id,
                     payload={"document": document}
@@ -1286,6 +1336,8 @@ async def process_kafka_message(data: dict):
             if not doc:
                 return
 
+            await update_order(order_id, {"generation_execution_metrics": parsed.payload.execution_metrics,
+                                          "generation_evaluation_capture": parsed.payload.evaluation_capture})
             if parsed.payload.evaluation_trace is not None:
                 await update_order(order_id, {"generation_evaluation_trace": parsed.payload.evaluation_trace.model_dump(mode="json")})
 
@@ -1391,7 +1443,8 @@ async def process_kafka_message(data: dict):
                 logger.warning(f"[{order_id}] ❌ Documento no encontrado en MongoDB.")
                 return
             if doc.get("status") == PENDING_STATUS or str(doc.get("status", "")).startswith("VALIDATED"):
-                logger.info("[%s] Duplicate blockchain registration ignored for closed order", order_id)
+                await dispatch_blockchain_validation_requests(order_id)
+                logger.info("[%s] Duplicate blockchain registration reconciled", order_id)
                 return
 
             canonical_assertions = {
@@ -1455,6 +1508,8 @@ async def process_kafka_message(data: dict):
                 return
             
             logger.info(f"[{order_id}] ✅ Validadores guardados en MongoDB ({len(validators_info)} aserciones). post_id={postId} type={type(postId).__name__}")
+
+            await dispatch_blockchain_validation_requests(order_id)
 
         elif action == "blockchain_registration_failed":
             failure = parsed.payload.model_dump()
@@ -1619,6 +1674,8 @@ async def process_kafka_message(data: dict):
                     "evidence_used": payload.get("evidence_used", []),
                     "evidence_validation": payload.get("evidence_validation"),
                     "evaluation_citation_trace": payload.get("evaluation_citation_trace"),
+                    "evaluation_capture": payload.get("evaluation_capture"),
+                    "execution_metrics": payload.get("execution_metrics"),
                     "llm_usage": payload.get("llm_usage"),
                     "resolved_model": payload.get("resolved_model"),
                     "evidence_search_response": payload.get("evidence_search_response"),
@@ -1683,6 +1740,8 @@ async def process_kafka_message(data: dict):
                     "evidence_used": payload.get("evidence_used", []),
                     "evidence_validation": payload.get("evidence_validation"),
                     "evaluation_citation_trace": payload.get("evaluation_citation_trace"),
+                    "evaluation_capture": payload.get("evaluation_capture"),
+                    "execution_metrics": payload.get("execution_metrics"),
                     "llm_usage": payload.get("llm_usage"),
                     "resolved_model": payload.get("resolved_model"),
                     "evidence_search_response": payload.get("evidence_search_response"),
@@ -1731,6 +1790,7 @@ async def process_kafka_message(data: dict):
 
     except Exception as e:
         logger.exception(f"❌ Error procesando mensaje Kafka: {e}")
+        raise
 
 # =========================================================
 # Kafka consumer loop
@@ -1747,19 +1807,21 @@ async def consume_responses_loop():
         max_partition_fetch_bytes=KAFKA_MAX_MESSAGE_BYTES,
         group_id="fake-news-orchestrator-group",
         auto_offset_reset="earliest",
+        enable_auto_commit=False,
         **kafka_security_kwargs()
     )
     await consumer.start()
     logger.info(f"Kafka consumer subscribed to {TOPIC_RESPONSES} and {TOPIC_LIGHT_VALIDATION_RESPONSES}")
 
     try:
-        async for msg in consumer:
+        async def process(value):
             try:
-                raw = msg.value.decode("utf-8")
-                data = json.loads(raw)
-                await process_kafka_message(data)
-            except Exception as e:
-                logger.exception("Error processing Kafka message: %s", e)
+                data = json.loads(value)
+            except ValueError:
+                logger.warning("Invalid response JSON")
+                return
+            await process_kafka_message(data)
+        await consume_durable(consumer, process, name="responses-inbox")
     except Exception as e:
         logger.exception("Fatal error in consume_responses_loop: %s", e)
     finally:
@@ -2171,6 +2233,7 @@ def normalize_api_timestamp(value: Any) -> str:
 async def publish_new(req: PublishRequest, client_id: str, request: Request):
     validation_mode = require_available_validation_mode(req.validation_mode)
     deadline_minutes = validation_deadline_minutes(request)
+    capture_policy = authorize_evaluation(req.evaluation, request)
     if (S03_ENABLED and request.state.s03_call.actor_type == "integration"
             and validation_mode == ValidationMode.BLOCKCHAIN):
         raise HTTPException(status_code=503, detail="Integration blockchain validation unavailable")
@@ -2179,6 +2242,7 @@ async def publish_new(req: PublishRequest, client_id: str, request: Request):
         return previous
     # 2. Continúa con tu lógica habitual de crear la orden...
     order_id = str(uuid.uuid4())
+    capture_policy = authorize_evaluation(capture_policy, request, order_id=order_id)
     order_doc = {
         "order_id": order_id,
         "text": req.text,
@@ -2187,6 +2251,7 @@ async def publish_new(req: PublishRequest, client_id: str, request: Request):
         **({"org_id": request.state.s03_org_id} if S03_ENABLED else {}),
         **({"integration_id": request.state.s03_integration_id}
            if S03_ENABLED and hasattr(request.state, "s03_integration_id") else {}),
+        "evaluation": capture_policy.model_dump(mode="json"),
         "idempotency_key": quota_payload["operation_id"],
         "quota_operation_id": quota_payload["operation_id"],
         "status": "CREATED",
@@ -2208,10 +2273,12 @@ async def publish_new(req: PublishRequest, client_id: str, request: Request):
     try:
         validation_mode = normalize_validation_mode(req.validation_mode)
         msg = GenerateAssertionsRequest(
+            evaluation=capture_policy,
             action="generate_assertions",
             order_id=order_id,
             payload={
                 "text": req.text,
+                "evaluation": capture_policy,
                 "validation_mode": validation_mode,
                 "source_url": req.source_url,
                 "source_domain": req.source_domain,
@@ -2233,12 +2300,13 @@ async def publish_new(req: PublishRequest, client_id: str, request: Request):
         {"$set": {"status": "ASSERTIONS_REQUESTED"}},
     )
     return {"order_id": order_id, "status": "ASSERTIONS_REQUESTED", "validation_mode": normalize_validation_mode(req.validation_mode).value,
-            "validation_deadline_minutes": deadline_minutes}
+            "validation_deadline_minutes": deadline_minutes, "evaluation": capture_policy.model_dump(mode="json")}
 
 @app.post("/publishWithAssertions", status_code=202)
 async def publish_with_assertions(req: PublishWithAssertionsRequest, client_id: str, request: Request):
     validation_mode = require_available_validation_mode(req.validation_mode)
     deadline_minutes = validation_deadline_minutes(request)
+    capture_policy = authorize_evaluation(req.evaluation, request)
     if (S03_ENABLED and request.state.s03_call.actor_type == "integration"
             and validation_mode == ValidationMode.BLOCKCHAIN):
         raise HTTPException(status_code=503, detail="Integration blockchain validation unavailable")
@@ -2257,7 +2325,8 @@ async def publish_with_assertions(req: PublishWithAssertionsRequest, client_id: 
         await finish_order_quota(request, client_id, quota_payload, "release")
         raise
     
-    order_id = str(uuid.uuid4())   
+    order_id = str(uuid.uuid4())
+    capture_policy = authorize_evaluation(capture_policy, request, order_id=order_id)
 
     order_doc = {
         "order_id": order_id,
@@ -2268,6 +2337,7 @@ async def publish_with_assertions(req: PublishWithAssertionsRequest, client_id: 
         **({"org_id": request.state.s03_org_id} if S03_ENABLED else {}),
         **({"integration_id": request.state.s03_integration_id}
            if S03_ENABLED and hasattr(request.state, "s03_integration_id") else {}),
+        "evaluation": capture_policy.model_dump(mode="json"),
         "idempotency_key": quota_payload["operation_id"],
         "quota_operation_id": quota_payload["operation_id"],
         "status": "ASSERTIONS_REQUESTED",
@@ -2294,6 +2364,7 @@ async def publish_with_assertions(req: PublishWithAssertionsRequest, client_id: 
             source_domain=req.source_domain,
         )
         msg = AssertionsGeneratedResponse(
+            evaluation=capture_policy,
             action="assertions_generated",
             order_id=order_id,
             payload={
@@ -2312,11 +2383,13 @@ async def publish_with_assertions(req: PublishWithAssertionsRequest, client_id: 
 
     current = await get_order_doc(order_id)
     return {"order_id": order_id, "status": (current or {}).get("status", "ASSERTIONS_REQUESTED"), "validation_mode": normalize_validation_mode(req.validation_mode).value,
-            "validation_deadline_minutes": deadline_minutes}
+            "validation_deadline_minutes": deadline_minutes, "evaluation": capture_policy.model_dump(mode="json")}
 
 @app.get("/orders/{order_id}")
 async def get_order(
-    order_id: str, 
+    order_id: str,
+    request: Request = None,
+    include_evaluation: bool = False,
     client_id: str = Query(..., description="ID del cliente"), 
     admin: bool = Query(False, description="Indica si es administrador")
 ):
@@ -2348,7 +2421,14 @@ async def get_order(
     attach_validator_config_snapshots(order)
     await load_validator_type_weights()
     order["assertion_results"] = calculate_order_assertion_results(order)
-    return order
+    if include_evaluation:
+        if not may_read_evaluation(request):
+            raise HTTPException(403, "Evaluation export is not authorized")
+        for validations in (order.get("validations") or {}).values():
+            for validator_id, validation in validations.items():
+                validations[validator_id] = hydrate_evaluation(validation, order_id=order_id)
+        return order
+    return public_evaluation(order)
 
 @app.get("/news/{order_id}/events", response_model=List[EventModel])
 async def get_news_events(
@@ -2375,7 +2455,7 @@ async def get_news_events(
         logger.error("Order %s contains an event with an invalid timestamp: %s", order_id, exc)
         raise HTTPException(status_code=500, detail="Event contains an invalid timestamp") from exc
 
-    return events
+    return public_evaluation(events)
 
 @app.get("/news")
 async def list_news(

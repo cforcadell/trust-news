@@ -58,7 +58,8 @@ class PublicCampaign:
                  results_path: Path, budget_path: Path, max_e2e_tests: int,
                  frontend_url: str | None, gateway_url: str | None,
                  cert_file: Path | None, key_file: Path | None, ca_file: Path | None,
-                 news_file: Path, root: Path, resume: bool = False):
+                 news_file: Path, root: Path, resume: bool = False,
+                 evaluation_levels: list[str] | None = None):
         check_private(manifest_path)
         check_private(accounts_path)
         self.manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -85,6 +86,10 @@ class PublicCampaign:
         self.budget = load_budget(budget_path, campaign_id, max_e2e_tests)
         self.root = root
         self.news_file = news_file
+        self.evaluation_levels = list(evaluation_levels or [])
+        if (len(self.evaluation_levels) != len(set(self.evaluation_levels))
+                or any(level not in {"OFF", "SUMMARY", "FULL"} for level in self.evaluation_levels)):
+            raise ValueError("Evaluation levels must be unique values from OFF, SUMMARY and FULL")
         self.frontend_url = frontend_url or self.manifest["frontend_url"]
         self.gateway_url = gateway_url or self.manifest["gateway_url"]
         self.issuer = self.manifest["issuer_url"]
@@ -236,7 +241,8 @@ class PublicCampaign:
         return response.json()["access_token"]
 
     def send_order(self, client, *, alias: str, token: str, case_id: str,
-                   text: str, request_id: str | None = None) -> tuple[int, str | None] | None:
+                   text: str, request_id: str | None = None,
+                   evaluation_level: str | None = None) -> tuple[int, str | None] | None:
         if self.ambiguous(case_id):
             self.record(case_id, "BLOCKED", "AMBIGUOUS_E2E_REQUEST; reconcile in CLEANUP")
             return None
@@ -250,14 +256,80 @@ class PublicCampaign:
         self.results["attempts"].append({"case_id": case_id,
                                          "request_id": attempt["request_id"]})
         write_private(self.results_path, self.results)
+        body = {"text": text, "validation_mode": "LIGHT"}
+        if evaluation_level and evaluation_level != "OFF":
+            body["evaluation"] = {"schema_version": "evaluation-context-v1",
+                                  "level": evaluation_level, "cache_mode": "WARM"}
         response = client.post(self.gateway_url + "/orders/publishNew",
                                headers={"Authorization": f"Bearer {token}",
-                                        "Idempotency-Key": attempt["request_id"]},
-                               json={"text": text, "validation_mode": "LIGHT"})
+                                        "Idempotency-Key": attempt["request_id"]}, json=body)
         attempt["result"] = f"http-{response.status_code}"
         save_budget(self.budget_path, self.budget)
         order_id = response.json().get("order_id") if response.status_code == 202 else None
         return response.status_code, order_id
+
+    def run_evaluation_levels(self, client, alias: str, token: str, text: str) -> bool:
+        """Publish the requested levels through the same bounded OAuth campaign."""
+        if not self.evaluation_levels:
+            return True
+        capabilities = client.get(self.gateway_url + "/capabilities",
+                                  headers={"Authorization": f"Bearer {token}"})
+        supported = set((capabilities.json().get("evaluation") or {}).get("levels", [])) \
+            if capabilities.status_code == 200 else set()
+        if not set(self.evaluation_levels) <= supported:
+            self.record("EVALUATION-LEVELS", "BLOCKED", "Requested levels not advertised by Gateway")
+            return False
+        for index, level in enumerate(self.evaluation_levels):
+            case = f"OAUTH-OWN-{alias}" if index == 0 else f"EVALUATION-{level}-AUTHORIZED-{alias}"
+            if self.completed(case):
+                continue
+            result = self.send_order(client, alias=alias, token=token, case_id=case,
+                                     text=text, evaluation_level=level)
+            if result is None:
+                return False
+            status, order_id = result
+            if status != 202 or not order_id:
+                self.record(case, "FAIL", f"create status={status}")
+                return False
+            if alias not in self.results["orders"]:
+                self.results["orders"][alias] = order_id
+            elif order_id != self.results["orders"][alias]:
+                self.results["extra_orders"].append({"alias": alias, "order_id": order_id})
+            write_private(self.results_path, self.results)
+            generated = self.wait_for_assertions(client, alias=alias, token=token, order_id=order_id)
+            terminal = generated and self.wait_for_terminal_order(
+                client, alias=alias, token=token, order_id=order_id)
+            # The public order view carries functional results and the effective
+            # policy. Full trace export is intentionally restricted to elevated
+            # operators and is not required for this comparison.
+            detail = client.get(self.gateway_url + f"/orders/{order_id}",
+                                headers={"Authorization": f"Bearer {token}"})
+            if detail.status_code != 200:
+                self.record(case, "FAIL", f"detail status={detail.status_code}", order_id=order_id)
+                return False
+            order = detail.json()
+            assertions = order.get("assertions") or []
+            validation_map = order.get("validations") or {}
+            validation_count = sum(len(rows) for rows in validation_map.values()
+                                   if isinstance(rows, dict))
+            observed_level = (order.get("evaluation") or {}).get("level", "OFF")
+            functional = {"status": order.get("status"), "assertion_count": len(assertions),
+                          "validation_count": validation_count,
+                          "validators_pending": order.get("validators_pending", 0),
+                          "assertions_error": bool(order.get("assertions_error"))}
+            self.results.setdefault("level_results", []).append({
+                "level": level, "order_id": order_id, "functional": functional,
+                "evaluation_acknowledged": observed_level == level,
+                "api_order_response_bytes": len(detail.content),
+            })
+            ok = terminal and observed_level == level
+            self.record(case, "PASS" if ok else "FAIL",
+                        f"level={level} status={functional['status']} assertions={len(assertions)} "
+                        f"validations={validation_count} api_bytes={len(detail.content)}",
+                        order_id=order_id)
+            if not ok:
+                return False
+        return True
 
     def wait_for_assertions(self, client, *, alias: str, token: str, order_id: str) -> bool:
         """Follow an accepted order until assertions appear or generation fails."""
@@ -282,6 +354,26 @@ class PublicCampaign:
                 self.record(f"ASSERTIONS-{alias}", "FAIL", f"order status={status} count=0 or timeout")
                 return False
             time.sleep(ASSERTIONS_POLL_SECONDS)
+
+    def wait_for_terminal_order(self, client, *, alias: str, token: str, order_id: str) -> bool:
+        """Keep the E2E comparison open through final validation and consensus."""
+        deadline = time.monotonic() + ASSERTIONS_TIMEOUT_SECONDS
+        while time.monotonic() < deadline:
+            response = client.get(self.gateway_url + f"/orders/{order_id}",
+                                  headers={"Authorization": f"Bearer {token}"})
+            if response.status_code != 200:
+                self.record(f"TERMINAL-{alias}", "FAIL", f"detail status={response.status_code}",
+                            order_id=order_id)
+                return False
+            status = str(response.json().get("status") or "UNKNOWN").upper()
+            if status in COMPLETED_ORDER_STATUSES:
+                return True
+            if status in FAILED_ORDER_STATUSES:
+                self.record(f"TERMINAL-{alias}", "FAIL", f"order status={status}", order_id=order_id)
+                return False
+            time.sleep(ASSERTIONS_POLL_SECONDS)
+        self.record(f"TERMINAL-{alias}", "FAIL", "terminal status timeout", order_id=order_id)
+        return False
 
     def run_browser(self, alias: str, *, login_only: bool, forbidden: list[str], proxy: str | None,
                     reservation: dict | None = None) -> dict:
@@ -346,6 +438,17 @@ class PublicCampaign:
                     with_cert = client.get(origin + path, follow_redirects=False)
                     self.record(f"EDGE-{path}", "PASS" if edge_passes(without, with_cert) else "FAIL",
                                 f"without={without.status_code} with={with_cert.status_code}")
+            if self.evaluation_levels:
+                if not self.accounts["oauth"]:
+                    raise ValueError("Evaluation-level comparison requires a disposable OAuth identity")
+                alias = next(iter(self.accounts["oauth"]))
+                token = self.token(client, alias)
+                if not self.run_evaluation_levels(
+                        client, alias, token, self.news_file.read_text(encoding="utf-8").strip()):
+                    self.results["finished_at"] = utc()
+                    self.results["outcome"] = "NO-GO"
+                    write_private(self.results_path, self.results)
+                    return self.results
             for alias in self.accounts["oauth"]:
                 if self.completed(f"OAUTH-OWN-{alias}"):
                     continue

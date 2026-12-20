@@ -16,6 +16,12 @@ from common.models.protocol_models import (
 )
 from common.routing_taxonomy import TAXONOMY_VERSION, EvidenceKind, TopicCode
 from common.utils.evidence import EvidenceItem
+from common.models.evaluation import EvaluationContext
+
+
+class OperationalMessage(BaseModel):
+    evaluation: EvaluationContext = Field(default_factory=EvaluationContext)
+
 
 
 # ============================================================
@@ -278,6 +284,7 @@ class TextoEntrada(BaseModel):
 
 
 class PublishRequest(BaseModel):
+    evaluation: EvaluationContext = Field(default_factory=EvaluationContext)
     text: str
     validation_mode: ValidationMode = ValidationMode.LIGHT
     source_url: Optional[str] = None
@@ -285,13 +292,14 @@ class PublishRequest(BaseModel):
 
 
 class GenerateAssertionsPayload(BaseModel):
+    evaluation: EvaluationContext = Field(default_factory=EvaluationContext)
     text: str
     validation_mode: ValidationMode = ValidationMode.LIGHT
     source_url: Optional[str] = None
     source_domain: Optional[str] = None
 
 
-class GenerateAssertionsRequest(BaseModel):
+class GenerateAssertionsRequest(OperationalMessage):
     action: str = "generate_assertions"
     order_id: str
     payload: GenerateAssertionsPayload
@@ -332,19 +340,23 @@ class GenerationEvaluationTrace(BaseModel):
 
 
 class AssertionGeneratedPayload(BaseModel):
+    evaluation_capture: Optional[Dict[str, Any]] = None
+    execution_metrics: Optional[Dict[str, Any]] = None
     model_config = ConfigDict(extra="forbid")
 
     assertions_document: AssertionsDocumentV2
     evaluation_trace: Optional[GenerationEvaluationTrace] = None
 
 
-class AssertionsGeneratedResponse(BaseModel):
+class AssertionsGeneratedResponse(OperationalMessage):
     action: str = "assertions_generated"
     order_id: str
     payload: AssertionGeneratedPayload
 
 
 class AssertionsNotGeneratedPayload(BaseModel):
+    evaluation_capture: Optional[Dict[str, Any]] = None
+    execution_metrics: Optional[Dict[str, Any]] = None
     text: str
     publisher: str
     error: str
@@ -352,7 +364,7 @@ class AssertionsNotGeneratedPayload(BaseModel):
     evaluation_trace: Optional[GenerationEvaluationTrace] = None
 
 
-class AssertionsNotGeneratedResponse(BaseModel):
+class AssertionsNotGeneratedResponse(OperationalMessage):
     action: str = "assertions_not_generated"
     order_id: str
     payload: AssertionsNotGeneratedPayload
@@ -366,6 +378,7 @@ class PreGeneratedAssertion(Assertion):
     pass
 
 class PublishWithAssertionsRequest(BaseModel):
+    evaluation: EvaluationContext = Field(default_factory=EvaluationContext)
     text: str
     assertions: List[PreGeneratedAssertion]
     validation_mode: ValidationMode = ValidationMode.LIGHT
@@ -380,7 +393,7 @@ class UploadIpfsPayload(BaseModel):
     document: Dict[str, Any] | Document | AssertionsDocumentV2
 
 
-class UploadIpfsRequest(BaseModel):
+class UploadIpfsRequest(OperationalMessage):
     action: str = "upload_ipfs"
     order_id: str
     payload: UploadIpfsPayload
@@ -390,7 +403,7 @@ class IpfsUploadedPayload(BaseModel):
     cid: str
 
 
-class IpfsUploadedResponse(BaseModel):
+class IpfsUploadedResponse(OperationalMessage):
     action: str = "ipfs_uploaded"
     order_id: str
     payload: IpfsUploadedPayload
@@ -408,7 +421,7 @@ class RegisterBlockchainPayload(BaseModel):
     publisher: str
 
 
-class RegisterBlockchainRequest(BaseModel):
+class RegisterBlockchainRequest(OperationalMessage):
     action: str = "register_blockchain"
     order_id: str
     payload: RegisterBlockchainPayload
@@ -443,13 +456,13 @@ class BlockchainRegistrationFailedPayload(BaseModel):
     tx_hash: Optional[str] = None
 
 
-class BlockchainRegisteredResponse(BaseModel):
+class BlockchainRegisteredResponse(OperationalMessage):
     action: str = "blockchain_registered"
     order_id: str
     payload: BlockchainRegisteredPayload
 
 
-class BlockchainRegistrationFailedResponse(BaseModel):
+class BlockchainRegistrationFailedResponse(OperationalMessage):
     action: str = "blockchain_registration_failed"
     order_id: str
     payload: BlockchainRegistrationFailedPayload
@@ -473,7 +486,7 @@ class RequestValidationPayload(BaseModel):
     source_document_cid: Optional[str] = None
 
 
-class RequestValidationRequest(BaseModel):
+class RequestValidationRequest(OperationalMessage):
     action: str = "request_validation"
     order_id: str
     payload: RequestValidationPayload
@@ -486,6 +499,9 @@ class RequestValidationRequest(BaseModel):
 # ============================================================
 
 class ValidationCompletedPayload(BaseModel):
+    evaluation_citation_trace: Optional[Dict[str, Any]] = None
+    evaluation_capture: Optional[Dict[str, Any]] = None
+    execution_metrics: Optional[Dict[str, Any]] = None
     """Model for a completed or failed blockchain validation execution."""
     postId: str
     idValidator: str
@@ -519,7 +535,7 @@ class ValidationCompletedPayload(BaseModel):
         return self
 
 
-class ValidationCompletedResponse(BaseModel):
+class ValidationCompletedResponse(OperationalMessage):
     action: str = "validation_completed"
     order_id: str = ""  # Optional - news-chain may not have order_id, only postId
     payload: ValidationCompletedPayload
@@ -547,13 +563,15 @@ class LightValidationRequestPayload(BaseModel):
     assertion_validation_payload: Optional[AssertionValidationPayloadV2] = None
 
 
-class LightValidationRequest(BaseModel):
+class LightValidationRequest(OperationalMessage):
     action: str = "light_validation_request"
     order_id: str
     payload: LightValidationRequestPayload
 
 
 class LightValidationResponsePayload(BaseModel):
+    evaluation_capture: Optional[Dict[str, Any]] = None
+    execution_metrics: Optional[Dict[str, Any]] = None
     order_id: str
     validation_mode: ValidationMode = ValidationMode.LIGHT
     assertion_index: int
@@ -597,7 +615,7 @@ class LightValidationResponsePayload(BaseModel):
         return self
 
 
-class LightValidationResponse(BaseModel):
+class LightValidationResponse(OperationalMessage):
     action: str = "light_validation_completed"
     order_id: str
     payload: LightValidationResponsePayload

@@ -238,6 +238,8 @@ class RouteDocument(BaseModel):
 
 
 class ResolveRouteResponse(BaseModel):
+    evaluation_capture: dict[str, Any] | None = None
+    execution_metrics: dict[str, Any] | None = None
     route_key: str
     route_state: Literal["FRESH", "MISSING", "STALE"]
     sources: list[RoutedSource] = Field(default_factory=list)

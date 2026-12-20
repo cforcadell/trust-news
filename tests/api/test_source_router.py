@@ -808,6 +808,7 @@ async def test_cold_header_is_gated_and_forwarded_by_http_route(monkeypatch):
 
     app = FastAPI()
     app.include_router(routes_module.router)
+    app.dependency_overrides[routes_module.require_internal_route] = lambda: None
     service = SimpleNamespace(resolve=AsyncMock(return_value=models.ResolveRouteResponse(
         route_key="test", route_state="MISSING", sources=[], router_version="test")))
     app.state.source_router_service = service
@@ -894,7 +895,7 @@ async def test_evaluation_trace_reports_stale_fallback_after_provider_failure(mo
 
 
 @pytest.mark.asyncio
-async def test_evaluation_http_route_exposes_actual_trace_only_with_run_id(monkeypatch):
+async def test_evaluation_http_route_exposes_actual_trace_only_with_run_id(monkeypatch, tmp_path):
     import httpx
     from fastapi import FastAPI
 
@@ -911,20 +912,23 @@ async def test_evaluation_http_route_exposes_actual_trace_only_with_run_id(monke
     monkeypatch.setattr(service_module, "classify_candidates", classify)
     app = FastAPI()
     app.include_router(routes_module.router)
+    app.dependency_overrides[routes_module.require_internal_route] = lambda: None
     app.state.source_router_service = router_service
+    monkeypatch.setenv("EVALUATION_ARTIFACT_ROOT", str(tmp_path))
     run_id = "123e4567-e89b-12d3-a456-426614174000"
+    from common.utils.evaluation_projection import hydrate_evaluation
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://internal") as client:
         result = await client.post("/routes/resolve", json=request().model_dump(mode="json"),
                                    headers={"X-Evaluation-Run-ID": run_id})
         assert result.status_code == 200
-        trace = result.json()["evaluation_trace"]
+        trace = hydrate_evaluation(result.json(), order_id=run_id)["evaluation_trace"]
         assert trace["execution_detail"] == "CAPTURED"
         assert trace["planned_queries"][0]["executed"] is True
         assert trace["query_execution"][0]["returned_urls"] == ["https://idescat.cat/data"]
         warm = await client.post("/routes/resolve", json=request().model_dump(mode="json"),
                                  headers={"X-Evaluation-Run-ID": run_id})
         assert warm.status_code == 200
-        warm_trace = warm.json()["evaluation_trace"]
+        warm_trace = hydrate_evaluation(warm.json(), order_id=run_id)["evaluation_trace"]
         assert warm_trace["execution_detail"] == "NOT_EXECUTED_CACHE"
         assert warm_trace["planned_queries"][0]["executed"] is False
         plain = await client.post("/routes/resolve", json=request().model_dump(mode="json"))

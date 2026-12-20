@@ -4,6 +4,8 @@ metadata:
   name: news-chain
   namespace: apis
 spec:
+  strategy:
+    type: Recreate
   replicas: 0
   strategy:
     type: Recreate
@@ -45,6 +47,8 @@ spec:
               name: news-chain-secrets
               key: PRIVATE_KEY
         volumeMounts:
+        - name: runtime-state
+          mountPath: /var/lib/trustnews/runtime
         - name: kafka-tls
           mountPath: /etc/kafka-tls
           readOnly: true
@@ -53,6 +57,9 @@ spec:
           mountPath: /app/smart-contracts/artifacts/contracts/TrustNews.sol/TrustNews.json
           subPath: TrustNews.json
       volumes:
+      - name: runtime-state
+        persistentVolumeClaim:
+          claimName: news-chain-runtime
       - name: kafka-tls
         secret:
           secretName: s07a-kafka-ca
@@ -62,3 +69,15 @@ spec:
           items:
           - key: "TrustNews.json"
             path: "TrustNews.json"
+
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: news-chain-runtime
+  namespace: apis
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 2Gi

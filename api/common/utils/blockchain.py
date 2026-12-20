@@ -3,7 +3,7 @@ from web3 import Web3
 import logging
 logger = logging.getLogger("blockchain")
 
-def send_signed_tx(w3,function_call, account_address,private_key, gas_estimate=3_000_000) -> str:
+def send_signed_tx(w3,function_call, account_address,private_key, gas_estimate=3_000_000, before_send=None) -> str:
     """Construye, firma y envía tx; devuelve tx_hash (hex) — no espera minado."""
 
 
@@ -21,6 +21,10 @@ def send_signed_tx(w3,function_call, account_address,private_key, gas_estimate=3
         "gasPrice": w3.eth.gas_price
     })
     signed = w3.eth.account.sign_transaction(tx, private_key)
+    if before_send is not None:
+        # Persist the exact signed transaction before a potentially ambiguous
+        # broadcast. Replaying these bytes cannot create a different transfer.
+        before_send(signed.hash.hex(), bytes(signed.rawTransaction).hex())
     tx_hash = w3.eth.send_raw_transaction(signed.rawTransaction)
     tx_hash_hex = tx_hash.hex()
     logger.info(f"Transacción enviada: {tx_hash_hex}")

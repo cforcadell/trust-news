@@ -4,6 +4,8 @@ metadata:
   name: validate-worker
   namespace: apis
 spec:
+  strategy:
+    type: Recreate
   replicas: 1
   selector:
     matchLabels:
@@ -70,6 +72,8 @@ spec:
         - name: KAFKA_CA_FILE
           value: /etc/kafka-tls/ca.crt
         volumeMounts:
+        - name: runtime-state
+          mountPath: /var/lib/trustnews/runtime
         - name: kafka-tls
           mountPath: /etc/kafka-tls
           readOnly: true
@@ -78,6 +82,9 @@ spec:
           subPath: TrustNews.json
 
       volumes:
+      - name: runtime-state
+        persistentVolumeClaim:
+          claimName: validate-worker-runtime
       - name: kafka-tls
         secret:
           secretName: s07a-kafka-ca
@@ -85,3 +92,15 @@ spec:
         configMap:
           name: validator-contract
           items: [{ key: "TrustNews.json", path: "TrustNews.json" }]
+
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: validate-worker-runtime
+  namespace: apis
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 2Gi

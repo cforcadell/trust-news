@@ -4,6 +4,7 @@ from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field, model_validator
 
 from common.models.async_models import Assertion, ValidationErrorDetails, ValidationExecutionStatus, ValidationMode, ValidatorConfig
+from common.models.evaluation import EvaluationContext
 from common.models.veredicto import Validacion
 from common.models.protocol_models import CategoryId
 from common.utils.evidence import EvidenceItem
@@ -104,6 +105,7 @@ class AssertionResult(BaseModel):
 
 
 class OrderDocument(BaseModel):
+    evaluation: EvaluationContext = Field(default_factory=EvaluationContext)
     order_id: str
     text: str = ""
     assertions: List[Assertion] = Field(default_factory=list)

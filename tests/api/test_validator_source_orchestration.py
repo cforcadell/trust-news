@@ -74,6 +74,9 @@ async def test_light_consumer_bounds_parallel_validations(validator, monkeypatch
         async def stop(self):
             self.stopped = True
 
+        async def commit(self, offsets):
+            pass
+
         def __aiter__(self):
             return self
 
@@ -82,7 +85,7 @@ async def test_light_consumer_bounds_parallel_validations(validator, monkeypatch
                 raise StopAsyncIteration
             value = json.dumps({"index": self.index}).encode()
             self.index += 1
-            return SimpleNamespace(value=value)
+            return SimpleNamespace(value=value, topic="requests", partition=0, offset=self.index - 1)
 
     class Producer:
         def __init__(self, *args, **kwargs):
@@ -106,12 +109,12 @@ async def test_light_consumer_bounds_parallel_validations(validator, monkeypatch
     monkeypatch.setattr(validator, "AIOKafkaProducer", Producer)
     monkeypatch.setattr(validator, "kafka_security_kwargs", lambda: {})
     monkeypatch.setattr(validator, "LightValidationRequest", lambda **data: SimpleNamespace(
-        index=data["index"], payload=SimpleNamespace(validation_mode=validator.ValidationMode.LIGHT)))
+        index=data["index"], order_id="order", payload=SimpleNamespace(idAssertion=str(data["index"]), validation_mode=validator.ValidationMode.LIGHT)))
     monkeypatch.setattr(validator, "handle_light_validation_request", handle)
 
     await validator.consume_light_validation_requests()
 
-    assert peak == limit
+    assert peak == min(limit, 3)
     assert sorted(completed) == [0, 1, 2]
     assert validator.light_consumer.stopped
     assert validator.light_producer.stopped
@@ -541,18 +544,22 @@ def test_production_handoff_can_be_replayed_with_identical_prompt(validator, mon
     assert result.validator_input["response_schema_hash"] == response["validator_input"]["response_schema_hash"]
 
 
-def test_evaluation_headers_apply_only_to_light_orders(validator, monkeypatch):
+def test_evaluation_headers_are_fixed_per_order_for_both_modes(validator, monkeypatch):
+    from common.models.evaluation import EvaluationContext
     order_id = "123e4567-e89b-12d3-a456-426614174000"
+    policy = EvaluationContext(level="FULL", cache_mode="COLD", run_id=order_id)
     payload = SimpleNamespace(mode=validator.ValidationMode.LIGHT,
-                              correlation=SimpleNamespace(order_id=order_id))
-    monkeypatch.setenv("EVALUATION_CAPTURE_PIPELINE", "true")
-    monkeypatch.setenv("EVALUATION_CAPTURE_COLD", "true")
-    assert validator.evaluation_headers_for_payload(payload) == {
-        "X-Evaluation-Run-ID": order_id, "X-Evaluation-Cache": "COLD"}
+                             correlation=SimpleNamespace(order_id=order_id, evaluation=policy))
+    expected = {"X-Evaluation-Run-ID": order_id, "X-Evaluation-Cache": "COLD",
+                "X-Evaluation-Level": "FULL", "X-Evaluation-Version": "evaluation-context-v1",
+                "X-Evaluation-Order-ID": "123e4567-e89b-12d3-a456-426614174000"}
+    assert validator.evaluation_headers_for_payload(payload) == expected
     payload.mode = validator.ValidationMode.BLOCKCHAIN
-    assert validator.evaluation_headers_for_payload(payload) == {}
-    payload.mode = validator.ValidationMode.LIGHT
-    monkeypatch.delenv("EVALUATION_CAPTURE_PIPELINE")
+    assert validator.evaluation_headers_for_payload(payload) == expected
+    monkeypatch.setenv("EVALUATION_CAPTURE_PIPELINE", "false")
+    assert validator.evaluation_headers_for_payload(payload) == expected
+    payload.correlation.evaluation = EvaluationContext()
+    monkeypatch.setenv("EVALUATION_CAPTURE_PIPELINE", "true")
     assert validator.evaluation_headers_for_payload(payload) == {}
 
 
@@ -563,7 +570,9 @@ def test_evaluation_headers_reach_router_and_evidence_search(validator, monkeypa
     monkeypatch.setenv("EVALUATION_CAPTURE_COLD", "true")
     payload = minimal_payload()
     payload.mode = validator.ValidationMode.LIGHT
-    payload.correlation = SimpleNamespace(order_id="123e4567-e89b-12d3-a456-426614174000")
+    from common.models.evaluation import EvaluationContext
+    payload.correlation = SimpleNamespace(order_id="123e4567-e89b-12d3-a456-426614174000",
+        evaluation=EvaluationContext(level="FULL", cache_mode="COLD", run_id="123e4567-e89b-12d3-a456-426614174000"))
     calls = []
 
     class Response:
@@ -579,4 +588,6 @@ def test_evaluation_headers_reach_router_and_evidence_search(validator, monkeypa
     validator.fetch_evidences_for_payload(payload)
     assert len(calls) == 2
     assert calls[0][1] == calls[1][1] == {
-        "X-Evaluation-Run-ID": payload.correlation.order_id, "X-Evaluation-Cache": "COLD"}
+        "X-Evaluation-Run-ID": payload.correlation.order_id, "X-Evaluation-Cache": "COLD",
+        "X-Evaluation-Level": "FULL", "X-Evaluation-Version": "evaluation-context-v1",
+                "X-Evaluation-Order-ID": "123e4567-e89b-12d3-a456-426614174000"}

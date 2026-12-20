@@ -13,7 +13,7 @@ from dotenv import load_dotenv
 from web3 import Web3
 from web3.middleware import geth_poa_middleware
 
-from aiokafka import AIOKafkaProducer
+from common.utils.kafka_delivery import BoundedKafkaProducer as AIOKafkaProducer, consumer_size_kwargs
 
 from common.category_catalog import CATEGORY_IDS
 from common.utils.blockchain import send_signed_tx, wait_for_receipt_blocking
@@ -738,7 +738,8 @@ async def blockchain_event_listener():
                                 validation_json = json.loads(content_str)
 
                                 msg = ValidationCompletedResponse(
-                                    order_id="",
+                                    order_id=validation_json.get("order_id", ""),
+                                    evaluation=validation_json.get("evaluation", {}),
                                     payload=ValidationCompletedPayload(
                                         postId=post_id,
                                         idValidator=validator,
@@ -756,6 +757,8 @@ async def blockchain_event_listener():
                                         llm_usage=validation_json.get("llm_usage"),
                                         resolved_model=validation_json.get("resolved_model"),
                                         evidence_search_response=validation_json.get("evidence_search_response"),
+                                        evaluation_capture=validation_json.get("evaluation_capture"),
+                                        search_policy=validation_json.get("search_policy"),
                                         execution_status=ValidationExecutionStatus.COMPLETED,
                                     ),
                                 )
@@ -788,6 +791,7 @@ async def consume_register_kafka():
         bootstrap_servers=KAFKA_BOOTSTRAP,
         group_id="trustnews-api-group",
         auto_offset_reset="earliest",
+        **consumer_size_kwargs(),
         **kafka_security_kwargs(),
     )
     producer = AIOKafkaProducer(bootstrap_servers=KAFKA_BOOTSTRAP, **kafka_security_kwargs())
@@ -860,6 +864,7 @@ async def consume_register_kafka():
                 response_model = BlockchainRegisteredResponse(
                     action="blockchain_registered",
                     order_id=order_id,
+                    evaluation=payload_msg.get("evaluation", {}),
                     payload=result
                 )
 
@@ -877,6 +882,7 @@ async def consume_register_kafka():
                 logger.error(f"[{payload_msg.get('order_id', 'N/A')}] ❌ Error de validación: {ve}")
                 failure = BlockchainRegistrationFailedResponse(
                     order_id=payload_msg.get("order_id", ""),
+                    evaluation=payload_msg.get("evaluation", {}),
                     payload={
                         "stage": stage,
                         "code": "BLOCKCHAIN_CONTRACT_VALIDATION_FAILED",
@@ -894,6 +900,7 @@ async def consume_register_kafka():
                 logger.exception(f"[{payload_msg.get('order_id', 'N/A')}] 💥 Error inesperado: {e}")
                 failure = BlockchainRegistrationFailedResponse(
                     order_id=payload_msg.get("order_id", ""),
+                    evaluation=payload_msg.get("evaluation", {}),
                     payload={
                         "stage": stage,
                         "code": "BLOCKCHAIN_REGISTRATION_FAILED",

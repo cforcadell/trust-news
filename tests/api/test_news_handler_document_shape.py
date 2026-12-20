@@ -133,6 +133,37 @@ def test_generated_payload_requires_the_canonical_document():
         )
 
 
+def test_duplicate_blockchain_assertions_do_not_reset_active_validations(monkeypatch):
+    module = load_news_handler_module()
+    document = module.build_assertions_document_v2(
+        text="Texto de prueba", assertions=[assertion_payload()],
+        mode=module.ValidationMode.BLOCKCHAIN, provider="test",
+    )
+    order = {"order_id": "order-1", "status": module.PENDING_STATUS, "validation_mode": "BLOCKCHAIN",
+             "validations": {"1": {"validator-1": {"approval": 1}}}}
+    updates = []
+
+    async def get_order(_):
+        return order
+
+    async def update_order(_, change):
+        updates.append(change)
+
+    async def log_event(*_):
+        return None
+
+    monkeypatch.setattr(module, "get_order_doc", get_order)
+    monkeypatch.setattr(module, "update_order", update_order)
+    monkeypatch.setattr(module, "log_event", log_event)
+    asyncio.run(module.process_kafka_message({
+        "action": "assertions_generated", "order_id": "order-1",
+        "payload": {"assertions_document": document.model_dump(mode="json")},
+    }))
+
+    assert order["validations"]["1"]["validator-1"]["approval"] == 1
+    assert all("validations" not in change.get("$set", change) for change in updates)
+
+
 def test_start_light_flow_stores_the_full_protocol_document(monkeypatch):
     module = load_news_handler_module()
     calls = {}
@@ -196,6 +227,10 @@ def test_start_light_flow_stores_the_full_protocol_document(monkeypatch):
 
 def test_blockchain_request_publishes_only_the_canonical_cid(monkeypatch):
     module = load_news_handler_module()
+    async def get_order(_):
+        return {"evaluation": {"level": "OFF"}}
+    monkeypatch.setattr(module, "get_order_doc", get_order)
+
     calls = {}
 
     class Producer:
@@ -280,6 +315,10 @@ def test_blockchain_registered_merges_assignments_with_canonical_document(monkey
 
 def test_blockchain_registration_failure_is_terminal_and_auditable(monkeypatch):
     module = load_news_handler_module()
+    async def get_order(_):
+        return {"evaluation": {"level": "OFF"}}
+    monkeypatch.setattr(module, "get_order_doc", get_order)
+
     updates = []
 
     async def fake_update_order(order_id, update):
@@ -335,6 +374,10 @@ def test_legacy_validation_weight_fallback_is_marked(monkeypatch):
 
 def test_validation_log_persists_frozen_weight_fields(monkeypatch):
     module = load_news_handler_module()
+    async def get_order(_):
+        return {"evaluation": {"level": "OFF"}}
+    monkeypatch.setattr(module, "get_order_doc", get_order)
+
     inserted = {}
 
     class FakeCollection:

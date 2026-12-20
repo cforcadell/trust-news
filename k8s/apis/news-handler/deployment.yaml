@@ -4,6 +4,8 @@ metadata:
   name: news-handler
   namespace: apis
 spec:
+  strategy:
+    type: Recreate
   replicas: 1
   selector:
     matchLabels:
@@ -27,6 +29,8 @@ spec:
       containers:
       - name: news-handler
         volumeMounts:
+        - name: runtime-state
+          mountPath: /var/lib/trustnews/runtime
         - name: kafka-tls
           mountPath: /etc/kafka-tls
           readOnly: true
@@ -53,6 +57,21 @@ spec:
         - secretRef:
             name: s03-client-assermetry-news-handler
       volumes:
+      - name: runtime-state
+        persistentVolumeClaim:
+          claimName: news-handler-runtime
       - name: kafka-tls
         secret:
           secretName: s07a-kafka-ca
+
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: news-handler-runtime
+  namespace: apis
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 2Gi

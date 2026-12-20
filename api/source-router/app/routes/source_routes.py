@@ -1,6 +1,7 @@
 from typing import Annotated
 import logging
-from common.utils.evaluation_context import evaluation_context
+from common.utils.evaluation_context import evaluation_context, request_evaluation_policy, evaluation_order_scope
+from common.utils.evaluation_projection import project_evaluation
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from common.security.engine import require_internal_route
@@ -55,7 +56,8 @@ async def resolve_route(payload: ResolveRouteRequest, source_router=Depends(serv
         }
         logging.getLogger(__name__).info({"event": "evaluation.route", "run_id": run_id,
                                          "route_key": response.route_key, "route_state": response.route_state, "cold": cold})
-    return response
+    return ResolveRouteResponse(**project_evaluation(response.model_dump(mode="json", exclude_none=True),
+        request_evaluation_policy(request), stage="router", order_id=evaluation_order_scope(request, request_evaluation_policy(request)), validation_id=response.route_key))
 
 
 def stored_response(route) -> StoredRouteResponse:

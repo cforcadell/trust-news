@@ -1,3 +1,4 @@
+from common.models.evaluation import evaluation_policy
 import os
 import json
 import asyncio
@@ -7,7 +8,8 @@ import time
 import uuid
 from typing import Any, List, Optional
 
-from aiokafka import AIOKafkaConsumer, AIOKafkaProducer
+from aiokafka import AIOKafkaConsumer
+from common.utils.kafka_delivery import BoundedKafkaProducer as AIOKafkaProducer, consumer_size_kwargs, consume_durable, runtime_journal
 from fastapi import FastAPI, HTTPException, Query, Depends, Request
 from common.security.engine import USER_TOKEN_HEADER, configure_route_guard, require_internal_route
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -400,14 +402,22 @@ async def extract_assertions_from_text(text: str, trace: Optional[dict] = None) 
     return await _call_configured_llm(text, trace)
 
 
+def generation_metrics(trace):
+    return {key: value for key, value in (trace or {}).items() if key in {
+        "provider", "model", "config_version", "duration_seconds", "request_build_seconds",
+        "structured_completion_seconds", "parse_seconds", "usage", "status"}}
+
+
 async def publish_assertions_not_generated(
     producer: AIOKafkaProducer,
     order_id: str,
     text: str,
     error: str,
     trace: Optional[dict] = None,
+    evaluation=None,
 ):
     payload = AssertionsNotGeneratedPayload(
+        execution_metrics=generation_metrics(trace),
         text=text,
         publisher=AI_PROVIDER,
         error=error,
@@ -416,6 +426,7 @@ async def publish_assertions_not_generated(
     )
     response = AssertionsNotGeneratedResponse(
         action="assertions_not_generated",
+        evaluation=evaluation_policy(evaluation),
         order_id=order_id,
         payload=payload,
     )
@@ -465,8 +476,15 @@ async def process_message_bytes(message: bytes, producer: AIOKafkaProducer):
         logger.error(f"Request inválido (no cumple GenerateAssertionsRequest): {e}")
         return
 
+    journal = runtime_journal("generation")
+    previous = journal.result(req.order_id)
+    if previous:
+        await producer.send_and_wait(OUTPUT_TOPIC, json.dumps(previous).encode())
+        journal.db.close()
+        return
+    journal.db.close()
     logger.info(f"[{req.order_id}] Generando aserciones (provider={AI_PROVIDER})")
-    trace = {} if os.getenv("EVALUATION_CAPTURE_GENERATION", "false").lower() == "true" else None
+    trace = {}
     
     # Llamada al LLM: ahora devuelve directamente objetos Assertion
     try:
@@ -474,14 +492,14 @@ async def process_message_bytes(message: bytes, producer: AIOKafkaProducer):
     except HTTPException as he:
         logger.error(f"[{req.order_id}] Error LLM: {he.detail}")
         try:
-            await publish_assertions_not_generated(producer, req.order_id, req.payload.text, str(he.detail), trace)
+            await publish_assertions_not_generated(producer, req.order_id, req.payload.text, str(he.detail), trace, req.evaluation)
         except Exception as e:
             logger.exception(f"[{req.order_id}] Error publicando assertions_not_generated: {e}")
         return
     except Exception as e:
         logger.exception(f"[{req.order_id}] Error inesperado extrayendo aserciones: {e}")
         try:
-            await publish_assertions_not_generated(producer, req.order_id, req.payload.text, str(e), trace)
+            await publish_assertions_not_generated(producer, req.order_id, req.payload.text, str(e), trace, req.evaluation)
         except Exception as publish_error:
             logger.exception(f"[{req.order_id}] Error publicando assertions_not_generated: {publish_error}")
         return
@@ -496,6 +514,7 @@ async def process_message_bytes(message: bytes, producer: AIOKafkaProducer):
                 req.payload.text,
                 "No se extrajeron aserciones.",
                 trace,
+                req.evaluation,
             )
         except Exception as e:
             logger.exception(f"[{req.order_id}] Error publicando assertions_not_generated: {e}")
@@ -535,10 +554,11 @@ async def process_message_bytes(message: bytes, producer: AIOKafkaProducer):
                 [item.value for item in assertion.context.temporal_context],
             )
         payload = AssertionGeneratedPayload(
+            execution_metrics=generation_metrics(trace),
             assertions_document=assertions_document,
             evaluation_trace=trace if trace and trace.get("status") else None,
         )
-        response = AssertionsGeneratedResponse(action="assertions_generated", order_id=req.order_id, payload=payload)
+        response = AssertionsGeneratedResponse(action="assertions_generated", evaluation=req.evaluation, order_id=req.order_id, payload=payload)
     except ValidationError as e:
         logger.exception(f"[{req.order_id}] Error validando AssertionsGeneratedResponse: {e}")
         return
@@ -546,6 +566,9 @@ async def process_message_bytes(message: bytes, producer: AIOKafkaProducer):
     # Enviar al topic de respuestas
     try:
         msg_bytes = response.model_dump_json(exclude_none=True).encode("utf-8")
+        journal = runtime_journal("generation")
+        journal.save_result(req.order_id, json.loads(msg_bytes))
+        journal.db.close()
         await producer.send_and_wait(OUTPUT_TOPIC, msg_bytes)
         logger.info(f"[{req.order_id}] Publicado assertions_generated en topic {OUTPUT_TOPIC}")
     except Exception as e:
@@ -560,6 +583,8 @@ async def consume_and_process():
         bootstrap_servers=BROKER_URL,
         group_id="generate-assertions-group",
         auto_offset_reset="earliest",
+        enable_auto_commit=False,
+        **consumer_size_kwargs(),
         **kafka_security_kwargs(),
     )
     producer = AIOKafkaProducer(bootstrap_servers=BROKER_URL, **kafka_security_kwargs())
@@ -579,11 +604,7 @@ async def consume_and_process():
             await asyncio.sleep(RETRY_DELAY)
 
     try:
-        async for msg in consumer:
-            try:
-                await process_message_bytes(msg.value, producer)
-            except Exception as e:
-                logger.exception(f"Error procesando mensaje Kafka: {e}")
+        await consume_durable(consumer, lambda value: process_message_bytes(value, producer), name="generation-inbox")
     finally:
         await consumer.stop()
         await producer.stop()

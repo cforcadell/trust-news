@@ -4,6 +4,8 @@ metadata:
   name: generate-asertions
   namespace: apis
 spec:
+  strategy:
+    type: Recreate
   replicas: 1
   selector:
     matchLabels:
@@ -27,6 +29,8 @@ spec:
       containers:
       - name: generate-asertions
         volumeMounts:
+        - name: runtime-state
+          mountPath: /var/lib/trustnews/runtime
         - name: kafka-tls
           mountPath: /etc/kafka-tls
           readOnly: true
@@ -53,6 +57,21 @@ spec:
         - name: IPFS_API_CAT
           value: "http://ipfs-fastapi.apis.svc.cluster.local:8060/api/v0/cat"
       volumes:
+      - name: runtime-state
+        persistentVolumeClaim:
+          claimName: generate-asertions-runtime
       - name: kafka-tls
         secret:
           secretName: s07a-kafka-ca
+
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: generate-asertions-runtime
+  namespace: apis
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 2Gi

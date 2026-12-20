@@ -38,3 +38,4 @@ patches:
   - path: patch-config-ai.yaml
   - path: ../../../../../s03/runtime/patches/apis-validate-service-3-deployment.json
   - path: ../../../../../s03/runtime/patches/apis-validate-service-3-service.json
+  - path: evaluation-artifacts.patch.yaml

@@ -102,6 +102,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--apply", action="store_true", help="Apply administrative PREPARE, ACTION or CLEANUP mutations")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--max-e2e-tests", type=int, default=15)
+    parser.add_argument("--evaluation-level", action="append", choices=("OFF", "SUMMARY", "FULL"),
+                        default=[], help="Repeat to compare levels in TEST; each level reserves one E2E request")
     parser.add_argument("--provider-mode", choices=("mock", "real"), default="real")
     parser.add_argument("--campaign-spec-file", type=Path, help="Versioned disposable organizations and identities for PREPARE")
     parser.add_argument("--gateway-url", help="Gateway URL reachable from TEST; required in split kind PREPARE")
@@ -605,6 +607,10 @@ def validate_phase_args(args: argparse.Namespace) -> None:
         private_file(args.deployment_evidence_file)
     if args.phase == "test" and args.apply:
         raise ValueError("TEST has no administrative --apply operation")
+    if len(args.evaluation_level) != len(set(args.evaluation_level)):
+        raise ValueError("--evaluation-level values must not repeat")
+    if args.evaluation_level and args.phase != "test":
+        raise ValueError("--evaluation-level is only valid in TEST")
     if args.phase == "admin-action" and not args.apply:
         raise ValueError("ADMIN ACTION requires --apply after reviewing the request")
 
@@ -733,9 +739,13 @@ def campaign_quota_snapshot(args: argparse.Namespace, admin: Campaign) -> str:
             or results.get("environment") != args.environment or not isinstance(results.get("orders"), dict)):
         raise RuntimeError("Quota snapshot needs matching TEST results")
     orders = results["orders"]
+    expected_orders = {alias: 1 for alias in orders}
+    for extra in results.get("extra_orders", []):
+        if isinstance(extra, dict) and extra.get("alias"):
+            expected_orders[extra["alias"]] = expected_orders.get(extra["alias"], 1) + 1
     for alias, row in admin.state["users"].items():
         quota = admin.db["clients_quotas"].find_one({"client_id": f"user_{row['subject']}"}) or {}
-        expected = 1 if alias in orders else 0
+        expected = expected_orders.get(alias, 0)
         if (quota.get("consumed", {}).get("news_generation") != expected
                 or quota.get("reserved", {}).get("news_generation", 0) != 0):
             return "FAILED"
@@ -745,7 +755,7 @@ def campaign_quota_snapshot(args: argparse.Namespace, admin: Campaign) -> str:
         for alias, row in admin.state["integrations"].items():
             if row["org_id"] != org_id:
                 continue
-            expected = 1 if alias in orders else 0
+            expected = expected_orders.get(alias, 0)
             org_expected += expected
             quota = (org.get("integrations") or {}).get(row["integration_id"]) or {}
             if (quota.get("consumed", {}).get("news_generation") != expected
@@ -879,7 +889,8 @@ def external_test(args: argparse.Namespace) -> None:
                             budget_path=args.state_dir / "e2e-budget.json", max_e2e_tests=args.max_e2e_tests,
                             frontend_url=args.frontend_url, gateway_url=args.gateway_url,
                             cert_file=args.cert_file, key_file=args.key_file, ca_file=args.ca_file,
-                            news_file=args.news_file, root=ROOT, resume=args.resume)
+                            news_file=args.news_file, root=ROOT, resume=args.resume,
+                            evaluation_levels=args.evaluation_level)
     try:
         result = runner.run()
     except Exception:

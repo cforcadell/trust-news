@@ -87,7 +87,10 @@ ORDER_VALIDATION_DEADLINE_HEADER = "X-Order-Validation-Deadline-Minutes"
 
 @app.get("/capabilities", tags=["Capabilities"])
 async def capabilities():
-    return {"blockchain_enabled": BLOCKCHAIN_ENABLED}
+    return {"blockchain_enabled": BLOCKCHAIN_ENABLED, "evaluation": {
+        "schema_version": "evaluation-context-v1", "default_level": "OFF",
+        "levels": ["OFF", "SUMMARY", "FULL"], "requires_authorization": True,
+        "full_requires_storage": True, "limits_profile": "evaluation-limits-v1"}}
 
 
 def require_blockchain_enabled() -> None:
@@ -560,6 +563,8 @@ async def proxy_get_order(order_id: str, request: Request, auth_payload: dict = 
     admin = str(is_read_all_user(auth_payload)).lower()
     
     target_url = f"{NEWS_HANDLER_URL}/orders/{order_id}?client_id={client_id}&admin={admin}"
+    if request.query_params.get("include_evaluation") == "true":
+        target_url += "&include_evaluation=true"
     return await proxy_request(request, target_url)
 
 @router.get("/orders/checkOrderConsistency/{order_id}", tags=["Orders"])

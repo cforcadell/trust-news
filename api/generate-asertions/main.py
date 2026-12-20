@@ -4,8 +4,10 @@ import json
 import asyncio
 import logging
 import math
+import re
 import time
 import uuid
+from contextlib import closing
 from typing import Any, List, Optional
 
 from aiokafka import AIOKafkaConsumer
@@ -36,6 +38,8 @@ from common.models.async_models import (
     AssertionsGeneratedResponse,
     AssertionsNotGeneratedPayload,
     AssertionsNotGeneratedResponse,
+    GenerationEvaluationTrace,
+    ValidationErrorDetails,
     Assertion,
     AssertionGeneratedPayload,
     TextoEntrada,
@@ -55,7 +59,7 @@ from common.routing_taxonomy import (
 from common.utils.quotas_client import integration_quota_operation, integration_quota_payload
 from common.utils.kafka_contracts import DEFAULT_KAFKA_BOOTSTRAP, DEFAULT_TOPIC_REQUESTS_GENERATE, DEFAULT_TOPIC_RESPONSES, kafka_security_kwargs
 from common.utils.llm_json import parse_model_list
-from common.llm import LLMConfigurationError, LLMRequest, acomplete_structured_with_repair
+from common.llm import LLMConfigurationError, LLMRequest, LLMResponseError, acomplete_structured_with_repair, parse_structured_json
 from common.utils.llm_runtime import fetch_llm_runtime_override
 
 # ============================================================
@@ -256,8 +260,43 @@ def get_assertions_schema() -> dict:
     return AssertionBatch.model_json_schema(by_alias=True)
 
 
-def parse_assertions_content(content) -> List[Assertion]:
-    return parse_model_list(content, Assertion, list_key="assertions", id_field="idAssertion")
+def parse_assertions_content(content, trace: Optional[dict] = None) -> List[Assertion]:
+    """Accept valid candidates independently while keeping the provider schema strict."""
+    if trace is not None:
+        trace.update(candidate_count=None, assertion_count=0, discarded_assertion_count=0,
+                     discarded_assertions=[], discarded_diagnostics_truncated=False, generation_outcome="FAILED")
+    payload = parse_structured_json(content) if isinstance(content, str) else content
+    if not isinstance(payload, dict) or set(payload) != {"assertions"} or not isinstance(payload["assertions"], list):
+        raise LLMResponseError("Expected an object containing an assertions array")
+    candidates = payload["assertions"]
+    discarded_count = 0
+    issues = []
+
+    def reject(index, item, error):
+        nonlocal discarded_count
+        discarded_count += 1
+        if len(issues) < 32:
+            if error is None:
+                issues.append({"code": "ASSERTION_LIMIT_EXCEEDED", "assertion_index": index,
+                               "location": f"assertions.{index}", "message": "Assertion limit reached"})
+            else:
+                first = error.errors(include_url=False, include_context=False, include_input=False)[0]
+                first["loc"] = ("assertions", index, *first.get("loc", ()))
+                issues.append(generation_validation_issue(first, candidates))
+
+    assertions = parse_model_list(candidates, Assertion, id_field="idAssertion",
+                                  on_rejected=reject, max_items=MAX_ASSERTIONS, validate_item=Assertion.to_enriched)
+    assertions = [item.model_copy(update={"idAssertion": str(index + 1), "assertion_id": index + 1,
+                                          "assertion_index": index}) for index, item in enumerate(assertions)]
+    if trace is not None:
+        trace.update(candidate_count=len(candidates), assertion_count=len(assertions),
+                     discarded_assertion_count=discarded_count, discarded_assertions=issues,
+                     discarded_diagnostics_truncated=discarded_count > len(issues),
+                     generation_outcome=("PARTIAL" if discarded_count else "COMPLETE") if assertions else "FAILED")
+    if not assertions:
+        raise LLMResponseError("No valid assertions in the response: " + "; ".join(
+            f"{issue['location']}: {issue['message']}" for issue in issues))
+    return assertions
 
 
 def build_assertions_llm_request(text: str, model: str) -> LLMRequest:
@@ -285,6 +324,33 @@ def build_assertions_repair_prompt(invalid_response: str, validation_error: str)
     )
 
 
+def generation_validation_issue(error, assertions):
+    location_parts = list(error.get("loc") or ())
+    assertion_index = (location_parts[1] if len(location_parts) > 1 and location_parts[0] == "assertions"
+                       and isinstance(location_parts[1], int) else None)
+    assertion = assertions[assertion_index] if assertion_index is not None and 0 <= assertion_index < len(assertions) else {}
+    assertion = assertion if isinstance(assertion, dict) else {}
+    context = assertion.get("context")
+    jurisdiction = context.get("jurisdiction") if isinstance(context, dict) else None
+    jurisdiction = jurisdiction if isinstance(jurisdiction, dict) else {}
+    message = str(error.get("msg") or "Schema validation failed")[:250]
+    code = "SCHEMA_VALIDATION_ERROR"
+    if "jurisdiction" in location_parts:
+        code = "JURISDICTION_CONTRACT_MISMATCH"
+    elif "is not compatible with categoryId" in message:
+        code = "TOPIC_CATEGORY_MISMATCH"
+        location_parts.append("categoryId")
+    identifier = assertion.get("idAssertion")
+    identifier = str(identifier) if isinstance(identifier, (str, int)) else ""
+    scope = jurisdiction.get("scope")
+    return {"code": code, "assertion_index": assertion_index,
+            "assertion_id": identifier if re.fullmatch(r"[A-Za-z0-9_-]{1,64}", identifier) else None,
+            "location": (".".join(str(part) for part in location_parts) or "response")[:200], "message": message,
+            "jurisdiction_scope": scope if isinstance(scope, str) and scope in {item.value for item in JurisdictionScope} else None,
+            "present_jurisdiction_fields": [field for field in ("country_code", "region_code", "jurisdiction_code", "applicable_country_codes")
+                                             if jurisdiction.get(field) not in (None, [], "")]}
+
+
 def summarize_assertion_validation(invalid_response: str) -> list[dict[str, Any]]:
     """Return actionable schema diagnostics without retaining generated content."""
     try:
@@ -300,34 +366,8 @@ def summarize_assertion_validation(invalid_response: str) -> list[dict[str, Any]
     except ValidationError as exc:
         payload = payload if isinstance(payload, dict) else {}
         assertions = payload.get("assertions") if isinstance(payload.get("assertions"), list) else []
-        issues = []
-        for error in exc.errors(include_url=False, include_context=False, include_input=False):
-            location_parts = list(error.get("loc") or ())
-            assertion_index = (
-                location_parts[1]
-                if len(location_parts) > 1
-                and location_parts[0] == "assertions"
-                and isinstance(location_parts[1], int)
-                else None
-            )
-            assertion = assertions[assertion_index] if assertion_index is not None and assertion_index < len(assertions) else {}
-            assertion = assertion if isinstance(assertion, dict) else {}
-            jurisdiction = ((assertion.get("context") or {}).get("jurisdiction") or {})
-            jurisdiction = jurisdiction if isinstance(jurisdiction, dict) else {}
-            present_fields = [
-                field for field in ("country_code", "region_code", "jurisdiction_code", "applicable_country_codes")
-                if jurisdiction.get(field) not in (None, [], "")
-            ]
-            issues.append({
-                "code": "JURISDICTION_CONTRACT_MISMATCH" if "jurisdiction" in location_parts else "SCHEMA_VALIDATION_ERROR",
-                "assertion_index": assertion_index,
-                "assertion_id": str(assertion.get("idAssertion")) if assertion.get("idAssertion") is not None else None,
-                "location": ".".join(str(part) for part in location_parts) or "response",
-                "message": str(error.get("msg") or "Schema validation failed"),
-                "jurisdiction_scope": jurisdiction.get("scope"),
-                "present_jurisdiction_fields": present_fields,
-            })
-        return issues
+        return [generation_validation_issue(error, assertions)
+                for error in exc.errors(include_url=False, include_context=False, include_input=False)[:32]]
 
 
 async def _call_configured_llm(text: str, trace: Optional[dict] = None) -> List[Assertion]:
@@ -343,7 +383,7 @@ async def _call_configured_llm(text: str, trace: Optional[dict] = None) -> List[
                      repair_used=False, duration_seconds=0.0, assertion_count=0)
     if not model:
         if trace is not None:
-            trace.update(status="FAILED", error_type="LLMConfigurationError")
+            trace.update(status="FAILED", error_type="LLMConfigurationError", generation_outcome="FAILED")
         return []
     def repair_prompt(invalid_response, validation_error):
         if trace is not None:
@@ -358,6 +398,13 @@ async def _call_configured_llm(text: str, trace: Optional[dict] = None) -> List[
             trace.setdefault("usage", []).append(
                 response.usage.model_dump(mode="json") if response.usage else {}
             )
+    def parse_candidates(content):
+        parse_started = time.monotonic()
+        try:
+            return parse_assertions_content(content, trace)
+        finally:
+            if trace is not None:
+                trace["parse_seconds"] = round((trace.get("parse_seconds") or 0) + time.monotonic() - parse_started, 6)
     try:
         phase_started = time.monotonic()
         request = build_assertions_llm_request(text, model)
@@ -366,26 +413,24 @@ async def _call_configured_llm(text: str, trace: Optional[dict] = None) -> List[
             trace["request_build_seconds"] = round(time.monotonic() - phase_started, 6)
         phase_started = time.monotonic()
         try:
-            batch = await acomplete_structured_with_repair(
+            assertions = await acomplete_structured_with_repair(
                 AI_PROVIDER, request, repair_prompt, usage_observer=record_usage if trace is not None else None,
+                response_parser=parse_candidates,
             )
         finally:
             if trace is not None:
                 trace["structured_completion_seconds"] = round(time.monotonic() - phase_started, 6)
-        phase_started = time.monotonic()
-        assertions = parse_assertions_content(batch.model_dump(mode="json"))
         if trace is not None:
-            trace.update(status="COMPLETED", assertion_count=len(assertions),
-                         parse_seconds=round(time.monotonic() - phase_started, 6))
+            trace.update(status="COMPLETED", assertion_count=len(assertions))
         return assertions
     except LLMConfigurationError as exc:
         if trace is not None:
-            trace.update(status="FAILED", error_type=type(exc).__name__)
+            trace.update(status="FAILED", error_type=type(exc).__name__, generation_outcome="FAILED")
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     except Exception as exc:
         if trace is not None:
             final_response = getattr(exc, "response_content", None)
-            trace.update(status="FAILED", error_type=type(exc).__name__)
+            trace.update(status="FAILED", error_type=type(exc).__name__, generation_outcome="FAILED")
             if isinstance(final_response, str):
                 trace["validation_issues"] = summarize_assertion_validation(final_response)
         raise HTTPException(status_code=503, detail=exception_message(exc)) from exc
@@ -405,7 +450,20 @@ async def extract_assertions_from_text(text: str, trace: Optional[dict] = None) 
 def generation_metrics(trace):
     return {key: value for key, value in (trace or {}).items() if key in {
         "provider", "model", "config_version", "duration_seconds", "request_build_seconds",
-        "structured_completion_seconds", "parse_seconds", "usage", "status"}}
+        "structured_completion_seconds", "parse_seconds", "usage", "status", "structured_attempts", "repair_used",
+        "generation_outcome", "candidate_count", "assertion_count", "discarded_assertion_count",
+        "discarded_assertions", "discarded_diagnostics_truncated"}}
+
+
+def generation_error_details(trace, *, code=None, status_code=None):
+    if code is None:
+        code = ("NO_VALID_ASSERTIONS" if (trace or {}).get("candidate_count") is not None
+                and (trace or {}).get("error_type") == "LLMResponseError" else "GENERATION_FAILED")
+    messages = {"NO_VALID_ASSERTIONS": "No valid assertions were generated",
+                "GENERATION_DOCUMENT_INVALID": "Could not build the assertions document",
+                "GENERATION_FAILED": "Assertion generation failed"}
+    return ValidationErrorDetails(stage="GENERATION", code=code, message=messages[code],
+                                  retryable=False, status_code=status_code)
 
 
 async def publish_assertions_not_generated(
@@ -415,14 +473,26 @@ async def publish_assertions_not_generated(
     error: str,
     trace: Optional[dict] = None,
     evaluation=None,
+    error_details: Optional[ValidationErrorDetails] = None,
 ):
+    if trace is not None:
+        trace.setdefault("provider", AI_PROVIDER)
+        trace.setdefault("temperature", TEMPERATURE)
+        trace.update(status="FAILED", generation_outcome="FAILED")
+    evaluation_trace = None
+    if trace and trace.get("status"):
+        try:
+            evaluation_trace = GenerationEvaluationTrace.model_validate(trace)
+        except ValidationError:
+            logger.warning("[%s] Generation error trace does not satisfy its contract", order_id)
     payload = AssertionsNotGeneratedPayload(
         execution_metrics=generation_metrics(trace),
         text=text,
         publisher=AI_PROVIDER,
         error=error,
-        attempts=NUM_REINTENTOS,
-        evaluation_trace=trace if trace and trace.get("status") else None,
+        attempts=(trace or {}).get("structured_attempts", NUM_REINTENTOS),
+        error_details=error_details or generation_error_details(trace),
+        evaluation_trace=evaluation_trace,
     )
     response = AssertionsNotGeneratedResponse(
         action="assertions_not_generated",
@@ -430,10 +500,18 @@ async def publish_assertions_not_generated(
         order_id=order_id,
         payload=payload,
     )
-    msg_bytes = response.model_dump_json(exclude_none=True).encode("utf-8")
-    await producer.send_and_wait(OUTPUT_TOPIC, msg_bytes)
+    await publish_generation_result(producer, response)
     logger.info(f"[{order_id}] Publicado assertions_not_generated en topic {OUTPUT_TOPIC}")
 
+
+async def publish_generation_result(producer, response):
+    msg_bytes = response.model_dump_json(exclude_none=True).encode("utf-8")
+    journal = runtime_journal("generation")
+    with closing(journal.db):
+        # Use the same result journal for both successful and failed generation.
+        # A delivery retry must reuse the response without repeating inference.
+        journal.save_result(response.order_id, json.loads(msg_bytes))
+    await producer.send_and_wait(OUTPUT_TOPIC, msg_bytes)
 
 
 
@@ -467,22 +545,21 @@ async def process_message_bytes(message: bytes, producer: AIOKafkaProducer):
         payload_msg = json.loads(message.decode("utf-8"))
     except Exception as e:
         logger.error(f"Mensaje Kafka no JSON: {e}")
-        return
+        raise
 
     # Validar request mínimo con Pydantic (GenerateAssertionsRequest)
     try:
         req = GenerateAssertionsRequest(**payload_msg)
     except ValidationError as e:
         logger.error(f"Request inválido (no cumple GenerateAssertionsRequest): {e}")
-        return
+        raise
 
     journal = runtime_journal("generation")
-    previous = journal.result(req.order_id)
+    with closing(journal.db):
+        previous = journal.result(req.order_id)
     if previous:
         await producer.send_and_wait(OUTPUT_TOPIC, json.dumps(previous).encode())
-        journal.db.close()
         return
-    journal.db.close()
     logger.info(f"[{req.order_id}] Generando aserciones (provider={AI_PROVIDER})")
     trace = {}
     
@@ -491,33 +568,25 @@ async def process_message_bytes(message: bytes, producer: AIOKafkaProducer):
         assertion_objs = await extract_assertions_from_text(req.payload.text, trace=trace) if trace is not None else await extract_assertions_from_text(req.payload.text)
     except HTTPException as he:
         logger.error(f"[{req.order_id}] Error LLM: {he.detail}")
-        try:
-            await publish_assertions_not_generated(producer, req.order_id, req.payload.text, str(he.detail), trace, req.evaluation)
-        except Exception as e:
-            logger.exception(f"[{req.order_id}] Error publicando assertions_not_generated: {e}")
+        await publish_assertions_not_generated(producer, req.order_id, req.payload.text, str(he.detail), trace, req.evaluation,
+                                               generation_error_details(trace, status_code=he.status_code))
         return
     except Exception as e:
         logger.exception(f"[{req.order_id}] Error inesperado extrayendo aserciones: {e}")
-        try:
-            await publish_assertions_not_generated(producer, req.order_id, req.payload.text, str(e), trace, req.evaluation)
-        except Exception as publish_error:
-            logger.exception(f"[{req.order_id}] Error publicando assertions_not_generated: {publish_error}")
+        await publish_assertions_not_generated(producer, req.order_id, req.payload.text, str(e), trace, req.evaluation)
         return
 
     # Si la lista está vacía, no hacemos nada más
     if not assertion_objs:
         logger.info(f"[{req.order_id}] No se extrajeron aserciones.")
-        try:
-            await publish_assertions_not_generated(
-                producer,
-                req.order_id,
-                req.payload.text,
-                "No se extrajeron aserciones.",
-                trace,
-                req.evaluation,
-            )
-        except Exception as e:
-            logger.exception(f"[{req.order_id}] Error publicando assertions_not_generated: {e}")
+        await publish_assertions_not_generated(
+            producer,
+            req.order_id,
+            req.payload.text,
+            "No se extrajeron aserciones.",
+            trace,
+            req.evaluation,
+        )
         return
 
     # Construir respuesta tipada (AssertionsGeneratedResponse)
@@ -559,20 +628,16 @@ async def process_message_bytes(message: bytes, producer: AIOKafkaProducer):
             evaluation_trace=trace if trace and trace.get("status") else None,
         )
         response = AssertionsGeneratedResponse(action="assertions_generated", evaluation=req.evaluation, order_id=req.order_id, payload=payload)
-    except ValidationError as e:
-        logger.exception(f"[{req.order_id}] Error validando AssertionsGeneratedResponse: {e}")
+    except Exception:
+        logger.exception("[%s] Error constructing AssertionsGeneratedResponse", req.order_id)
+        details = generation_error_details(trace, code="GENERATION_DOCUMENT_INVALID")
+        await publish_assertions_not_generated(producer, req.order_id, req.payload.text, details.message,
+                                               trace, req.evaluation, details)
         return
 
     # Enviar al topic de respuestas
-    try:
-        msg_bytes = response.model_dump_json(exclude_none=True).encode("utf-8")
-        journal = runtime_journal("generation")
-        journal.save_result(req.order_id, json.loads(msg_bytes))
-        journal.db.close()
-        await producer.send_and_wait(OUTPUT_TOPIC, msg_bytes)
-        logger.info(f"[{req.order_id}] Publicado assertions_generated en topic {OUTPUT_TOPIC}")
-    except Exception as e:
-        logger.exception(f"[{req.order_id}] Error publicando en Kafka: {e}")
+    await publish_generation_result(producer, response)
+    logger.info(f"[{req.order_id}] Publicado assertions_generated en topic {OUTPUT_TOPIC}")
 
 # ============================================================
 # Consumer loop Kafka
@@ -701,15 +766,27 @@ async def extraer_texto(
     
     try:
         assertion_objs = await extract_assertions_from_text(text, trace=trace)
+        if not assertion_objs:
+            details = generation_error_details(trace, code="NO_VALID_ASSERTIONS")
+            raise HTTPException(status_code=422, detail={**details.model_dump(exclude_none=True),
+                                                        "execution_metrics": generation_metrics(trace)})
+        assertions_document = build_generated_document(text, assertion_objs, "BLOCKCHAIN")
+        payload = AssertionGeneratedPayload(assertions_document=assertions_document, execution_metrics=generation_metrics(trace))
+        response = AssertionsGeneratedResponse(action="assertions_generated", order_id=order_id, payload=payload)
     except HTTPException as he:
         await integration_quota_operation(ADMIN_URL, client_id, "release", quota_payload,
                                           token, integration=integration)
-        raise he
+        if trace.get("error_type") == "LLMResponseError" and trace.get("candidate_count") is not None:
+            details = generation_error_details(trace, code="NO_VALID_ASSERTIONS", status_code=he.status_code)
+            raise HTTPException(status_code=422, detail={**details.model_dump(exclude_none=True),
+                                                        "execution_metrics": generation_metrics(trace)}) from he
+        raise
     except Exception as e:
         await integration_quota_operation(ADMIN_URL, client_id, "release", quota_payload,
                                           token, integration=integration)
         logger.exception("Error generando aserciones")
-        raise HTTPException(status_code=500, detail=str(e))
+        details = generation_error_details(trace, code="GENERATION_DOCUMENT_INVALID")
+        raise HTTPException(status_code=500, detail=details.model_dump(exclude_none=True)) from e
 
     quota_update_started = time.monotonic()
     try:
@@ -732,14 +809,7 @@ async def extraer_texto(
             total_seconds=round(time.monotonic() - endpoint_started, 6),
         )
 
-    try:
-        assertions_document = build_generated_document(text, assertion_objs, "BLOCKCHAIN")
-        payload = AssertionGeneratedPayload(assertions_document=assertions_document)
-        response = AssertionsGeneratedResponse(action="assertions_generated", order_id=order_id, payload=payload)
-        return response
-    except ValidationError as e:
-        logger.exception("Error validando respuesta /extraer")
-        raise HTTPException(status_code=500, detail=str(e))
+    return response
 
 # ============================================================
 # Startup / shutdown

@@ -1,5 +1,6 @@
 import asyncio
 import importlib.util
+import json
 from pathlib import Path
 
 
@@ -71,23 +72,16 @@ def test_plan_can_exclude_any_matrix_configuration_without_changing_the_matrix()
     assert [row["id"] for row in benchmark.configurations()] == ["B0", "B1", "B2", "B3", "B4"]
 
 
-class FakeBatch:
-    @classmethod
-    def model_validate(cls, value):
-        if value.get("invalid"):
-            raise ValueError("schema invalid")
-        return cls()
-
-    def model_dump(self, **_):
-        return {"assertions": [{"text": "A", "categoryId": 9}]}
-
-
 class FakeTarget:
-    AssertionBatch = FakeBatch
     get_assertions_schema = staticmethod(lambda: {"title": "AssertionBatch", "properties": {"assertions": {"type": "array"}}})
     build_assertions_prompt = staticmethod(lambda text: f"original {text}")
     build_assertions_repair_prompt = staticmethod(lambda invalid, error: f"repair {invalid} {error}")
-    parse_assertions_content = staticmethod(lambda value: [type("A", (), {"model_dump": lambda self, **_: value["assertions"][0]})()])
+    @staticmethod
+    def parse_assertions_content(value, diagnostics=None):
+        batch = json.loads(value)
+        if not batch.get("assertions"):
+            raise ValueError("schema invalid")
+        return [type("A", (), {"model_dump": lambda self, **_: batch["assertions"][0]})()]
 
 
 def response(content, cost):
@@ -96,7 +90,7 @@ def response(content, cost):
 
 
 def test_invalid_json_triggers_one_repair_and_counts_both_costed_calls():
-    replies = iter([response('{"invalid": true}', 0.01), response('{"assertions": []}', 0.02)])
+    replies = iter([response('{"invalid": true}', 0.01), response('{"assertions": [{"text": "A", "categoryId": 9}]}', 0.02)])
 
     async def fake_post(*_):
         return next(replies)

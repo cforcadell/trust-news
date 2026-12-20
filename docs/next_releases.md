@@ -6,7 +6,7 @@ Este documento contiene los hitos posteriores a [v0.0.13d](releases.md#v0013d--i
 
 | Version | Objective | Main exit criterion |
 | --- | --- | --- |
-| v0.0.14 | Rediseño frontend y fiabilidad de la validación | Flujos GUI coherentes, accesibles y probados, con cierre de los bloqueos del candidato |
+| v0.0.14 | Rediseño frontend y fiabilidad de la validación | Flujos GUI probados y cierre de los criterios que afectan al perfil prod |
 | v0.0.15 | Beta closed by invitation | Hasta dos clientes autónomos, dos evaluaciones y un candidato para piloto |
 | v0.0.16 | Pilot with design partners | A pilot with evidence of value and explicit decision of continuity |
 | v0.0.17 | Production preparation | Hardening and recovery demonstrated; risks resolved or accepted |
@@ -15,7 +15,7 @@ Este documento contiene los hitos posteriores a [v0.0.13d](releases.md#v0013d--i
 
 ## v0.0.14 — Rediseño frontend
 
-**En desarrollo.** Rediseñar de forma transversal la GUI existente: navegación, jerarquía visual, formularios, estados de orden, revisión de aserciones, evidencias y resultados. Conservar acciones, rutas, permisos, datos de auditoría y flujos OIDC; unificar componentes y patrones compartidos para escritorio y móvil. Incluir accesibilidad, teclado, foco, ES/EN y las incidencias [009, 010 y 020](issues.md). Validar los recorridos LIGHT y SMART con pruebas de navegador y sin ampliar el acceso autónomo. La [ficha vigente de v0.0.14](version.md) distingue los commits locales de la GUI, F01-C y capacidad configurada de Source Router/validadores, los cambios sin commit de evaluación/Kafka y la aceptación todavía pendiente en entornos reales. Las puertas técnicas y operativas posteriores siguen en [backlog.md](backlog.md).
+**En desarrollo.** Rediseñar de forma transversal la GUI existente: navegación, jerarquía visual, formularios, estados de orden, revisión de aserciones, evidencias y resultados. Conservar acciones, rutas, permisos, datos de auditoría y flujos OIDC; unificar componentes y patrones compartidos para escritorio y móvil. Incluir accesibilidad, teclado, foco, ES/EN y las incidencias [009, 010 y 020](issues.md). Validar los recorridos LIGHT y SMART con pruebas de navegador y sin ampliar el acceso autónomo. La [ficha vigente de v0.0.14](version.md) recoge el alcance versionado, las seis prioridades de estabilización y los criterios independientes de prod y desa. Los pendientes exclusivos de evaluación, benchmarks y experimentación no bloquean la release del producto. Las puertas técnicas y operativas posteriores siguen en [backlog.md](backlog.md).
 
 ## v0.0.15 - Beta closed by invitation
 

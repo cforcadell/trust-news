@@ -93,6 +93,7 @@ data:
   # Kafka (Namespace infra)
   KAFKA_BOOTSTRAP: "kafka.infra.svc.cluster.local:9092"
   KAFKA_MAX_MESSAGE_BYTES: "4194304"
+  KAFKA_MAX_RETRIES: "3"
   TOPIC_REQUESTS_VALIDATE: "fake_news_requests_validate"
   TOPIC_RESPONSES: "fake_news_responses"
   TOPIC_LIGHT_VALIDATION_REQUESTS: "fake_news_requests_light_validation"

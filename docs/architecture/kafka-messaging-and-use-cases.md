@@ -38,6 +38,28 @@ Names can be set by environment, but the usual values are:
 
 Note: in code there are historical faults trustnews.validation.requests and trustnews.validation.responses, but the current ConfigMaps point the flow light to fake_news_requests_light_validation and fake_news_responses.
 
+## Reintentos del consumidor duradero
+
+Generate Assertions, News Handler y los validadores (LIGHT y solicitudes BLOCKCHAIN consumidas por el worker) comparten el motor `consume_durable()` de `api/common/utils/kafka_delivery.py`. Los ConfigMaps base de esos servicios definen `KAFKA_MAX_RETRIES`, aplicable a los overlays local y prod.
+
+| Propiedad | Valor predeterminado | Semántica |
+| --- | --- | --- |
+| `KAFKA_MAX_RETRIES` | `3` | Reintentos adicionales al intento inicial por mensaje de inbox; con `0` sólo se ejecuta el intento inicial |
+
+Los errores explícitamente permanentes, como datos inválidos o errores de configuración declarados no reintentables, se registran como `KAFKA_PERMANENT_HANDLER_ERROR`. Los errores transitorios o de clasificación desconocida disponen del presupuesto configurado y esperan 2, 4, 8 segundos y hasta un máximo de 30 segundos entre reintentos. Un mensaje que supera el presupuesto termina con `KAFKA_RETRIES_EXHAUSTED`.
+
+El inbox SQLite persiste el número de fallos, el tipo del último error, el código terminal y la fecha (`failures`, `last_error_type`, `terminal_error`, `failed_at`). La identidad es topic, partición y offset. La migración automática conserva el inbox previo y un reinicio recupera los fallos ya registrados. La cancelación de un intento en curso conserva el mensaje pendiente. El mensaje terminal mantiene su valor original, queda marcado `done=1` y deja libre la plaza del consumidor. El registro terminal documenta un fallo de procesamiento; la resolución funcional de cada orden sigue su contrato de estados, plazos y reconciliación.
+
+Para diagnosticar los fallos terminales desde el diario privado del servicio, consultar sus metadatos sin exportar el contenido del mensaje:
+
+```sql
+SELECT id, failures, terminal_error, last_error_type, failed_at
+FROM inbox
+WHERE terminal_error IS NOT NULL;
+```
+
+Generate Assertions guarda la respuesta de éxito o error antes de enviarla, de modo que un reintento de publicación reutiliza la respuesta y evita otra inferencia. Los límites de reintentos de LLM o búsqueda, el plazo absoluto individual y el replay del outbox son políticas independientes. El outbox mantiene los mensajes ya aceptados para entrega duradera cuando el broker vuelve a estar disponible. Los consumidores de registro en News Chain e IPFS conservan sus propios contratos de procesamiento; este cambio acota el motor duradero compartido.
+
 ## Acciones Kafka normalizadas
 
 ### generate_assertions

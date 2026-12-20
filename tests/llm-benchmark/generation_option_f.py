@@ -331,8 +331,9 @@ async def generate(target, model, case, slot, send, attempts=3, retry_delay=1):
                 phase["parse_seconds"] = time.monotonic()-stamp
             stamp = time.monotonic()
             try:
-                batch = target.AssertionBatch.model_validate(raw)
-                assertions = target.parse_assertions_content(batch.model_dump(mode="json"))
+                diagnostics = {}
+                row["generation_diagnostics"] = diagnostics
+                assertions = target.parse_assertions_content(raw, diagnostics)
             finally:
                 phase["validation_seconds"] = time.monotonic()-stamp
             stamp = time.monotonic()
@@ -342,7 +343,7 @@ async def generate(target, model, case, slot, send, attempts=3, retry_delay=1):
                 phase["v2_seconds"] = time.monotonic()-stamp
             row.update(status="COMPLETED", assertions=[a.model_dump(mode="json") for a in assertions], document=doc.model_dump(mode="json"))
             break
-        except (ValueError, TypeError) as exc:
+        except (ValueError, TypeError, target.LLMResponseError) as exc:
             phase["schema_error"] = type(exc).__name__
             row["error"] = "SCHEMA_INVALID"
             if kind == "principal":

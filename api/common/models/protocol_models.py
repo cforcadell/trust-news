@@ -82,6 +82,8 @@ class JurisdictionContext(BaseModel):
     @field_validator("applicable_country_codes", mode="before")
     @classmethod
     def normalize_applicable_countries(cls, values: Any) -> List[str]:
+        if values is not None and not isinstance(values, (list, tuple, set, frozenset)):
+            raise ValueError("applicable_country_codes must be a list of country codes")
         normalized = list(dict.fromkeys(str(value).strip().upper() for value in (values or []) if str(value).strip()))
         if any(not re.fullmatch(r"[A-Z]{2}", value) for value in normalized):
             raise ValueError("applicable_country_codes must contain ISO 3166-1 alpha-2 codes")

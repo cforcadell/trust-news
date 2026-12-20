@@ -97,6 +97,7 @@ async def acomplete_structured_with_repair(
     request: LLMRequest,
     repair_prompt_builder: Callable[[str, str], str],
     usage_observer: Callable[[LLMResponse], None] | None = None,
+    response_parser: Callable[[str], object] | None = None,
 ):
     """Parse a structured response and make one guided repair when it is invalid.
 
@@ -111,8 +112,11 @@ async def acomplete_structured_with_repair(
     response = await acomplete(provider_name, unvalidated_request)
     if usage_observer:
         usage_observer(response)
+    def parse(result_request, result):
+        return response_parser(result.content) if response_parser is not None else parse_response(result_request, result)
+
     try:
-        return parse_response(request, response)
+        return parse(unvalidated_request, response)
     except LLMResponseError as exc:
         repaired_request = request.model_copy(
             update={"prompt": repair_prompt_builder(response.content, str(exc))}
@@ -124,7 +128,7 @@ async def acomplete_structured_with_repair(
         if usage_observer:
             usage_observer(repaired_response)
         try:
-            return parse_response(repaired_request, repaired_response)
+            return parse(repaired_request, repaired_response)
         except LLMResponseError as repair_exc:
             repair_exc.response_content = repaired_response.content
             raise

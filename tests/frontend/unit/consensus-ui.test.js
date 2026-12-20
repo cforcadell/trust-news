@@ -291,6 +291,7 @@ test('summary distinguishes pending decisions, opens the chosen assertion despit
         const target = { querySelector: () => null, querySelectorAll: () => [button] };
         context.renderOrderSummary(target, {
             order_id: 'sample', status: 'VALIDATION_PENDING', validators_pending: 1,
+            generation_execution_metrics: { discarded_assertion_count: 1, discarded_assertions: [{ assertion_index: 2, code: 'TOPIC_CATEGORY_MISMATCH' }] },
             assertions: [{ idAssertion: '1', text: '<img>' }, { idAssertion: '2', text: 'Example' }],
             assertion_results: {
                 1: { verdict: 'TRUE' },
@@ -298,6 +299,7 @@ test('summary distinguishes pending decisions, opens the chosen assertion despit
             }
         });
         assert.match(target.innerHTML, language === 'es' ? /1 de 2 con resultado/ : /1 of 2 assessed/);
+        assert.match(target.innerHTML, language === 'es' ? /Tema y categoría incompatibles/ : /Incompatible topic and category/);
         assert.match(target.innerHTML, /outcome-badge pending/);
         assert.doesNotMatch(target.innerHTML, /<img>|ui\.|summary\.|1 confirmadas/);
         open();

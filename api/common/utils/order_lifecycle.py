@@ -28,8 +28,8 @@ def missing_pairs(order: dict, validations: dict | None = None) -> set[tuple[str
     return expected_pairs(order) - received
 
 
-def completed_status(validations: dict) -> str:
-    has_errors = any(
+def completed_status(validations: dict, generation_metrics: dict | None = None) -> str:
+    has_errors = (generation_metrics or {}).get("generation_outcome") == "PARTIAL" or any(
         result.get("execution_status") == "ERROR"
         for validator_results in validations.values()
         for result in validator_results.values()

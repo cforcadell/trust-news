@@ -895,7 +895,7 @@ async def persist_validation_result(order_id: str, assertion_id: str, validator_
             return None
         validations.setdefault(assertion_id, {})[validator_id] = entry
         remaining = missing_pairs(order, validations)
-        status = PENDING_STATUS if remaining else completed_status(validations)
+        status = PENDING_STATUS if remaining else completed_status(validations, order.get("generation_execution_metrics"))
         now = datetime.now(timezone.utc).isoformat()
         update = {
             "validations": validations,
@@ -927,7 +927,7 @@ async def expire_validation_order(order_id: str, now: datetime | None = None) ->
             return False
         missing = sorted(missing_pairs(order))
         automatic = bool(missing)
-        status = AUTOMATIC_STATUS if automatic else completed_status(order.get("validations") or {})
+        status = AUTOMATIC_STATUS if automatic else completed_status(order.get("validations") or {}, order.get("generation_execution_metrics"))
         closed_at = now.isoformat()
         result = await orders_collection.update_one(
             {"order_id": order_id, "status": PENDING_STATUS, "validation_revision": order.get("validation_revision"), "validation_deadline_at": {"$lte": now}},
@@ -1332,23 +1332,23 @@ async def process_kafka_message(data: dict):
         # 1B assertions_not_generated
         # ================================================================
         elif action == "assertions_not_generated":
-            doc = await get_order_doc(order_id)
-            if not doc:
-                return
-
-            await update_order(order_id, {"generation_execution_metrics": parsed.payload.execution_metrics,
-                                          "generation_evaluation_capture": parsed.payload.evaluation_capture})
+            now = datetime.now(timezone.utc).isoformat()
+            failure = {"status": "ASSERTIONS_NOT_AVAILABLE", "closed_at": now, "updated_at": now,
+                       "closure_reason": "ASSERTIONS_NOT_AVAILABLE",
+                       "generation_execution_metrics": parsed.payload.execution_metrics,
+                       "generation_evaluation_capture": parsed.payload.evaluation_capture,
+                       "assertions_error": {"provider": parsed.payload.publisher, "error": parsed.payload.error,
+                                            "attempts": parsed.payload.attempts,
+                                            "error_details": parsed.payload.error_details.model_dump(mode="json")
+                                            if parsed.payload.error_details else None}}
             if parsed.payload.evaluation_trace is not None:
-                await update_order(order_id, {"generation_evaluation_trace": parsed.payload.evaluation_trace.model_dump(mode="json")})
-
-            await update_order(order_id, {
-                "status": "ASSERTIONS_NOT_AVAILABLE",
-                "assertions_error": {
-                    "provider": parsed.payload.publisher,
-                    "error": parsed.payload.error,
-                    "attempts": parsed.payload.attempts
-                }
-            })
+                failure["generation_evaluation_trace"] = parsed.payload.evaluation_trace.model_dump(mode="json")
+            transition = await orders_collection.update_one(
+                {"order_id": order_id, "status": {"$in": ["CREATED", "ASSERTIONS_REQUESTED"]}},
+                {"$set": failure})
+            if not transition.modified_count:
+                logger.info("[%s] Duplicate or stale generation failure ignored", order_id)
+                return
             logger.warning(
                 f"[{order_id}] ASSERTIONS_NOT_AVAILABLE tras "
                 f"{parsed.payload.attempts} intentos con {parsed.payload.publisher}: "
@@ -1819,7 +1819,7 @@ async def consume_responses_loop():
                 data = json.loads(value)
             except ValueError:
                 logger.warning("Invalid response JSON")
-                return
+                raise
             await process_kafka_message(data)
         await consume_durable(consumer, process, name="responses-inbox")
     except Exception as e:

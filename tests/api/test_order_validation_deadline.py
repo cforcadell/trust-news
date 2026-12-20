@@ -104,6 +104,18 @@ def test_last_response_closes_normally_and_cannot_be_expired():
     assert asyncio.run(module.expire_validation_order("order-1")) is False
 
 
+def test_partial_generation_closes_with_errors_even_when_validations_succeed():
+    module = load_handler()
+    order = pending_order(minutes_ago=-1)
+    order["generation_execution_metrics"] = {"generation_outcome": "PARTIAL", "discarded_assertion_count": 1}
+    orders = Orders(order)
+    module.orders_collection = orders
+    status = asyncio.run(module.persist_validation_result("order-1", "1", "b", {"execution_status": "COMPLETED", "approval": "TRUE"}))
+    assert status == "VALIDATED_WITH_ERRORS"
+    assert orders.order["validators_pending"] == 0
+    assert len(orders.order["validations"]["1"]) == 2
+
+
 def test_response_after_deadline_is_not_accepted_before_the_sweep():
     module = load_handler()
     orders = Orders(pending_order())

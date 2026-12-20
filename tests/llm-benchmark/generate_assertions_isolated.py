@@ -274,8 +274,9 @@ async def structured_generation(target, configuration: dict[str, Any], news: str
     if first["status"] != "COMPLETED":
         return result_failure(calls, total_started, first)
     parse_started = time.monotonic()
+    diagnostics = {}
     try:
-        batch = target.AssertionBatch.model_validate(json.loads(first["content"]))
+        accepted = target.parse_assertions_content(first["content"], diagnostics)
         repaired = False
     except Exception as validation_error:
         repaired = True
@@ -283,15 +284,16 @@ async def structured_generation(target, configuration: dict[str, Any], news: str
         if repair["status"] != "COMPLETED":
             return result_failure(calls, total_started, repair, repair_used=True)
         try:
-            batch = target.AssertionBatch.model_validate(json.loads(repair["content"]))
+            accepted = target.parse_assertions_content(repair["content"], diagnostics)
         except Exception as repair_error:
             return result_failure(calls, total_started, repair, repair_used=True, error=repair_error)
     parse_seconds = time.monotonic() - parse_started
-    assertions = [item.model_dump(mode="json") for item in target.parse_assertions_content(batch.model_dump(mode="json"))]
+    assertions = [item.model_dump(mode="json") for item in accepted]
     real_costs = [call["usage"].get("cost_usd") for call in calls if isinstance(call.get("usage"), dict)]
     return {"status": "COMPLETED", "duration_seconds": round(time.monotonic() - total_started, 6),
             "parse_validation_seconds": round(parse_seconds, 6), "repair_used": repaired,
             "assertion_count": len(assertions), "assertions": assertions, "provider_calls": calls,
+            "generation_diagnostics": diagnostics,
             "provider_call_count": len(calls), "cost_real_usd": round(sum(cost for cost in real_costs if isinstance(cost, (int, float))), 10)
             if any(cost is not None for cost in real_costs) else None}
 

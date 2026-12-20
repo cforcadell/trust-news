@@ -678,7 +678,7 @@ function assertionGenerationDuration(elapsedMs) {
     return t("messages.assertionGenerationDuration", { duration: formatDurationMinutesSeconds(elapsedMs) });
 }
 
-function renderAssertionsGenerationResult(container, count, elapsedMs) {
+function renderAssertionsGenerationResult(container, count, elapsedMs, metrics = {}) {
     if (!container) return;
     const empty = count === 0;
     container.insertAdjacentHTML("afterbegin", `
@@ -687,6 +687,7 @@ function renderAssertionsGenerationResult(container, count, elapsedMs) {
             <div>
                 <strong>${safeText(empty ? t("messages.noAssertionsFound") : t("messages.assertionsGeneratedCount", { count }))}</strong>
                 <p>${safeText(empty ? t("messages.noAssertionsFoundHelp") : t("messages.assertionsReviewHelp"))}</p>
+                ${generationDiscardNotice(metrics)}
                 <p>${safeText(assertionGenerationDuration(elapsedMs))}</p>
             </div>
         </div>
@@ -775,7 +776,7 @@ async function generateAssertionsFromText(text, signal) {
 
     const assertions = generatedAssertionsFromResponse(data);
     console.info(`Aserciones generadas recibidas: ${assertions.length}`);
-    return assertions;
+    return { assertions, metrics: data?.payload?.execution_metrics || {} };
 }
 
 async function handleGenerateAssertions() {
@@ -801,11 +802,11 @@ async function handleGenerateAssertions() {
     alertMessage(t("messages.generatingAssertions"), "info");
 
     try {
-        const assertions = await generateAssertionsFromText(text, controller.signal);
+        const { assertions, metrics } = await generateAssertionsFromText(text, controller.signal);
         const elapsedMs = progress.elapsedMs();
         progress.stop();
         renderAssertionsTable(container, assertions);
-        renderAssertionsGenerationResult(container, assertions.length, elapsedMs);
+        renderAssertionsGenerationResult(container, assertions.length, elapsedMs, metrics);
         alertMessage(
             assertions.length
                 ? t("messages.assertionsGeneratedCount", { count: assertions.length })
@@ -1777,6 +1778,17 @@ function outcomeMeta(outcome) {
 }
 
 
+function generationDiscardNotice(metrics = {}) {
+    const count = Number(metrics?.discarded_assertion_count || 0);
+    if (count <= 0) return "";
+    const reasons = Array.isArray(metrics.discarded_assertions) ? metrics.discarded_assertions : [];
+    const codes = { TOPIC_CATEGORY_MISMATCH: "topicCategoryMismatch", JURISDICTION_CONTRACT_MISMATCH: "jurisdictionMismatch",
+        SCHEMA_VALIDATION_ERROR: "invalidAssertion", ASSERTION_LIMIT_EXCEEDED: "assertionLimit" };
+    return `<p class="tracking-warning" role="status">${safeText(t("messages.assertionsDiscarded", { count }))}</p>
+        ${reasons.length ? `<ul>${reasons.map(issue => `<li>${safeText(t("messages.discardedAssertionReason", {
+            index: Number(issue.assertion_index) + 1, reason: t("messages." + (codes[issue.code] || "invalidAssertion")) }))}</li>`).join("")}</ul>` : ""}`;
+}
+
 function renderOrderSummary(container, data, events = []) {
     const summary = buildVerificationSummary(data, events);
     const assertions = collectOrderAssertions(data.assertions, data);
@@ -1805,6 +1817,7 @@ function renderOrderSummary(container, data, events = []) {
         <div class="order-summary">
             <article class="assertion-overview">
                 <h3>${t("ui.assertionSummary")} <span>${t("ui.coverage", { scored: scoredAssertions, total: totalAssertions })}</span></h3>
+                ${generationDiscardNotice(data.generation_execution_metrics)}
                 <div class="assertion-distribution" aria-hidden="true">
                     ${groups.map(([kind, , count]) => `<span class="${kind}" style="flex:${count}"></span>`).join("")}
                     <span style="flex:${summary.unscoredAssertions}"></span>
@@ -2309,6 +2322,7 @@ function renderOrderProcess(container, orderData, events = []) {
             ${validating && total > 0 ? `<progress max="${total}" value="${received}" aria-label="${safeText(t("ui.receivedValidations"))}"></progress>` : ""}
         </section>
         <div class="process-context">
+            ${generationDiscardNotice(orderData.generation_execution_metrics)}
             ${result.terminal ? `<strong>${safeText(t("status." + orderData.status))}</strong><p>${safeText(result.notice)}</p>`
                 : validating ? `<p>${safeText(result.activity)} · ${safeText(result.notice)}</p>
                     ${summary.validValidations ? `<p>${safeText(result.label)}</p>` : ""}

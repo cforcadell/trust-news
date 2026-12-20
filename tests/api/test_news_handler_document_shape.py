@@ -164,6 +164,40 @@ def test_duplicate_blockchain_assertions_do_not_reset_active_validations(monkeyp
     assert all("validations" not in change.get("$set", change) for change in updates)
 
 
+def test_generation_failure_closes_order_and_preserves_structured_error(monkeypatch):
+    module = load_news_handler_module()
+    order = {"order_id": "order-1", "status": "ASSERTIONS_REQUESTED", "validation_mode": "LIGHT"}
+
+    async def get_order(_):
+        return order
+
+    async def log_event(*_):
+        return None
+
+    class Orders:
+        async def update_one(self, query, update):
+            if order["status"] not in query["status"]["$in"]:
+                return types.SimpleNamespace(modified_count=0)
+            order.update(update["$set"])
+            return types.SimpleNamespace(modified_count=1)
+
+    monkeypatch.setattr(module, "get_order_doc", get_order)
+    monkeypatch.setattr(module, "log_event", log_event)
+    monkeypatch.setattr(module, "orders_collection", Orders())
+    message = {"action": "assertions_not_generated", "order_id": "order-1",
+               "payload": {"text": "Noticia", "publisher": "test", "error": "No valid assertions", "attempts": 2,
+                           "execution_metrics": {"generation_outcome": "FAILED", "discarded_assertion_count": 1},
+                           "error_details": {"stage": "GENERATION", "code": "NO_VALID_ASSERTIONS",
+                                             "message": "No valid assertions", "retryable": False}}}
+    asyncio.run(module.process_kafka_message(message))
+    assert order["status"] == "ASSERTIONS_NOT_AVAILABLE"
+    assert order["closed_at"]
+    assert order["assertions_error"]["error_details"]["code"] == "NO_VALID_ASSERTIONS"
+    closed_at = order["closed_at"]
+    asyncio.run(module.process_kafka_message(message))
+    assert order["closed_at"] == closed_at
+
+
 def test_start_light_flow_stores_the_full_protocol_document(monkeypatch):
     module = load_news_handler_module()
     calls = {}

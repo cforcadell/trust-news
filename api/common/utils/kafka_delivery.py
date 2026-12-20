@@ -21,6 +21,8 @@ from common.utils.evaluation_projection import project_message
 logger = logging.getLogger(__name__)
 INFRA_BYTES = 4 * 1024 * 1024
 APPLICATION_BYTES = 3584 * 1024
+RETRY_BASE_SECONDS = 2
+RETRY_MAX_SECONDS = 30
 
 
 @dataclass(frozen=True)
@@ -87,9 +89,21 @@ class DeliveryJournal:
         self.db = sqlite3.connect(path)
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=FULL")
+        self.db.execute("BEGIN IMMEDIATE")
         self.db.execute("CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY, topic TEXT, value BLOB, key BLOB, sent INTEGER DEFAULT 0)")
         self.db.execute("CREATE TABLE IF NOT EXISTS results (id TEXT PRIMARY KEY, value BLOB)")
         self.db.execute("CREATE TABLE IF NOT EXISTS inbox (id TEXT PRIMARY KEY, value BLOB, done INTEGER DEFAULT 0)")
+        # Existing PVCs contain the original inbox schema. Preserve pending work
+        # and completed offsets when introducing the retry budget.
+        columns = {row[1] for row in self.db.execute("PRAGMA table_info(inbox)")}
+        for column, definition in (
+            ("failures", "INTEGER NOT NULL DEFAULT 0"),
+            ("last_error_type", "TEXT"),
+            ("terminal_error", "TEXT"),
+            ("failed_at", "TEXT"),
+        ):
+            if column not in columns:
+                self.db.execute(f"ALTER TABLE inbox ADD COLUMN {column} {definition}")
         self.db.commit()
 
     def put(self, topic, value, key=None):
@@ -113,6 +127,26 @@ class DeliveryJournal:
         self.db.execute("INSERT OR IGNORE INTO results VALUES (?,?)", (identity, canonical_bytes(value)))
         self.db.commit()
 
+    def inbox_failure(self, identity, failures, error_type, terminal_error=None):
+        self.db.execute(
+            "UPDATE inbox SET failures=?, last_error_type=?, terminal_error=?, "
+            "failed_at=CURRENT_TIMESTAMP, done=? WHERE id=?",
+            (failures, error_type, terminal_error, int(terminal_error is not None), identity),
+        )
+        self.db.commit()
+
+
+def retryable_handler_error(error):
+    """Explicit permanent errors fail immediately; unknown errors have a finite budget."""
+    if isinstance(error, (ValueError, TypeError, KeyError, AttributeError)):
+        return False
+    if getattr(error, "retriable", None) is False or getattr(error, "retryable", None) is False:
+        return False
+    status = getattr(error, "status_code", None)
+    if isinstance(status, int) and 400 <= status < 500:
+        return status in {408, 429}
+    return True
+
 
 def runtime_journal(name="execution"):
     root = Path(os.getenv("KAFKA_OUTBOX_ROOT", "/var/lib/trustnews/runtime"))
@@ -123,10 +157,13 @@ async def consume_durable(consumer, handler, *, concurrency=1, name="requests"):
     """Commit transport offsets only after a durable inbox write.
 
     Retried callbacks must use a stable result identity before external effects.
-    Work still pending at shutdown is replayed; invalid messages are acknowledged
-    by the handler explicitly returning, rather than retrying a poison message.
+    Work still pending at shutdown is replayed with its persisted failure count.
+    A terminal failure retains the original inbox entry for investigation.
     """
     from aiokafka.structs import TopicPartition
+    max_retries = int(os.getenv("KAFKA_MAX_RETRIES", "3"))
+    if max_retries < 0:
+        raise ValueError("KAFKA_MAX_RETRIES must be non-negative")
     journal = runtime_journal(name)
     tasks = set()
     active = set()
@@ -135,46 +172,68 @@ async def consume_durable(consumer, handler, *, concurrency=1, name="requests"):
     async def execute(identity, value):
         try:
             async with slots:
-                while True:
+                failures, last_error = journal.db.execute(
+                    "SELECT failures,last_error_type FROM inbox WHERE id=?", (identity,)
+                ).fetchone()
+                if failures > max_retries:
+                    # The configured budget may have been lowered since shutdown.
+                    journal.inbox_failure(identity, failures, last_error, "KAFKA_RETRIES_EXHAUSTED")
+                    logger.error("durable_work terminal=KAFKA_RETRIES_EXHAUSTED journal=%s event=%s failures=%s",
+                                 name, identity, failures)
+                    return
+                while failures <= max_retries:
                     try:
                         await handler(value)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as error:
+                        failures += 1
+                        error_type = type(error).__name__
+                        terminal = None
+                        if not retryable_handler_error(error):
+                            terminal = "KAFKA_PERMANENT_HANDLER_ERROR"
+                        elif failures > max_retries:
+                            terminal = "KAFKA_RETRIES_EXHAUSTED"
+                        journal.inbox_failure(identity, failures, error_type, terminal)
+                        if terminal:
+                            logger.error("durable_work terminal=%s journal=%s event=%s failures=%s error_type=%s",
+                                         terminal, name, identity, failures, error_type)
+                            return
+                        delay = min(RETRY_MAX_SECONDS, RETRY_BASE_SECONDS * 2 ** min(failures - 1, 4))
+                        logger.warning("durable_work retry_pending=true journal=%s event=%s failures=%s max_retries=%s delay=%s error_type=%s",
+                                       name, identity, failures, max_retries, delay, error_type)
+                        await asyncio.sleep(delay)
+                    else:
                         journal.db.execute("UPDATE inbox SET done=1 WHERE id=?", (identity,))
                         journal.db.commit()
                         return
-                    except asyncio.CancelledError:
-                        raise
-                    except Exception:
-                        logger.exception("durable_work retry_pending=true")
-                        await asyncio.sleep(2)
         finally:
             active.discard(identity)
 
     def schedule(identity, value):
         if identity not in active:
             active.add(identity)
-            task = asyncio.create_task(execute(identity, value))
+            task = group.create_task(execute(identity, value))
             tasks.add(task)
             task.add_done_callback(tasks.discard)
 
     try:
-        for identity, value in journal.db.execute("SELECT id,value FROM inbox WHERE done=0").fetchall():
-            schedule(identity, value)
-        async for record in consumer:
-            while len(tasks) >= concurrency * 2:
-                await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-            identity = f"{record.topic}:{record.partition}:{record.offset}"
-            journal.db.execute("INSERT OR IGNORE INTO inbox(id,value) VALUES (?,?)", (identity, record.value))
-            journal.db.commit()
-            await consumer.commit({TopicPartition(record.topic, record.partition): record.offset + 1})
-            done = journal.db.execute("SELECT done FROM inbox WHERE id=?", (identity,)).fetchone()[0]
-            if not done:
-                schedule(identity, record.value)
-        if tasks:
-            await asyncio.gather(*tasks)
+        # Storage failures must reach the consumer loop instead of disappearing
+        # in a discarded background task. The inbox remains the replay source.
+        async with asyncio.TaskGroup() as group:
+            for identity, value in journal.db.execute("SELECT id,value FROM inbox WHERE done=0").fetchall():
+                schedule(identity, value)
+            async for record in consumer:
+                while len(tasks) >= concurrency * 2:
+                    await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                identity = f"{record.topic}:{record.partition}:{record.offset}"
+                journal.db.execute("INSERT OR IGNORE INTO inbox(id,value) VALUES (?,?)", (identity, record.value))
+                journal.db.commit()
+                await consumer.commit({TopicPartition(record.topic, record.partition): record.offset + 1})
+                done, value = journal.db.execute("SELECT done,value FROM inbox WHERE id=?", (identity,)).fetchone()
+                if not done:
+                    schedule(identity, value)
     finally:
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
         journal.db.close()
 
 

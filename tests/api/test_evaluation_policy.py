@@ -1,4 +1,6 @@
+import asyncio
 import json
+import sqlite3
 from copy import deepcopy
 from types import SimpleNamespace
 from uuid import uuid4
@@ -12,7 +14,8 @@ from common.models.async_models import LightValidationResponse, PublishRequest
 from common.utils.evaluation_context import authorize_evaluation, request_evaluation_policy
 from common.utils.evaluation_projection import project_evaluation, project_message, hydrate_evaluation, public_evaluation
 from common.utils.evaluation_artifacts import load_artifact
-from common.utils.kafka_delivery import APPLICATION_BYTES, DeliveryJournal, prepare_message
+from common.utils import kafka_delivery
+from common.utils.kafka_delivery import APPLICATION_BYTES, DeliveryJournal, consume_durable, prepare_message, runtime_journal
 
 
 def result():
@@ -142,3 +145,123 @@ def test_durable_journal_reopens_and_deduplicates(tmp_path):
     journal.acknowledge(identity)
     assert not journal.pending()
     journal.db.close()
+
+
+class InboxConsumer:
+    def __init__(self, *values):
+        self.records = iter(SimpleNamespace(topic="requests", partition=0, offset=offset, value=value)
+                            for offset, value in enumerate(values))
+        self.committed = []
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        record = next(self.records, None)
+        if record is None:
+            raise StopAsyncIteration
+        return record
+
+    async def commit(self, offsets):
+        self.committed.extend(offsets.values())
+
+
+def inbox_state():
+    journal = runtime_journal("requests")
+    try:
+        return journal.db.execute("SELECT id,done,failures,terminal_error,last_error_type FROM inbox ORDER BY id").fetchall()
+    finally:
+        journal.db.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("configured_retries,delays", [(0, []), (None, [2, 4, 8]), (6, [2, 4, 8, 16, 30, 30])])
+async def test_consumer_exhausts_retries_and_processes_next_message(monkeypatch, configured_retries, delays):
+    if configured_retries is None:
+        monkeypatch.delenv("KAFKA_MAX_RETRIES", raising=False)
+    else:
+        monkeypatch.setenv("KAFKA_MAX_RETRIES", str(configured_retries))
+    max_retries = len(delays)
+    calls = []
+    actual_delays = []
+
+    async def sleep(delay):
+        actual_delays.append(delay)
+
+    monkeypatch.setattr(kafka_delivery.asyncio, "sleep", sleep)
+
+    async def handler(value):
+        calls.append(value)
+        if value == b"poison":
+            raise RuntimeError("repeated failure")
+
+    consumer = InboxConsumer(b"poison", b"healthy")
+    await asyncio.wait_for(consume_durable(consumer, handler), timeout=15)
+    assert calls == [b"poison"] * (max_retries + 1) + [b"healthy"]
+    assert actual_delays == delays
+    assert consumer.committed == [1, 2]
+    assert inbox_state() == [
+        ("requests:0:0", 1, max_retries + 1, "KAFKA_RETRIES_EXHAUSTED", "RuntimeError"),
+        ("requests:0:1", 1, 0, None, None),
+    ]
+    # A committed terminal failure is retained, and never automatically run again.
+    await consume_durable(InboxConsumer(b"poison", b"healthy"), handler)
+    assert len(calls) == max_retries + 2
+
+
+@pytest.mark.asyncio
+async def test_permanent_error_and_successful_retry(monkeypatch):
+    monkeypatch.setenv("KAFKA_MAX_RETRIES", "3")
+    monkeypatch.setattr(kafka_delivery, "RETRY_BASE_SECONDS", 0)
+    calls = []
+
+    async def handler(value):
+        calls.append(value)
+        if value == b"invalid":
+            raise ValueError("bad message")
+        if calls.count(value) == 1:
+            raise ConnectionError("temporarily unavailable")
+
+    await consume_durable(InboxConsumer(b"invalid", b"transient"), handler)
+    assert calls == [b"invalid", b"transient", b"transient"]
+    assert inbox_state() == [
+        ("requests:0:0", 1, 1, "KAFKA_PERMANENT_HANDLER_ERROR", "ValueError"),
+        ("requests:0:1", 1, 1, None, "ConnectionError"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_retry_budget_survives_restart(monkeypatch):
+    monkeypatch.setenv("KAFKA_MAX_RETRIES", "1")
+    monkeypatch.setattr(kafka_delivery, "RETRY_BASE_SECONDS", 60)
+    calls = []
+    failed = asyncio.Event()
+
+    async def handler(value):
+        calls.append(value)
+        failed.set()
+        raise RuntimeError("temporary error")
+
+    task = asyncio.create_task(consume_durable(InboxConsumer(b"pending"), handler))
+    await asyncio.wait_for(failed.wait(), timeout=2)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert inbox_state() == [("requests:0:0", 0, 1, None, "RuntimeError")]
+    await asyncio.wait_for(consume_durable(InboxConsumer(), handler), timeout=2)
+    assert calls == [b"pending", b"pending"]
+    assert inbox_state() == [("requests:0:0", 1, 2, "KAFKA_RETRIES_EXHAUSTED", "RuntimeError")]
+
+
+def test_retry_schema_migrates_existing_inbox(tmp_path):
+    path = tmp_path / "legacy.sqlite3"
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE inbox (id TEXT PRIMARY KEY, value BLOB, done INTEGER DEFAULT 0)")
+        db.executemany("INSERT INTO inbox VALUES (?,?,?)", [("old", b"done", 1), ("new", b"pending", 0)])
+    journal = DeliveryJournal(path)
+    try:
+        assert journal.db.execute("SELECT id,value,done,failures,terminal_error FROM inbox ORDER BY id").fetchall() == [
+            ("new", b"pending", 0, 0, None), ("old", b"done", 1, 0, None),
+        ]
+    finally:
+        journal.db.close()

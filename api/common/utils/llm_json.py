@@ -1,6 +1,8 @@
 import json
 import re
-from typing import Any, List, Type, TYPE_CHECKING
+from typing import Any, Callable, List, Type, TYPE_CHECKING
+
+from pydantic import ValidationError
 
 if TYPE_CHECKING:
     from pydantic import BaseModel
@@ -175,8 +177,27 @@ def assign_sequential_ids(items: list, field: str = "idAssertion") -> list:
     return normalized
 
 
-def parse_model_list(raw: Any, model: Type["BaseModel"], list_key: str | None = None, id_field: str | None = None) -> List["BaseModel"]:
+def parse_model_list(raw: Any, model: Type["BaseModel"], list_key: str | None = None, id_field: str | None = None,
+                     *, on_rejected: Callable[[int, Any, ValidationError | None], None] | None = None,
+                     max_items: int | None = None,
+                     validate_item: Callable[["BaseModel"], Any] | None = None) -> List["BaseModel"]:
     items = coerce_list(raw, list_key=list_key)
-    if id_field:
-        items = assign_sequential_ids(items, field=id_field)
-    return [model(**item) for item in items]
+    if on_rejected is None:
+        if id_field:
+            items = assign_sequential_ids(items, field=id_field)
+        return [model(**item) for item in items]
+
+    accepted = []
+    for index, item in enumerate(items):
+        if max_items is not None and len(accepted) >= max_items:
+            on_rejected(index, item, None)
+            continue
+        candidate = {**item, id_field: str(len(accepted) + 1)} if id_field and isinstance(item, dict) else item
+        try:
+            parsed = model.model_validate(candidate)
+            if validate_item is not None:
+                validate_item(parsed)
+            accepted.append(parsed)
+        except ValidationError as exc:
+            on_rejected(index, item, exc)
+    return accepted

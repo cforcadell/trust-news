@@ -1170,7 +1170,7 @@ async def consume_light_validation_requests():
             req = RequestValidationRequest(**data) if blockchain else LightValidationRequest(**data)
         except (ValueError, ValidationError):
             logger.warning("validation_request invalid=true")
-            return
+            raise
         identity = (req.order_id, req.payload.idAssertion)
         lock = locks.setdefault(identity, asyncio.Lock())
         async with lock:

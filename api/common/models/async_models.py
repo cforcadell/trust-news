@@ -14,7 +14,7 @@ from common.models.protocol_models import (
     build_assertions_document_v2,
     build_assertion_validation_payload_v2,
 )
-from common.routing_taxonomy import TAXONOMY_VERSION, EvidenceKind, TopicCode
+from common.routing_taxonomy import TAXONOMY_VERSION, EvidenceKind, TopicCode, validate_topic_category
 from common.utils.evidence import EvidenceItem
 from common.models.evaluation import EvaluationContext
 
@@ -56,6 +56,11 @@ class Assertion(BaseModel):
     context: AssertionContext
     search_hints: SearchHints = Field(default_factory=SearchHints)
     context_confidence: ContextConfidence = Field(default_factory=ContextConfidence)
+
+    @model_validator(mode="after")
+    def validate_topic_for_category(self):
+        validate_topic_category(self.topic_code, self.categoryId)
+        return self
 
     def model_post_init(self, __context):
         if self.assertion_id is None and self.idAssertion is not None:
@@ -335,6 +340,11 @@ class GenerationEvaluationTrace(BaseModel):
     status: Literal["COMPLETED", "FAILED"]
     error_type: Optional[str] = None
     assertion_count: int = 0
+    generation_outcome: Optional[Literal["COMPLETE", "PARTIAL", "FAILED"]] = None
+    candidate_count: Optional[int] = None
+    discarded_assertion_count: int = 0
+    discarded_assertions: List[GenerationValidationIssue] = Field(default_factory=list)
+    discarded_diagnostics_truncated: bool = False
     validation_issues: List[GenerationValidationIssue] = Field(default_factory=list)
     usage: List[Dict[str, Optional[int]]] = Field(default_factory=list)
 
@@ -361,6 +371,7 @@ class AssertionsNotGeneratedPayload(BaseModel):
     publisher: str
     error: str
     attempts: int
+    error_details: Optional[ValidationErrorDetails] = None
     evaluation_trace: Optional[GenerationEvaluationTrace] = None
 
 

@@ -209,8 +209,11 @@ def test_start_light_flow_stores_the_full_protocol_document(monkeypatch):
                 return types.SimpleNamespace(modified_count=0)
             calls["order_id"] = query["order_id"]
             calls["update"] = update
-            state["status"] = update["$set"]["status"]
+            state.update(update["$set"])
             return types.SimpleNamespace(modified_count=1)
+
+        async def find_one(self, query):
+            return dict(state)
 
     async def fake_dispatch(order_id, text, assertions_document, client_id=None):
         calls["dispatch_count"] = calls.get("dispatch_count", 0) + 1
@@ -238,7 +241,7 @@ def test_start_light_flow_stores_the_full_protocol_document(monkeypatch):
     asyncio.run(module.start_light_flow("order-123", "Texto de prueba", assertions_document, client_id="client-1"))
 
     assert calls["order_id"] == "order-123"
-    assert calls["dispatch_count"] == 1
+    assert calls["dispatch_count"] == 2
     assert state["status"] == "DOCUMENT_CREATED"
 
     assert "$set" in calls["update"]
@@ -292,7 +295,8 @@ def test_blockchain_request_publishes_only_the_canonical_cid(monkeypatch):
     assert calls["event"]["payload"]["cid"] == "QmCID"
 
 
-def test_blockchain_registered_merges_assignments_with_canonical_document(monkeypatch):
+@pytest.mark.parametrize("phase1", [False, True])
+def test_blockchain_registered_merges_assignments_with_canonical_document(monkeypatch, phase1):
     module = load_news_handler_module()
     updates = []
     document = module.build_assertions_document_v2(
@@ -303,16 +307,19 @@ def test_blockchain_registered_merges_assignments_with_canonical_document(monkey
     ).model_dump(mode="json")
 
     state = {"status": "BLOCKCHAIN_REQUESTED"}
+    if phase1:
+        state["consensus_snapshot"] = {"version": module.PHASE1_POLICY["version"], "weights": module.phase1_weights()}
 
     async def fake_get_order_doc(order_id):
-        return {"order_id": order_id, "document": document, "assertions": [], "status": state["status"]}
+        return {"order_id": order_id, "document": document, "assertions": [], "status": state["status"],
+                **({"consensus_snapshot": state["consensus_snapshot"]} if phase1 else {})}
 
     class Orders:
         async def update_one(self, query, update):
             if query["status"] != state["status"]:
                 return types.SimpleNamespace(modified_count=0)
             updates.append(update)
-            state["status"] = update["$set"]["status"]
+            state.update(update["$set"])
             return types.SimpleNamespace(modified_count=1)
 
     async def fake_log_event(*args, **kwargs):
@@ -321,6 +328,7 @@ def test_blockchain_registered_merges_assignments_with_canonical_document(monkey
     monkeypatch.setattr(module, "get_order_doc", fake_get_order_doc)
     monkeypatch.setattr(module, "orders_collection", Orders())
     monkeypatch.setattr(module, "log_event", fake_log_event)
+    monkeypatch.setattr(module, "get_cached_validator_config", lambda _: {"config": {"type": 3, "evidence_search_strategy": "LOCAL"}})
 
     asyncio.run(module.process_kafka_message({
         "action": "blockchain_registered",
@@ -339,18 +347,22 @@ def test_blockchain_registered_merges_assignments_with_canonical_document(monkey
         },
     }))
 
-    persisted = updates[-1]["$set"]
+    persisted = updates[0]["$set"]
     assert persisted["post_id"] == 7
     assert persisted["status"] == "VALIDATION_PENDING"
     assert persisted["validators_pending"] == 1
     assert persisted["validators"][0]["text"] == "El paro descendio en Espana."
     assert persisted["validators"][0]["topic_code"] == "EMPLOYMENT"
 
+    if phase1:
+        snapshot = persisted["consensus_validator_weights"]["0x123"]
+        assert snapshot["effective_weight"] == 2
+        assert persisted["assertion_results"]["1"]["indicators"]["pending_count"] == 1
 
 def test_blockchain_registration_failure_is_terminal_and_auditable(monkeypatch):
     module = load_news_handler_module()
     async def get_order(_):
-        return {"evaluation": {"level": "OFF"}}
+        return {"evaluation": {"level": "OFF"}, "status": "BLOCKCHAIN_REQUESTED"}
     monkeypatch.setattr(module, "get_order_doc", get_order)
 
     updates = []
@@ -415,8 +427,9 @@ def test_validation_log_persists_frozen_weight_fields(monkeypatch):
     inserted = {}
 
     class FakeCollection:
-        async def insert_one(self, document):
-            inserted.update(document)
+        async def update_one(self, query, update, upsert=False):
+            assert upsert
+            inserted.update(update["$setOnInsert"])
 
     monkeypatch.setattr(module, "validations_collection", FakeCollection())
     snapshot = module.validation_weight_snapshot(
@@ -442,3 +455,130 @@ def test_validation_log_persists_frozen_weight_fields(monkeypatch):
     assert inserted["effective_weight"] == pytest.approx(0.6)
     assert inserted["weights_policy_version"] == "validator-weights-v1"
     assert inserted["legacy_dynamic_weight"] is False
+
+
+@pytest.mark.parametrize("with_assertions", [False, True])
+def test_http_publication_failure_closes_order_and_releases_quota(monkeypatch, with_assertions):
+    module = load_news_handler_module()
+    monkeypatch.setattr(module, "S03_ENABLED", False)
+    order = {}
+    quota_steps = []
+
+    async def reserve(request, client_id, body):
+        return {"operation_id": "test-operation"}, None
+
+    async def finish(request, client_id, payload, step):
+        quota_steps.append(step)
+
+    async def save(document):
+        order.update(document)
+
+    class Orders:
+        async def update_one(self, query, update):
+            assert query["order_id"] == order["order_id"]
+            assert query["status"] == order["status"]
+            order.update(update["$set"])
+            return SimpleNamespace(modified_count=1)
+
+    class Producer:
+        async def send_and_wait(self, topic, value):
+            raise ConnectionError("broker unavailable")
+
+    monkeypatch.setattr(module, "reserve_order_integration_quota", reserve)
+    monkeypatch.setattr(module, "finish_order_quota", finish)
+    monkeypatch.setattr(module, "save_order_doc", save)
+    monkeypatch.setattr(module, "orders_collection", Orders())
+    monkeypatch.setattr(module, "producer", Producer())
+    request = SimpleNamespace(headers={}, state=SimpleNamespace())
+    if with_assertions:
+        req = module.PublishWithAssertionsRequest(text="Texto", assertions=[assertion_payload()])
+        operation = module.publish_with_assertions
+    else:
+        req = module.PublishRequest(text="Texto")
+        operation = module.publish_new
+    with pytest.raises(module.HTTPException) as error:
+        asyncio.run(operation(req, "client", request))
+    assert error.value.status_code == 500
+    assert order["status"] == "ASSERTIONS_NOT_AVAILABLE"
+    assert order["closure_reason"] == "KAFKA_PUBLICATION_FAILED"
+    assert quota_steps == ["release"]
+
+
+@pytest.mark.parametrize("status,operation,expected", [
+    ("ASSERTIONS_REQUESTED", "generation", True),
+    ("VALIDATED", "generation", False),
+    ("VALIDATION_PENDING", "validation", True),
+    ("VALIDATED", "validation", False),
+    ("VALIDATION_PENDING", "already_completed", False),
+])
+def test_internal_execution_eligibility_is_authoritative(monkeypatch, status, operation, expected):
+    module = load_news_handler_module()
+    monkeypatch.setattr(module, "S03_ENABLED", True)
+    validation = operation != "generation"
+    caller = "assermetry-validator" if validation else "assermetry-generate"
+    request = SimpleNamespace(state=SimpleNamespace(s03_call=SimpleNamespace(service=caller)))
+
+    class Orders:
+        async def find_one(self, query, projection):
+            assert query == {"order_id": "order"}
+            return {"status": status, "validators": [{"idAssertion": "1", "validatorAddresses": ["worker"]}],
+                    "validations": {"1": {"worker": {}}} if operation == "already_completed" else {}}
+
+    monkeypatch.setattr(module, "orders_collection", Orders())
+    params = {"assertion_id": "1", "validator_id": "worker"} if validation else {}
+    assert asyncio.run(module.order_execution("order", request, **params)) == {"allowed": expected}
+    request.state.s03_call.service = "assermetry-gateway"
+    with pytest.raises(module.HTTPException) as error:
+        asyncio.run(module.order_execution("order", request, **params))
+    assert error.value.status_code == 403
+
+
+def test_light_assignment_freezes_strategy_and_excludes_unavailable_validator(monkeypatch):
+    module = load_news_handler_module()
+    document = module.build_assertions_document_v2(
+        text="Texto de prueba", assertions=[assertion_payload()],
+        mode=module.ValidationMode.LIGHT, provider="test",
+    )
+    state = {"order_id": "order-123", "status": "DOCUMENT_CREATED",
+             "validation_mode": "LIGHT", "document": document.model_dump(mode="json"),
+             "assertions": [{"idAssertion": "1"}],
+             "consensus_snapshot": {"version": module.PHASE1_POLICY["version"], "weights": module.phase1_weights()}}
+    configs = {identifier: {"validator": identifier, "config": {"type": 3, "evidence_search_strategy": strategy}}
+               for identifier, strategy in (("local", "LOCAL"), ("external", "EXT_ONLY_OFFICIAL"), ("disabled", "LOCAL"))}
+    sent = []
+
+    async def get_order(_):
+        return dict(state)
+
+    async def healthy(validator, cache):
+        return validator["validator"] != "disabled"
+
+    async def update_order(_, update):
+        state.update(update["$set"])
+
+    async def log_event(*args):
+        return None
+
+    class Producer:
+        async def send_and_wait(self, topic, value):
+            sent.append(value)
+
+    class Orders:
+        async def update_one(self, query, update):
+            state.update(update["$set"])
+
+    monkeypatch.setattr(module, "get_order_doc", get_order)
+    monkeypatch.setattr(module, "get_light_validators_for_category", lambda _: list(configs.values()))
+    monkeypatch.setattr(module, "light_validator_is_healthy", healthy)
+    monkeypatch.setattr(module, "get_cached_validator_config", configs.get)
+    monkeypatch.setattr(module, "update_order", update_order)
+    monkeypatch.setattr(module, "log_event", log_event)
+    monkeypatch.setattr(module, "orders_collection", Orders())
+    monkeypatch.setattr(module, "producer", Producer())
+    assert asyncio.run(module.dispatch_light_validation_requests("order-123", "Texto", document)) == 2
+    assert len(sent) == 2
+    assert set(state["consensus_validator_weights"]) == {"local", "external"}
+    assert state["consensus_validator_weights"]["local"]["effective_weight"] == 2
+    assert state["consensus_validator_weights"]["external"]["effective_weight"] == 1
+    assert state["assertion_results"]["1"]["counts"]["pending"] == 2
+    assert state["assertion_results"]["1"]["indicators"]["provisional"] is True

@@ -72,6 +72,8 @@ class AssertionResultDetail(BaseModel):
     validator: str
     validator_type: str
     validator_type_weight: float
+    evidence_search_strategy: Optional[str] = None
+    preselected_domains: bool = False
     reputation: float
     reputation_at_validation: Optional[float] = None
     effective_weight: float
@@ -94,6 +96,7 @@ class AssertionResult(BaseModel):
     counts: Dict[str, int] = Field(default_factory=dict)
     consensus_policy: Dict[str, Any] = Field(default_factory=dict)
     consensus_policy_version: str = "consensus-v2"
+    indicators: Optional[Dict[str, Any]] = None
     scores: Dict[str, float] = Field(default_factory=lambda: {"TRUE": 0.0, "FALSE": 0.0, "UNKNOWN": 0.0})
     winner: Optional[str] = None
     validations_count: int = 0
@@ -116,6 +119,8 @@ class OrderDocument(BaseModel):
     validators_pending: int = 0
     validations: Dict[str, Dict[str, Dict[str, Any]]] = Field(default_factory=dict)
     assertion_results: Dict[str, AssertionResult] = Field(default_factory=dict)
+    consensus_snapshot: Optional[Dict[str, Any]] = None
+    consensus_validator_weights: Dict[str, Dict[str, Any]] = Field(default_factory=dict)
     created_at: Optional[datetime | str] = None
     updated_at: Optional[datetime | str] = None
 

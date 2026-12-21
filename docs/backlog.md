@@ -7,7 +7,7 @@ Este registro conserva el alcance que figuraba como cierre integral de v0.0.13d 
 | Paquete | Trabajo pendiente | Puerta |
 | --- | --- | --- |
 | S04 | `NetworkPolicy` con `default-deny`, reglas mínimas y prueba de enforcement entre servicios sensibles. | Antes de acceso autónomo. |
-| S05 | Aceptar cuotas de organización e integración bajo concurrencia, replay, fallos y límites de gasto; conciliar reservas y Kafka. | Antes de acceso autónomo. |
+| S05 | Aceptar cuotas de organización e integración bajo concurrencia, replay, fallos y límites de gasto; conciliar reservas y Kafka at-least-once, incluyendo ACK perdido, rebalanceo y efectos persistentes. | Antes de acceso autónomo. |
 | S06 | Estado y vigencia de organización, usuario e integración; revocación efectiva y política de trabajos en curso. | Antes de acceso autónomo. |
 | S07b | Identidad de productores y consumidores, ACL por topic/acción, política e idempotencia de eventos Kafka. | Antes de acceso autónomo. |
 | S08 → S09 | Copia externa cifrada y restauración aislada de MongoDB y Keycloak; después migración soportada de MongoDB con retorno ensayado. | Restaurar antes de migrar o admitir datos a conservar. |

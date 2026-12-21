@@ -305,10 +305,10 @@ class ServiceTokenClient:
         self._tokens: dict[str, tuple[str, float]] = {}
         self._lock = asyncio.Lock()
 
-    async def token(self, scope: str) -> str:
+    async def token(self, scope: str, *, rejected_token: str | None = None) -> str:
         async with self._lock:
             token, expires = self._tokens.get(scope, ("", 0.0))
-            if token and time.monotonic() < expires:
+            if token and token != rejected_token and time.monotonic() < expires:
                 return token
             # Audience mappers are default client scopes in Keycloak 24. The
             # destination still enforces its own aud claim; an arbitrary
@@ -323,8 +323,9 @@ class ServiceTokenClient:
             self._tokens[scope] = (token, time.monotonic() + lifetime)
             return token
 
-    async def headers(self, *, scope: str, user_token: str | None = None) -> dict[str, str]:
-        headers = {"Authorization": f"Bearer {await self.token(scope)}"}
+    async def headers(self, *, scope: str, user_token: str | None = None,
+                      rejected_token: str | None = None) -> dict[str, str]:
+        headers = {"Authorization": f"Bearer {await self.token(scope, rejected_token=rejected_token)}"}
         if user_token:
             headers[USER_TOKEN_HEADER] = user_token
         return headers
@@ -354,10 +355,12 @@ def outbound_client_from_env() -> ServiceTokenClient:
     return _outbound_client
 
 
-async def internal_headers(scope: str, user_token: str | None = None) -> dict[str, str]:
+async def internal_headers(scope: str, user_token: str | None = None, *,
+                           rejected_authorization: str | None = None) -> dict[str, str]:
     if os.getenv("S03_ENABLED", "false").lower() != "true":
         return {}
-    return await outbound_client_from_env().headers(scope=scope, user_token=user_token)
+    rejected_token = rejected_authorization.removeprefix("Bearer ") if rejected_authorization else None
+    return await outbound_client_from_env().headers(scope=scope, user_token=user_token, rejected_token=rejected_token)
 
 
 def audience_for_url(url: str) -> str:

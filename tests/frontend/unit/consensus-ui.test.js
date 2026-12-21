@@ -311,3 +311,17 @@ test('summary distinguishes pending decisions, opens the chosen assertion despit
         assert.ok(state.detailOpen && state.reveal);
     }
 });
+
+test('phase 1 shows weighted tie, preselected discrepancy and provisional count', () => {
+    const context = createContext('es');
+    const data = result('UNKNOWN', 'NO_CONSENSUS', 'TRUE_FALSE_WEIGHT_TIE', {
+        distribution: { raw_weight: { TRUE: 2, FALSE: 2, UNKNOWN: 0 } },
+        indicators: { disagreement: true, preselected_disagreement: true, provisional: true, pending_count: 1 },
+        details: [{ validator: 'local', result: 'TRUE', effective_weight: 2, preselected_domains: true }]
+    });
+    const html = context.renderConsensusDetail(data);
+    assert.match(html, /mismo peso/);
+    assert.match(html, /Discrepancia con el validador de dominios preseleccionados/);
+    assert.match(html, /1 pendientes/);
+    assert.match(html, /Dominios preseleccionados/);
+});

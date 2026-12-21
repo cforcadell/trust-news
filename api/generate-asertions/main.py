@@ -7,11 +7,11 @@ import math
 import re
 import time
 import uuid
-from contextlib import closing
 from typing import Any, List, Optional
 
-from aiokafka import AIOKafkaConsumer
-from common.utils.kafka_delivery import BoundedKafkaProducer as AIOKafkaProducer, consumer_size_kwargs, consume_durable, runtime_journal
+from common.utils.order_lifecycle import order_execution_allowed
+from common.utils.kafka_delivery import supervise_consumer, ProcessingKafkaConsumer as AIOKafkaConsumer, publish_terminal_error
+from common.utils.kafka_delivery import BoundedKafkaProducer as AIOKafkaProducer, consumer_size_kwargs, consume_at_least_once
 from fastapi import FastAPI, HTTPException, Query, Depends, Request
 from common.security.engine import USER_TOKEN_HEADER, configure_route_guard, require_internal_route
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -156,8 +156,6 @@ def build_assertions_prompt(text: str) -> str:
 # Timeouts / retries
 HTTP_TIMEOUT = int(os.getenv("HTTP_TIMEOUT", "120"))
 NUM_REINTENTOS = int(os.getenv("NUM_REINTENTOS", os.getenv("MAX_RETRIES", "3")))
-MAX_RETRIES = NUM_REINTENTOS
-RETRY_DELAY = float(os.getenv("RETRY_DELAY", "1.0"))
 
 # ============================================================
 # FastAPI
@@ -506,11 +504,6 @@ async def publish_assertions_not_generated(
 
 async def publish_generation_result(producer, response):
     msg_bytes = response.model_dump_json(exclude_none=True).encode("utf-8")
-    journal = runtime_journal("generation")
-    with closing(journal.db):
-        # Use the same result journal for both successful and failed generation.
-        # A delivery retry must reuse the response without repeating inference.
-        journal.save_result(response.order_id, json.loads(msg_bytes))
     await producer.send_and_wait(OUTPUT_TOPIC, msg_bytes)
 
 
@@ -540,7 +533,7 @@ def build_generated_document(
 # ============================================================
 # Procesar mensaje Kafka entrante
 # ============================================================
-async def process_message_bytes(message: bytes, producer: AIOKafkaProducer):
+async def process_message_bytes(message: bytes, producer: AIOKafkaProducer, *, check_execution=False):
     try:
         payload_msg = json.loads(message.decode("utf-8"))
     except Exception as e:
@@ -554,11 +547,7 @@ async def process_message_bytes(message: bytes, producer: AIOKafkaProducer):
         logger.error(f"Request inválido (no cumple GenerateAssertionsRequest): {e}")
         raise
 
-    journal = runtime_journal("generation")
-    with closing(journal.db):
-        previous = journal.result(req.order_id)
-    if previous:
-        await producer.send_and_wait(OUTPUT_TOPIC, json.dumps(previous).encode())
+    if check_execution and not await order_execution_allowed(req.order_id):
         return
     logger.info(f"[{req.order_id}] Generando aserciones (provider={AI_PROVIDER})")
     trace = {}
@@ -654,22 +643,13 @@ async def consume_and_process():
     )
     producer = AIOKafkaProducer(bootstrap_servers=BROKER_URL, **kafka_security_kwargs())
 
-    # Intentos de arranque (retries)
-    for attempt in range(1, MAX_RETRIES + 1):
-        try:
-            await consumer.start()
-            await producer.start()
-            logger.info("✅ Conectado a Kafka correctamente")
-            break
-        except Exception as e:
-            logger.warning(f"⚠️ Kafka no disponible (intento {attempt}/{MAX_RETRIES}): {e}")
-            if attempt == MAX_RETRIES:
-                logger.exception("No se pudo conectar a Kafka después de múltiples intentos")
-                raise
-            await asyncio.sleep(RETRY_DELAY)
-
     try:
-        await consume_durable(consumer, lambda value: process_message_bytes(value, producer), name="generation-inbox")
+        await consumer.start()
+        await producer.start()
+        await consume_at_least_once(
+            consumer, lambda value: process_message_bytes(value, producer, check_execution=True),
+            name="generation", on_terminal=lambda value, error: publish_terminal_error(producer, value, error))
+
     finally:
         await consumer.stop()
         await producer.stop()
@@ -824,11 +804,15 @@ async def startup_event():
         except Exception as exc:
             logger.warning("Invalid persisted LLM runtime override; using deployment defaults: %s", exc.__class__.__name__)
     # lanzar consumer en background
-    asyncio.create_task(consume_and_process())
+    app.state.kafka_consumer_task = asyncio.create_task(supervise_consumer(consume_and_process))
     logger.info("Background consume_and_process task started")
 
 @app.on_event("shutdown")
 async def shutdown_event():
+    task = getattr(app.state, "kafka_consumer_task", None)
+    if task:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
     logger.info("Shutdown requested")
 
 # ============================================================

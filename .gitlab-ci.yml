@@ -121,29 +121,6 @@ check_prod_evaluation_code:
     - python -m pip install --quiet --disable-pip-version-check pytest==8.3.5 fastapi==0.101.1 pydantic==2.7.1 PyJWT==2.10.1 requests==2.32.3 urllib3==2.2.3
     - PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=api python -m pytest -q tests/api/test_prod_evaluation_gate.py
 
-check_prod_runtime_topology:
-  stage: preflight
-  image: alpine:3.19
-  tags:
-    - hetzner-runner
-  extends: .kube_access
-  environment:
-    name: "$DEPLOY_ENVIRONMENT/$PROFILE"
-    action: verify
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "web" && ($PIPELINE_ACTION == "deploy" || $PIPELINE_ACTION == "preflight") && $PROFILE == "apis-frontend-prod"'
-    - when: never
-  before_script:
-    - !reference [.kube_access, before_script]
-    - apk add --no-cache python3 py3-yaml
-  script:
-    - python3 -m unittest discover -s tests/ci -p 'test_runtime_topology.py'
-    - bash scripts/ci/check-prod-runtime-topology.sh --capture-before topology-before.json
-  artifacts:
-    paths:
-      - topology-before.json
-    expire_in: 1 day
-
 check_phase6_origin_tls:
   stage: preflight
   image: alpine:3.19
@@ -258,8 +235,6 @@ deploy:
     - job: check_phase6_origin_tls
       optional: true
     - job: check_prod_evaluation_code
-      optional: true
-    - job: check_prod_runtime_topology
       optional: true
 
   rules:
@@ -425,7 +400,6 @@ deploy:
         apis-frontend-prod)
           kubectl rollout status deployment -n apis --timeout=120s
           kubectl rollout status deployment/frontend-web -n frontend --timeout=120s
-          bash scripts/ci/check-prod-runtime-topology.sh --check-live --compare-before topology-before.json
           test "$(kubectl get configmap s03-runtime -n apis -o jsonpath='{.data.EVALUATION_POLICY_PROFILE}')" = "prod" || {
             echo "ERROR: el perfil de evaluación desplegado no es prod"
             exit 1

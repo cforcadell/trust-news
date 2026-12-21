@@ -38,27 +38,19 @@ Names can be set by environment, but the usual values are:
 
 Note: in code there are historical faults trustnews.validation.requests and trustnews.validation.responses, but the current ConfigMaps point the flow light to fake_news_requests_light_validation and fake_news_responses.
 
-## Reintentos del consumidor duradero
+## Entrega at-least-once y reintentos
 
-Generate Assertions, News Handler y los validadores (LIGHT y solicitudes BLOCKCHAIN consumidas por el worker) comparten el motor `consume_durable()` de `api/common/utils/kafka_delivery.py`. Los ConfigMaps base de esos servicios definen `KAFKA_MAX_RETRIES`, aplicable a los overlays local y prod.
+Generate Assertions, News Handler, Validator, IPFS, News Chain y Admin comparten el motor `consume_at_least_once()` de `api/common/utils/kafka_delivery.py`. Kafka conserva los mensajes y offsets del grupo. Cada productor usa idempotencia nativa, proyección y un presupuesto de aplicación de 3,5 MiB. Una publicación sólo se considera confirmada tras recibir el ACK del broker.
 
-| Propiedad | Valor predeterminado | Semántica |
-| --- | --- | --- |
-| `KAFKA_MAX_RETRIES` | `3` | Reintentos adicionales al intento inicial por mensaje de inbox; con `0` sólo se ejecuta el intento inicial |
+Los consumidores deshabilitan auto-commit. La ventana de ejecución repone plazas conforme llegan registros y finalizan tareas, hasta la concurrencia configurada (cinco tareas para LIGHT). Se limita la ventana de registros sin confirmar a seis veces esa concurrencia (30 registros por worker LIGHT). Cada partición confirma el offset siguiente al último mensaje procesado de su prefijo consecutivo. Si existe un fallo anterior, los mensajes posteriores de esa partición pueden repetirse. Los rebalanceos cancelan las tareas de la generación revocada y delegan su recuperación al grupo Kafka.
 
-Los errores explícitamente permanentes, como datos inválidos o errores de configuración declarados no reintentables, se registran como `KAFKA_PERMANENT_HANDLER_ERROR`. Los errores transitorios o de clasificación desconocida disponen del presupuesto configurado y esperan 2, 4, 8 segundos y hasta un máximo de 30 segundos entre reintentos. Un mensaje que supera el presupuesto termina con `KAFKA_RETRIES_EXHAUSTED`.
+El evento `kafka_record_timing` correlaciona orden, aserción, validador, topic, partición y offset. Registra la espera desde el timestamp Kafka, el procesamiento incluyendo los reintentos, el tiempo de publicación hasta ACK y el tiempo total de ejecución.
 
-El inbox SQLite persiste el número de fallos, el tipo del último error, el código terminal y la fecha (`failures`, `last_error_type`, `terminal_error`, `failed_at`). La identidad es topic, partición y offset. La migración automática conserva el inbox previo y un reinicio recupera los fallos ya registrados. La cancelación de un intento en curso conserva el mensaje pendiente. El mensaje terminal mantiene su valor original, queda marcado `done=1` y deja libre la plaza del consumidor. El registro terminal documenta un fallo de procesamiento; la resolución funcional de cada orden sigue su contrato de estados, plazos y reconciliación.
+`KAFKA_MAX_RETRIES=3` proporciona tres reintentos adicionales al intento inicial, con esperas exponenciales de 2, 4 y 8 segundos y techo de 30 segundos. Los errores permanentes no consumen reintentos adicionales. Cuando existe correlación funcional, el motor puede publicar un error terminal compacto; confirma el offset sólo tras su ACK. Si la resolución terminal falla, conserva el offset pendiente y vuelve a intentar después de la espera. El contador de intentos se mantiene en memoria.
 
-Para diagnosticar los fallos terminales desde el diario privado del servicio, consultar sus metadatos sin exportar el contenido del mensaje:
+La entrega at-least-once permite repetir inferencias y búsquedas, incluso tras haber publicado una respuesta antes de confirmar el offset. News Handler usa las asignaciones, transiciones y resultados de MongoDB para conservar el estado de la orden y evitar reabrir una finalizada. Los consumidores de generación y validación consultan la elegibilidad de la operación antes de empezar el trabajo. La consulta interna devuelve un booleano y usa las identidades de servicio S03 existentes. Una orden puede finalizar entre la consulta y una operación ya iniciada. El consumo de cuotas se identifica por operación funcional. En blockchain se consulta el estado de la cadena y las transacciones pendientes antes de volver a enviar; se requiere aceptación real de estos escenarios. Una publicación HTTP sin ACK devuelve error y usa el estado y las cuotas de la orden para resolver el fallo.
 
-```sql
-SELECT id, failures, terminal_error, last_error_type, failed_at
-FROM inbox
-WHERE terminal_error IS NOT NULL;
-```
-
-Generate Assertions guarda la respuesta de éxito o error antes de enviarla, de modo que un reintento de publicación reutiliza la respuesta y evita otra inferencia. Los límites de reintentos de LLM o búsqueda, el plazo absoluto individual y el replay del outbox son políticas independientes. El outbox mantiene los mensajes ya aceptados para entrega duradera cuando el broker vuelve a estar disponible. Los consumidores de registro en News Chain e IPFS conservan sus propios contratos de procesamiento; este cambio acota el motor duradero compartido.
+Los volúmenes privados de entrega se eliminan de los manifiestos base. Kafka es la fuente de recuperación de mensajes; el almacenamiento de evaluación y los demás PVC se mantienen. La pérdida de resultados intermedios implica posible repetición de operaciones recuperables. No se afirma una garantía exactly-once.
 
 ## Acciones Kafka normalizadas
 

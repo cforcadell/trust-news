@@ -441,6 +441,8 @@
             inconclusiveVotes: "Votos no concluyentes"
         },
         decision: {
+            consensusWeights: "Pesos del consenso", weightsFutureOrders: "Los cambios se aplican a las nuevas órdenes.", positiveWeights: "Los pesos deben ser números positivos y finitos.", weightsUnavailable: "Configuración de pesos no disponible.",
+            externalRag: "RAG externo", unanimous: "Consenso unánime", preselectedDomains: "Dominios preseleccionados (LOCAL)", disagreement: "Discrepancia entre validadores", preselectedDisagreement: "Discrepancia con el validador de dominios preseleccionados", preselectedUnconfirmed: "Sin confirmación de dominios preseleccionados", provisional: "Provisional", provisionalWithPending: "Resultado provisional · {count} pendientes",
             trueConsensus: "Verdadero — consenso de los validadores decisivos",
             falseConsensus: "Falso — consenso de los validadores decisivos",
             trueMajority: "Verdadero — mayoría ponderada",
@@ -915,6 +917,8 @@
             inconclusiveVotes: "Inconclusive votes"
         },
         decision: {
+            consensusWeights: "Consensus weights", weightsFutureOrders: "Changes apply to new orders.", positiveWeights: "Weights must be positive finite numbers.", weightsUnavailable: "Weight configuration unavailable.",
+            externalRag: "External RAG", unanimous: "Unanimous consensus", preselectedDomains: "Preselected domains (LOCAL)", disagreement: "Validator disagreement", preselectedDisagreement: "Disagreement with the preselected-domain validator", preselectedUnconfirmed: "No confirmation from preselected domains", provisional: "Provisional", provisionalWithPending: "Provisional result · {count} pending",
             trueConsensus: "True — consensus among decisive validators",
             falseConsensus: "False — consensus among decisive validators",
             trueMajority: "True — weighted majority",

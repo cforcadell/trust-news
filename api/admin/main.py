@@ -1,4 +1,5 @@
 # gateway_quotas.py
+import hashlib
 import os
 import json
 import math
@@ -9,8 +10,8 @@ from decimal import Decimal, InvalidOperation
 from fastapi import FastAPI, HTTPException, Query, Request
 import httpx
 from motor.motor_asyncio import AsyncIOMotorClient
-from aiokafka import AIOKafkaConsumer
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from common.utils.kafka_delivery import supervise_consumer, ProcessingKafkaConsumer as AIOKafkaConsumer, consume_at_least_once, consumer_size_kwargs
+from pydantic import BaseModel, ConfigDict, Field, StrictFloat, ValidationError, field_validator
 from pymongo import ReturnDocument
 from typing import Optional, List, Dict, Any
 
@@ -20,6 +21,7 @@ from typing import Optional, List, Dict, Any
 # =========================================================
 from common.utils.kafka_contracts import ACTION_TO_QUOTA_MODEL, BILLABLE_SERVICES, DEFAULT_KAFKA_BOOTSTRAP, DEFAULT_TOPIC_RESPONSES, kafka_security_kwargs
 from common.models.async_models import ValidatorType, default_validator_type_weights
+from common.utils.scoring import PHASE1_CONFIG_ID, PHASE1_POLICY, phase1_weights
 from common.models.quota_models import ClientCreate, ClientResponse, ClientStatus, ClientUpdate, QuotaDetail
 from common.utils.logging_utils import configure_single_line_json_logging
 from common.utils.mongo import build_mongo_uri_from_env
@@ -95,7 +97,7 @@ class OpenRouterRecommendationsResponse(BaseModel):
 
 
 class ValidatorTypeWeightsUpdate(BaseModel):
-    weights: Dict[str, float]
+    weights: Dict[str, StrictFloat]
 
 
 class LLMRuntimeUpdate(BaseModel):
@@ -173,27 +175,19 @@ consumer = None
 
 
 def validate_validator_type_weights(weights: Dict[str, float]) -> Dict[str, float]:
-    allowed_names = {validator_type.name for validator_type in ValidatorType}
-    unknown_names = sorted(set(weights) - allowed_names)
-    if unknown_names:
-        raise HTTPException(status_code=422, detail=f"Tipos de validador desconocidos: {', '.join(unknown_names)}")
-
-    normalized = {}
-    for name, value in weights.items():
-        numeric_value = float(value)
-        if not math.isfinite(numeric_value) or numeric_value < 0 or numeric_value > 1:
-            raise HTTPException(status_code=422, detail=f"El peso de {name} debe estar entre 0 y 1")
-        normalized[name] = numeric_value
-    return normalized
+    try:
+        normalized = phase1_weights(weights)
+    except (ValueError, TypeError, OverflowError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    return {name: normalized[name] for name in weights}
 
 
 async def get_validator_type_weights_document() -> dict:
-    defaults = default_validator_type_weights()
-    document = await config_collection.find_one({"_id": VALIDATOR_TYPE_WEIGHTS_CONFIG_ID})
-    configured = validate_validator_type_weights((document or {}).get("weights") or {})
+    document = await config_collection.find_one({"_id": PHASE1_CONFIG_ID})
     return {
-        "config_id": VALIDATOR_TYPE_WEIGHTS_CONFIG_ID,
-        "weights": {**defaults, **configured},
+        "config_id": PHASE1_CONFIG_ID,
+        "version": PHASE1_POLICY["version"],
+        "weights": phase1_weights((document or {}).get("weights")),
         "updated_at": (document or {}).get("updated_at"),
     }
 
@@ -236,24 +230,19 @@ async def resolve_client_id(order_id: str = None, post_id: str = None) -> str:
 
     return None
 
-async def record_consumption(client_id: str, service_type: str, cost: int = 1):
-    """Incrementa el contador de consumo de un cliente."""
-    consumed_field = f"consumed.{service_type}"
-    try:
-        await quotas_collection.update_one(
-            {"client_id": client_id},
-            {
-                "$inc": {consumed_field: cost},
-                "$setOnInsert": {
-                    "status": ClientStatus.ALTA.value,
-                    "active_date": datetime.now(timezone.utc)
-                }
-            },
-            upsert=True
-        )
-        logger.info(f"💰 Quota updated | Client: {client_id} | Service: {service_type} | +{cost}")
-    except Exception as e:
-        logger.error(f"❌ Error updating quota for {client_id}: {e}")
+async def record_consumption(client_id: str, service_type: str, operation_id: str, cost: int = 1):
+    """Apply a functional charge and its idempotency record atomically."""
+    digest = hashlib.sha256(operation_id.encode()).hexdigest()
+    identity = {"id": "kafka-" + digest, "field": service_type, "cost": cost, "request_hash": digest}
+    operation = {**identity, "state": "consumed", "created_at": datetime.now(timezone.utc)}
+    result = await quotas_collection.update_one(
+        {"client_id": client_id, "quota_operations.id": {"$ne": identity["id"]}},
+        {"$inc": {f"consumed.{service_type}": cost}, "$push": {"quota_operations": operation}},
+    )
+    if not result.matched_count:
+        prior = await quotas_collection.find_one({"client_id": client_id, "quota_operations.id": identity["id"]})
+        if not prior:
+            raise RuntimeError("Quota account unavailable for charge")
 
 
 # =========================================================
@@ -831,10 +820,17 @@ async def process_quota_event(data: dict):
             return  # Integration quota is reserved and consumed by its HTTP operation.
 
         # 5. Ejecutar cobro
-        await record_consumption(client_id, service_type, cost=1)
+        if service_type == "blockchain_validation":
+            if parsed.payload.execution_status.value == "ERROR":
+                return
+            identity = f"{service_type}:{post_id}:{parsed.payload.idAssertion}:{parsed.payload.idValidator.lower()}"
+        else:
+            identity = f"{service_type}:{order_id}"
+        await record_consumption(client_id, service_type, identity, cost=1)
 
     except Exception as e:
         logger.exception(f"❌ Unexpected error processing quota event: {e}")
+        raise
 
 
 # =========================================================
@@ -847,23 +843,19 @@ async def consume_responses_for_quotas():
     consumer = AIOKafkaConsumer(
         TOPIC_RESPONSES,
         bootstrap_servers=KAFKA_BROKER,
-        group_id="gateway-quota-billing-group", 
+        group_id="gateway-quota-billing-group",
+        **consumer_size_kwargs(),
         auto_offset_reset="earliest",
         **kafka_security_kwargs(),
     )
-    await consumer.start()
-    logger.info(f"✅ Quota Manager subscribed to topic: {TOPIC_RESPONSES}")
-
     try:
-        async for msg in consumer:
-            try:
-                raw = msg.value.decode("utf-8")
-                data = json.loads(raw)
-                await process_quota_event(data)
-            except json.JSONDecodeError:
-                logger.error("❌ Received non-JSON message in Kafka")
-            except Exception as e:
-                logger.exception(f"❌ Error reading Kafka message: {e}")
+        await consumer.start()
+        logger.info(f"✅ Quota Manager subscribed to topic: {TOPIC_RESPONSES}")
+
+        async def process(value):
+            await process_quota_event(json.loads(value))
+        await consume_at_least_once(consumer, process, name="quotas")
+
     except Exception as e:
         logger.exception(f"💥 Fatal error in the loop: {e}")
     finally:
@@ -1289,7 +1281,7 @@ async def update_validator_type_weights(payload: ValidatorTypeWeightsUpdate):
     set_values = {f"weights.{name}": value for name, value in weights.items()}
     set_values["updated_at"] = now
     await config_collection.update_one(
-        {"_id": VALIDATOR_TYPE_WEIGHTS_CONFIG_ID},
+        {"_id": PHASE1_CONFIG_ID},
         {
             "$set": set_values,
             "$setOnInsert": {"created_at": now},
@@ -1726,6 +1718,11 @@ async def startup_event():
         },
         upsert=True,
     )
+    await config_collection.update_one(
+        {"_id": PHASE1_CONFIG_ID},
+        {"$setOnInsert": {"weights": phase1_weights(), "created_at": now, "updated_at": now}},
+        upsert=True,
+    )
     await quotas_collection.create_index("client_id", unique=True)
     await db["s03_integrations"].create_index([("issuer", 1), ("azp", 1)], unique=True)
     await db["s03_integrations"].create_index("integration_id", unique=True)
@@ -1735,11 +1732,15 @@ async def startup_event():
     await orders_collection.create_index("postId")
     
     logger.info("💽 Connected to MongoDB (Orders & Quotas)")
-    asyncio.create_task(consume_responses_for_quotas())
+    app.state.kafka_consumer_task = asyncio.create_task(supervise_consumer(consume_responses_for_quotas))
 
 @app.on_event("shutdown")
 async def shutdown_event():
     global consumer, mongo_client
+    task = getattr(app.state, "kafka_consumer_task", None)
+    if task:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
     if consumer:
         await consumer.stop()
     if mongo_client:

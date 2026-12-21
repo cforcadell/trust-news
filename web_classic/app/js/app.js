@@ -1924,7 +1924,7 @@ function renderOrderWorkbench(container, assertions, orderData) {
                 const meta = outcomeMeta(item.outcome);
                 return `<button type="button" class="workbench-item" role="option" data-assertion-id="${safeText(item.id)}" aria-selected="${item.id === selected?.id}">
                     <span class="workbench-item-content"><strong>${safeText(item.id)}. ${safeText(extractAssertionText(item.assertion) || t("ui.assertionWithoutText"))}</strong>
-                    <small>${safeText(categoryLabel(item.category) || item.category || "-")} · ${safeText(t("ui.validators"))}: ${Object.keys(item.validators).length} · ${safeText(t("ui.evidenceSubtab"))}: ${item.evidenceCount}</small></span>
+                    <small>${safeText(categoryLabel(item.category) || item.category || "-")} · ${safeText(t("ui.validators"))}: ${Object.keys(item.validators).length} · ${safeText(t("ui.evidenceSubtab"))}: ${item.evidenceCount}${item.result?.indicators?.disagreement ? ` · ${safeText(t("decision.disagreement"))}` : ""}${item.result?.indicators?.provisional ? ` · ${safeText(t("decision.provisional"))}` : ""}</small></span>
                     <b class="outcome-badge ${meta.className}">${safeText(meta.label)}</b>
                 </button>`;
             }).join("") || `<p class="empty-state">${safeText(t("ui.noData"))}</p>`}</div>
@@ -2016,7 +2016,7 @@ function renderWorkbenchSubcontent(container, item, assertions, orderData) {
         return;
     }
     if (workbenchState.subtab === "consensus") {
-        target.innerHTML = item.result && !pending
+        target.innerHTML = item.result && (!pending || item.result.indicators?.provisional)
             ? renderConsensusDetail(item.result)
             : `<p class="empty-state">${safeText(t(pending ? "ui.awaitingValidation" : "ui.noDecision"))}</p>`;
     } else if (workbenchState.subtab === "validators") {
@@ -3364,19 +3364,62 @@ async function loadLLMValidatorDetail(validatorId) {
     }
 }
 
+function renderConsensusConfiguration(config) {
+    const keys = Object.keys(config.weights || {});
+    const labels = {
+        LLM_MEMORY_VALIDATION: validatorTypeLabel(1),
+        LLM_SEARCH_VALIDATION: validatorTypeLabel(2),
+        RAG_EVIDENCE_VALIDATION: t("decision.externalRag"),
+        RAG_EVIDENCE_VALIDATION_LOCAL: t("decision.preselectedDomains"),
+        DETERMINISTIC_VALIDATION: validatorTypeLabel(4),
+        HUMAN: validatorTypeLabel(5)
+    };
+    return `<div class="llm-config-section"><div class="llm-section-heading"><h3>${safeText(t("decision.consensusWeights"))}</h3>
+        <p>${safeText(t("decision.weightsFutureOrders"))}</p></div>
+        <form id="consensusWeightsForm"><div class="llm-form-grid">${keys.map(key =>
+            `<label><span>${safeText(labels[key] || key)}</span><input name="${safeText(key)}" type="number" step="any" required value="${safeText(config.weights[key])}"></label>`
+        ).join("")}</div><div class="llm-card-actions"><button type="submit" class="btn-primary">${safeText(t("llm.applyChanges"))}</button></div></form></div>`;
+}
+
+async function applyConsensusWeights(event) {
+    event.preventDefault();
+    const form = event.target;
+    const weights = Object.fromEntries([...new FormData(form)].map(([key, value]) => [key, Number(value)]));
+    if (Object.values(weights).some(value => !Number.isFinite(value) || value <= 0)) {
+        alertMessage(t("decision.positiveWeights"), "error");
+        return;
+    }
+    const button = form.querySelector("button");
+    button.disabled = true;
+    try {
+        const response = await fetchWithAuth(`${API}/admin/llm/components/consensus`, {
+            method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({weights})
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        alertMessage(t("llm.configurationApplied"), "success");
+        await loadLLMConfiguration();
+    } catch (error) {
+        alertMessage(t("llm.configurationApplyError"), "error");
+    } finally {
+        if (button.isConnected) button.disabled = false;
+    }
+}
+
 async function loadLLMConfiguration() {
     if (!IS_ADMIN) return;
     const container = document.getElementById("llmConfigContainer");
     if (!container) return;
     container.innerHTML = `<p class="empty-state">${safeText(t("llm.loadingConfiguration"))}</p>`;
     try {
-        const [componentsResponse, validatorsResponse, modelsResponse] = await Promise.all([
+        const [componentsResponse, validatorsResponse, modelsResponse, consensusResponse] = await Promise.all([
             fetchWithAuth(`${API}/admin/llm/components`),
             fetchWithAuth(`${API}/admin/llm/validators`),
             fetchWithAuth(`${API}/admin/llm/models/openrouter?limit=20`).catch(() => null),
+            fetchWithAuth(`${API}/admin/llm/components/consensus`).catch(() => null),
         ]);
         if (!componentsResponse.ok || !validatorsResponse.ok) throw new Error("configuration unavailable");
         const components = (await componentsResponse.json()).components || [];
+        const consensusConfig = consensusResponse?.ok ? await consensusResponse.json() : null;
         const validators = (await validatorsResponse.json()).validators || [];
         const recommendations = modelsResponse?.ok ? (await modelsResponse.json()).recommendations || [] : [];
         const options = validators.map(v => `<option value="${safeText(v.validator_id)}">${safeText(v.validator_id)} — ${safeText(llmTypeSummary(v))}</option>`).join("");
@@ -3386,6 +3429,7 @@ async function loadLLMConfiguration() {
                 <div class="llm-section-heading"><div><span>${safeText(t("llm.components"))}</span><h3>${safeText(t("llm.platformServices"))}</h3></div><p>${safeText(t("llm.configurableServices", {count: components.length}))}</p></div>
                 <div class="llm-component-grid">${components.map(renderLLMComponent).join("")}</div>
             </div>
+            ${consensusConfig ? renderConsensusConfiguration(consensusConfig) : `<p class="empty-state">${safeText(t("decision.weightsUnavailable"))}</p>`}
             <div class="llm-config-section llm-validator-section">
                 <div class="llm-section-heading"><div><span>${safeText(t("llm.validators"))}</span><h3>${safeText(t("llm.configurationByIdentity"))}</h3></div><p>${safeText(t("llm.availableValidators", {count: validators.length}))}</p></div>
                 <div class="llm-selector-control">
@@ -3395,6 +3439,7 @@ async function loadLLMConfiguration() {
                 </div>
                 <div id="llmValidatorDetail" class="llm-validator-detail-host"><div class="llm-selection-placeholder"><span>◇</span><strong>${safeText(t("llm.selectValidator"))}</strong><p>${safeText(t("llm.selectValidatorHelp"))}</p></div></div>
             </div>`;
+        document.getElementById("consensusWeightsForm")?.addEventListener("submit", applyConsensusWeights);
         const selector = document.getElementById("llm-validator-selector");
         selector?.addEventListener("change", event => loadLLMValidatorDetail(event.target.value));
         if (SELECTED_LLM_VALIDATOR_ID && validators.some(item => item.validator_id === SELECTED_LLM_VALIDATOR_ID)) {
@@ -4248,10 +4293,20 @@ function decisionPresentation(result = {}) {
     } else if (reason === "NO_COMPLETED_VALIDATIONS") {
         explanation = t("decision.noCompletedReason");
     }
+    const indicators = result.indicators || {};
+    const notes = [
+        indicators.unanimous ? t("decision.unanimous") : "",
+        indicators.disagreement ? t("decision.disagreement") : "",
+        indicators.preselected_disagreement ? t("decision.preselectedDisagreement") : "",
+        indicators.preselected_unconfirmed ? t("decision.preselectedUnconfirmed") : "",
+        indicators.provisional ? t("decision.provisionalWithPending", {count: indicators.pending_count || 0}) : ""
+    ].filter(Boolean);
+    explanation = [explanation, ...notes].filter(Boolean).join(" · ");
     return {
         verdict,
         status,
-        title: t(titleKeys[`${verdict}:${status}`] || "decision.inconclusive"),
+        title: t(indicators.provisional && status === "NO_VALID_RESPONSES"
+            ? "ui.awaitingValidation" : (titleKeys[`${verdict}:${status}`] || "decision.inconclusive")),
         explanation,
         countsText: t("decision.counts", {
             decisive: Number(counts.decisive || 0),
@@ -4297,7 +4352,8 @@ function renderConsensusDetail(result) {
         const vote = String(detail.result || "UNKNOWN").toUpperCase();
         const voteLabel = labels[vote] || labels.UNKNOWN;
         const weight = Number(detail.effective_weight || 0);
-        return `<li><span>${safeText(t("ui.validatorNumber", { number: index + 1 }))} <small>(${safeText(detail.validator || "-")})</small></span>
+        const type = detail.preselected_domains ? t("decision.preselectedDomains") : (detail.validator_type ? validatorTypeLabel(detail.validator_type) : "");
+        return `<li><span>${safeText(type || t("ui.validatorNumber", { number: index + 1 }))} <small>(${safeText(detail.validator || "-")})</small></span>
             <span class="consensus-vote ${["TRUE", "FALSE", "UNKNOWN"].includes(vote) ? vote.toLowerCase() : "unknown"}">${safeText(voteLabel)}</span>
             <span>${safeText(t("decision.weight"))} ${safeText(formatMaxTwoDecimals(Number.isFinite(weight) ? weight : 0))}</span></li>`;
     }).join("");
@@ -4721,6 +4777,7 @@ function renderValidationsTree(container, validations, assertions, orderData = n
                     <div class="validator-desc">${opinion ? `<p class="model-opinion-notice">${safeText(t("ui.unverifiedCitation"))} · ${safeText(t("ui.opinionExcluded"))}</p>` : ""}${safeText(desc)}</div>
                     <div class="validator-meta">
                         ${typeBadge}
+                        ${weightedDetail ? `<small>${safeText(t("decision.weight"))} ×${safeText(formatMaxTwoDecimals(weightedDetail.effective_weight))}</small>` : ""}
                         ${preferredDomainsBadge}
                         ${validationError ? `<span class="validation-error-badge">${safeText(info.error_details?.stage || "VALIDATION")} · ${safeText(info.error_details?.code || "ERROR")}</span>` : ""}
                         <div class="validator-response-time" title="${safeText(t("ui.requestResponseTime"))}"><span class="clock-icon" aria-hidden="true"></span><span class="validator-duration-label">${safeText(t("ui.validationDuration"))}</span> ${safeText(responseTime)}</div>

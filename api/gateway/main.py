@@ -375,7 +375,10 @@ async def list_openrouter_models(request: Request, auth_payload: dict = Depends(
 
 @admin_llm_router.api_route("/components/{component}", methods=["GET", "PUT"])
 async def llm_component(component: str, request: Request, auth_payload: dict = Depends(require_admin_user)):
-    return await proxy_admin_request(request, admin_target(f"components/{quote(component, safe='')}"), auth_payload)
+    # Reuse the administrative component route for the consensus configuration.
+    target = (f"{ADMIN_URL.rstrip('/')}/config/validator-type-weights" if component == "consensus"
+              else admin_target(f"components/{quote(component, safe='')}"))
+    return await proxy_admin_request(request, target, auth_payload)
 
 
 @admin_llm_router.get("/validators")

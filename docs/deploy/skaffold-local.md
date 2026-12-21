@@ -599,3 +599,7 @@ kubectl get pvc -n blockchain
 - Do not incorporate Cloudflare Tunnel into the local profile.
 
 The detail and output criteria are maintained in [`next_releases.md`](../next_releases.md).
+
+### Mensajería Kafka
+
+Los overlays desa y prod ya no declaran los PVC de entrega de mensajes. La recuperación depende de Kafka y las transiciones funcionales. Los PVC de evaluación e infraestructura permanecen. Antes de desplegar este candidato, conciliar las audiencias S03 con el procedimiento existente de Keycloak. Para clientes ya provisionados, ejecutar `python3 scripts/security/reconcile_s03_keycloak.py --kind-local --audiences-only --service-client assermetry-generate --service-client assermetry-validator`. Generate Assertions y Validator necesitan la audiencia News Handler para consultar elegibilidad de ejecución de una orden; no es una ruta de Gateway. Véase [el contrato de mensajería](../architecture/kafka-messaging-and-use-cases.md#entrega-at-least-once-y-reintentos).

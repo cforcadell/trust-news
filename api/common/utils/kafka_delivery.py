@@ -1,19 +1,13 @@
-"""Bounded publication and durable replay of exactly the serialized result.
-
-The runtime root must be a persistent, service-private volume. The outbox holds
-only projected messages and is intentionally independent of evaluation capture.
-"""
+"""Bounded Kafka publication and at-least-once processing."""
 import asyncio
-import hashlib
 import json
 import logging
 import os
-import sqlite3
 import time
-from dataclasses import dataclass
-from pathlib import Path
+from contextvars import ContextVar
 
-from aiokafka import AIOKafkaProducer as KafkaProducer
+from aiokafka import AIOKafkaProducer as KafkaProducer, AIOKafkaConsumer, ConsumerRebalanceListener
+from aiokafka.errors import KafkaError
 
 from common.utils.evaluation_artifacts import canonical_bytes
 from common.utils.evaluation_projection import project_message
@@ -23,12 +17,7 @@ INFRA_BYTES = 4 * 1024 * 1024
 APPLICATION_BYTES = 3584 * 1024
 RETRY_BASE_SECONDS = 2
 RETRY_MAX_SECONDS = 30
-
-
-@dataclass(frozen=True)
-class QueuedDelivery:
-    event_id: str
-    queued: bool = True
+_publication_seconds = ContextVar("kafka_publication_seconds", default=None)
 
 
 def consumer_size_kwargs():
@@ -36,16 +25,18 @@ def consumer_size_kwargs():
     return {"max_partition_fetch_bytes": limit, "fetch_max_bytes": limit * 4}
 
 
-def terminal_message(message, size):
+def terminal_message(message, size, *, code="KAFKA_MESSAGE_TOO_LARGE", detail="Functional message exceeds the configured transport budget", status_code=None):
     """A delivery failure is a real ERROR, never an UNKNOWN/false vote."""
     payload = message.get("payload") or {}
     action = message.get("action")
     common = {key: payload[key] for key in (
         "order_id", "validation_mode", "assertion_index", "idAssertion", "validator_id",
         "idValidator", "postId", "categoryId", "correlation_id", "timestamp") if key in payload}
-    error = {"stage": "TRANSPORT", "code": "KAFKA_MESSAGE_TOO_LARGE",
-             "message": "Functional message exceeds the configured transport budget",
+    error = {"stage": "TRANSPORT", "code": code,
+             "message": detail,
              "retryable": False}
+    if status_code is not None:
+        error["status_code"] = status_code
     if action in {"light_validation_completed", "validation_completed", "light_validation_request", "request_validation"}:
         light = action.startswith("light_")
         common.update(execution_status="ERROR", error=error["message"], error_details=error,
@@ -60,6 +51,8 @@ def terminal_message(message, size):
         common = error
     else:
         raise ValueError("KAFKA_MESSAGE_TOO_LARGE")
+    if action == "assertions_not_generated":
+        common["error_details"] = error
     common["evaluation_capture"] = {"schema_version": "evaluation-capture-v1", "capture_status": "NOT_CAPTURED",
                                      "reason": "DELIVERY_FAILED", "original_bytes": size}
     return {"action": action, "order_id": message.get("order_id", ""),
@@ -83,57 +76,11 @@ def prepare_message(value, *, limit=None):
     return data, terminal, original_size
 
 
-class DeliveryJournal:
-    def __init__(self, path):
-        Path(path).parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        self.db = sqlite3.connect(path)
-        self.db.execute("PRAGMA journal_mode=WAL")
-        self.db.execute("PRAGMA synchronous=FULL")
-        self.db.execute("BEGIN IMMEDIATE")
-        self.db.execute("CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY, topic TEXT, value BLOB, key BLOB, sent INTEGER DEFAULT 0)")
-        self.db.execute("CREATE TABLE IF NOT EXISTS results (id TEXT PRIMARY KEY, value BLOB)")
-        self.db.execute("CREATE TABLE IF NOT EXISTS inbox (id TEXT PRIMARY KEY, value BLOB, done INTEGER DEFAULT 0)")
-        # Existing PVCs contain the original inbox schema. Preserve pending work
-        # and completed offsets when introducing the retry budget.
-        columns = {row[1] for row in self.db.execute("PRAGMA table_info(inbox)")}
-        for column, definition in (
-            ("failures", "INTEGER NOT NULL DEFAULT 0"),
-            ("last_error_type", "TEXT"),
-            ("terminal_error", "TEXT"),
-            ("failed_at", "TEXT"),
-        ):
-            if column not in columns:
-                self.db.execute(f"ALTER TABLE inbox ADD COLUMN {column} {definition}")
-        self.db.commit()
-
-    def put(self, topic, value, key=None):
-        identity = hashlib.sha256(topic.encode() + b"\0" + (key or b"") + b"\0" + value).hexdigest()
-        self.db.execute("INSERT OR IGNORE INTO outbox(id,topic,value,key) VALUES (?,?,?,?)", (identity, topic, value, key))
-        self.db.commit()
-        return identity
-
-    def pending(self):
-        return self.db.execute("SELECT id,topic,value,key FROM outbox WHERE sent=0 LIMIT 100").fetchall()
-
-    def acknowledge(self, identity):
-        self.db.execute("UPDATE outbox SET sent=1 WHERE id=?", (identity,))
-        self.db.commit()
-
-    def result(self, identity):
-        row = self.db.execute("SELECT value FROM results WHERE id=?", (identity,)).fetchone()
-        return json.loads(row[0]) if row else None
-
-    def save_result(self, identity, value):
-        self.db.execute("INSERT OR IGNORE INTO results VALUES (?,?)", (identity, canonical_bytes(value)))
-        self.db.commit()
-
-    def inbox_failure(self, identity, failures, error_type, terminal_error=None):
-        self.db.execute(
-            "UPDATE inbox SET failures=?, last_error_type=?, terminal_error=?, "
-            "failed_at=CURRENT_TIMESTAMP, done=? WHERE id=?",
-            (failures, error_type, terminal_error, int(terminal_error is not None), identity),
-        )
-        self.db.commit()
+def handler_http_status(error):
+    status = getattr(error, "status_code", None)
+    if status is None:
+        status = getattr(getattr(error, "response", None), "status_code", None)
+    return status if isinstance(status, int) else None
 
 
 def retryable_handler_error(error):
@@ -142,151 +89,258 @@ def retryable_handler_error(error):
         return False
     if getattr(error, "retriable", None) is False or getattr(error, "retryable", None) is False:
         return False
-    status = getattr(error, "status_code", None)
-    if isinstance(status, int) and 400 <= status < 500:
+    status = handler_http_status(error)
+    if status is not None and 400 <= status < 500:
         return status in {408, 429}
     return True
 
 
-def runtime_journal(name="execution"):
-    root = Path(os.getenv("KAFKA_OUTBOX_ROOT", "/var/lib/trustnews/runtime"))
-    return DeliveryJournal(root / (name + ".sqlite3"))
+class ProcessingRebalanceListener(ConsumerRebalanceListener):
+    def __init__(self):
+        self.generation = 0
+        self.tasks = set()
+
+    async def on_partitions_revoked(self, revoked):
+        self.generation += 1
+        for task in self.tasks:
+            task.cancel()
+
+    async def on_partitions_assigned(self, assigned):
+        self.generation += 1
 
 
-async def consume_durable(consumer, handler, *, concurrency=1, name="requests"):
-    """Commit transport offsets only after a durable inbox write.
+class ProcessingKafkaConsumer(AIOKafkaConsumer):
+    def __init__(self, *topics, **kwargs):
+        kwargs["enable_auto_commit"] = False
+        # The order budget is 30 minutes. Processing can include long I/O.
+        kwargs.setdefault("max_poll_interval_ms", 30 * 60 * 1000)
+        super().__init__(**kwargs)
+        self.processing_listener = ProcessingRebalanceListener()
+        self.subscribe(topics=topics, listener=self.processing_listener)
 
-    Retried callbacks must use a stable result identity before external effects.
-    Work still pending at shutdown is replayed with its persisted failure count.
-    A terminal failure retains the original inbox entry for investigation.
-    """
-    from aiokafka.structs import TopicPartition
+
+def has_functional_identity(value):
+    try:
+        message = json.loads(value)
+    except (ValueError, TypeError):
+        return False
+    if not isinstance(message, dict):
+        return False
+    payload = message.get("payload")
+    return bool(message.get("order_id") or (isinstance(payload, dict) and payload.get("postId")))
+
+
+async def publish_terminal_error(producer, value, error):
+    message = json.loads(value)
+    if not message.get("order_id"):
+        raise ValueError("Cannot correlate terminal Kafka error")
+    code = "KAFKA_RETRIES_EXHAUSTED" if retryable_handler_error(error) else "KAFKA_PERMANENT_HANDLER_ERROR"
+    status = handler_http_status(error)
+    detail = type(error).__name__ if status is None else f"{type(error).__name__} (HTTP {status})"
+    if status in {401, 403}:
+        code = "KAFKA_HANDLER_AUTHORIZATION_FAILED"
+    terminal = terminal_message(message, len(value), code=code, detail=detail, status_code=status)
+    await producer.send_and_wait(os.getenv("TOPIC_RESPONSES", "fake_news_responses"), canonical_bytes(terminal))
+
+
+async def consume_at_least_once(consumer, handler, *, concurrency=1, name="requests", on_terminal=None):
+    """Keep a bounded window of records, committing only successful partition prefixes."""
     max_retries = int(os.getenv("KAFKA_MAX_RETRIES", "3"))
-    if max_retries < 0:
-        raise ValueError("KAFKA_MAX_RETRIES must be non-negative")
-    journal = runtime_journal(name)
-    tasks = set()
-    active = set()
-    slots = asyncio.Semaphore(concurrency)
+    if max_retries < 0 or concurrency < 1:
+        raise ValueError("Invalid Kafka retry or concurrency configuration")
+    listener = consumer.processing_listener
 
-    async def execute(identity, value):
+    async def execute(record):
+        started = time.monotonic()
+        timestamp = getattr(record, "timestamp", None)
+        queue_seconds = max(0, time.time() - timestamp / 1000) if timestamp is not None else None
         try:
-            async with slots:
-                failures, last_error = journal.db.execute(
-                    "SELECT failures,last_error_type FROM inbox WHERE id=?", (identity,)
-                ).fetchone()
-                if failures > max_retries:
-                    # The configured budget may have been lowered since shutdown.
-                    journal.inbox_failure(identity, failures, last_error, "KAFKA_RETRIES_EXHAUSTED")
-                    logger.error("durable_work terminal=KAFKA_RETRIES_EXHAUSTED journal=%s event=%s failures=%s",
-                                 name, identity, failures)
-                    return
-                while failures <= max_retries:
-                    try:
-                        await handler(value)
-                    except asyncio.CancelledError:
-                        raise
-                    except Exception as error:
-                        failures += 1
-                        error_type = type(error).__name__
-                        terminal = None
-                        if not retryable_handler_error(error):
-                            terminal = "KAFKA_PERMANENT_HANDLER_ERROR"
-                        elif failures > max_retries:
-                            terminal = "KAFKA_RETRIES_EXHAUSTED"
-                        journal.inbox_failure(identity, failures, error_type, terminal)
-                        if terminal:
-                            logger.error("durable_work terminal=%s journal=%s event=%s failures=%s error_type=%s",
-                                         terminal, name, identity, failures, error_type)
-                            return
-                        delay = min(RETRY_MAX_SECONDS, RETRY_BASE_SECONDS * 2 ** min(failures - 1, 4))
-                        logger.warning("durable_work retry_pending=true journal=%s event=%s failures=%s max_retries=%s delay=%s error_type=%s",
-                                       name, identity, failures, max_retries, delay, error_type)
-                        await asyncio.sleep(delay)
-                    else:
-                        journal.db.execute("UPDATE inbox SET done=1 WHERE id=?", (identity,))
-                        journal.db.commit()
-                        return
+            message = json.loads(record.value)
+        except (ValueError, TypeError):
+            message = {}
+        if not isinstance(message, dict):
+            message = {}
+        payload = message.get("payload")
+        if not isinstance(payload, dict):
+            payload = {}
+        order_id = str(message.get("order_id") or payload.get("order_id") or "")[:100]
+        assertion_id = str(payload.get("idAssertion") or "")[:100]
+        validator_id = str(payload.get("validator_id") or payload.get("idValidator") or "")[:100]
+        publication = [0.0]
+        token = _publication_seconds.set(publication)
+        try:
+            return await process(record)
         finally:
-            active.discard(identity)
+            elapsed = time.monotonic() - started
+            logger.info("kafka_record_timing consumer=%s order_id=%s assertion_id=%s validator_id=%s topic=%s partition=%s offset=%s "
+                        "queue_seconds=%s processing_seconds=%.6f publication_seconds=%.6f total_seconds=%.6f",
+                        name, order_id, assertion_id, validator_id, getattr(record, "topic", None),
+                        getattr(record, "partition", None), record.offset, queue_seconds,
+                        max(0, elapsed - publication[0]), publication[0], elapsed)
+            _publication_seconds.reset(token)
 
-    def schedule(identity, value):
-        if identity not in active:
-            active.add(identity)
-            task = group.create_task(execute(identity, value))
-            tasks.add(task)
-            task.add_done_callback(tasks.discard)
+    async def process(record):
+        for attempt in range(max_retries + 1):
+            try:
+                await handler(record.value)
+                return True
+            except Exception as error:
+                if not retryable_handler_error(error) or attempt == max_retries:
+                    logger.error("kafka_processing terminal=true consumer=%s offset=%s error_type=%s",
+                                 name, record.offset, type(error).__name__)
+                    if isinstance(error, ValueError) and not has_functional_identity(record.value):
+                        # A permanently malformed, uncorrelatable record has no order effect to resolve.
+                        logger.error("kafka_processing discarded_uncorrelated=true consumer=%s offset=%s", name, record.offset)
+                        return True
+                    if on_terminal:
+                        try:
+                            await on_terminal(record.value, error)
+                            return True
+                        except Exception:
+                            logger.exception("Kafka terminal resolution failed")
+                    return False
+                await asyncio.sleep(min(RETRY_MAX_SECONDS, RETRY_BASE_SECONDS * 2 ** attempt))
+
+    pending = {}
+    generation = listener.generation
+    exhausted = False
+
+    async def clear_pending():
+        for task in listener.tasks:
+            task.cancel()
+        await asyncio.gather(*listener.tasks, return_exceptions=True)
+        listener.tasks.clear()
+        pending.clear()
+
+    def failed(task):
+        return task.done() and (task.cancelled() or task.exception() is not None or not task.result())
 
     try:
-        # Storage failures must reach the consumer loop instead of disappearing
-        # in a discarded background task. The inbox remains the replay source.
-        async with asyncio.TaskGroup() as group:
-            for identity, value in journal.db.execute("SELECT id,value FROM inbox WHERE done=0").fetchall():
-                schedule(identity, value)
-            async for record in consumer:
-                while len(tasks) >= concurrency * 2:
-                    await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-                identity = f"{record.topic}:{record.partition}:{record.offset}"
-                journal.db.execute("INSERT OR IGNORE INTO inbox(id,value) VALUES (?,?)", (identity, record.value))
-                journal.db.commit()
-                await consumer.commit({TopicPartition(record.topic, record.partition): record.offset + 1})
-                done, value = journal.db.execute("SELECT done,value FROM inbox WHERE id=?", (identity,)).fetchone()
-                if not done:
-                    schedule(identity, value)
+        while True:
+            if generation != listener.generation:
+                await clear_pending()
+                generation = listener.generation
+
+            # If a record cannot be resolved, drain the current window before
+            # rewinding. No later record can commit across that gap.
+            retry = any(failed(task) for records in pending.values() for _, task in records)
+            if retry:
+                await asyncio.gather(*listener.tasks, return_exceptions=True)
+                if generation != listener.generation:
+                    continue
+
+            offsets = {}
+            prefixes = {}
+            for partition, records in pending.items():
+                for index, (record, task) in enumerate(records):
+                    if not task.done() or failed(task):
+                        break
+                    offsets[partition] = record.offset + 1
+                    prefixes[partition] = index + 1
+
+            if offsets:
+                try:
+                    await consumer.commit(offsets)
+                except KafkaError as error:
+                    logger.warning("Kafka offset commit failed: %s", type(error).__name__)
+                    retry = True
+                    await asyncio.gather(*listener.tasks, return_exceptions=True)
+                else:
+                    if generation != listener.generation:
+                        continue
+                    for partition, count in prefixes.items():
+                        records = pending[partition]
+                        for _, task in records[:count]:
+                            listener.tasks.discard(task)
+                        del records[:count]
+                        if not records:
+                            del pending[partition]
+
+            if generation != listener.generation:
+                continue
+            if retry:
+                for partition, records in pending.items():
+                    if partition in consumer.assignment():
+                        consumer.seek(partition, records[0][0].offset)
+                await clear_pending()
+                await asyncio.sleep(RETRY_MAX_SECONDS)
+                continue
+
+            # Finished records behind an unfinished prefix occupy bookkeeping
+            # space, but not execution slots. Bound both to limit replay and memory.
+            active_count = sum(not task.done() for task in listener.tasks)
+            pending_count = sum(len(records) for records in pending.values())
+            available = min(concurrency - active_count, 6 * concurrency - pending_count)
+            if exhausted and not pending:
+                raise StopAsyncIteration
+            if available and not exhausted:
+                try:
+                    batch = await consumer.getmany(timeout_ms=100 if pending else 1000,
+                                                   max_records=available)
+                except StopAsyncIteration:
+                    # Finite consumers used by tests follow the same drain path.
+                    exhausted = True
+                    continue
+                if generation != listener.generation:
+                    if batch:
+                        # The fetch crossed a rebalance. Reconnect from committed
+                        # offsets instead of guessing the new owner's position.
+                        raise RuntimeError("Kafka assignment changed during fetch")
+                    continue
+                for partition, records in batch.items():
+                    for record in records:
+                        task = asyncio.create_task(execute(record))
+                        pending.setdefault(partition, []).append((record, task))
+                        listener.tasks.add(task)
+                if batch:
+                    continue
+
+            if pending:
+                active = {task for task in listener.tasks if not task.done()}
+                if active and (not available or exhausted):
+                    await asyncio.wait(active, return_when=asyncio.FIRST_COMPLETED)
+                else:
+                    # getmany may return immediately when there are no records.
+                    await asyncio.sleep(0)
     finally:
-        journal.db.close()
+        await clear_pending()
+
+
+async def supervise_consumer(run):
+    """Reconnect a stopped consumer using the broker's committed offsets."""
+    delay = RETRY_BASE_SECONDS
+    while True:
+        started = time.monotonic()
+        try:
+            await run()
+        except Exception:
+            logger.exception("Kafka consumer stopped; reconnecting")
+        if time.monotonic() - started > RETRY_MAX_SECONDS:
+            delay = RETRY_BASE_SECONDS
+        await asyncio.sleep(delay)
+        delay = min(RETRY_MAX_SECONDS, delay * 2)
 
 
 class BoundedKafkaProducer(KafkaProducer):
     def __init__(self, *args, **kwargs):
         kwargs.setdefault("max_request_size", int(os.getenv("KAFKA_MAX_MESSAGE_BYTES", str(INFRA_BYTES))))
         kwargs.setdefault("enable_idempotence", True)
+        self.ack_timeout = kwargs.get("request_timeout_ms", 40000) / 1000
         super().__init__(*args, **kwargs)
-        self.journal = None
-        self.replay_task = None
-        self.delivery_lock = asyncio.Lock()
-
-    async def start(self):
-        root = Path(os.getenv("KAFKA_OUTBOX_ROOT", "/var/lib/trustnews/runtime"))
-        self.journal = DeliveryJournal(root / "delivery.sqlite3")
-        await super().start()
-        self.replay_task = asyncio.create_task(self._replay())
-
-    async def stop(self):
-        if self.replay_task:
-            self.replay_task.cancel()
-            await asyncio.gather(self.replay_task, return_exceptions=True)
-        await super().stop()
-        if self.journal:
-            self.journal.db.close()
 
     async def send_and_wait(self, topic, value=None, key=None, **kwargs):
         data, terminal, original_size = prepare_message(value)
         if terminal:
             topic = os.getenv("TOPIC_RESPONSES", "fake_news_responses")
-        identity = self.journal.put(topic, data, key)
         started = time.monotonic()
-        async with self.delivery_lock:
-            try:
-                result = await super().send_and_wait(topic, data, key=key, **kwargs)
-                self.journal.acknowledge(identity)
-                logger.info("kafka_delivery bytes=%s original_bytes=%s terminal=%s seconds=%.6f",
-                            len(data), original_size, terminal, time.monotonic() - started)
-                return result
-            except Exception:
-                logger.warning("kafka_delivery pending=true bytes=%s", len(data))
-                # Durable acceptance must not make HTTP callers release quotas:
-                # replay can still publish this exact message after a timeout.
-                return QueuedDelivery(identity)
-
-    async def _replay(self):
-        while True:
-            await asyncio.sleep(2)
-            async with self.delivery_lock:
-                for identity, topic, value, key in self.journal.pending():
-                    try:
-                        await super().send_and_wait(topic, value, key=key)
-                        self.journal.acknowledge(identity)
-                    except Exception:
-                        logger.warning("kafka_delivery replay_pending=true")
-                        break
+        try:
+            result = await asyncio.wait_for(super().send_and_wait(topic, data, key=key, **kwargs),
+                                            timeout=self.ack_timeout)
+        finally:
+            elapsed = time.monotonic() - started
+            publication = _publication_seconds.get()
+            if publication is not None:
+                publication[0] += elapsed
+        logger.info("kafka_delivery bytes=%s original_bytes=%s terminal=%s seconds=%.6f",
+                    len(data), original_size, terminal, elapsed)
+        return result

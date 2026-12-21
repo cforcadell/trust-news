@@ -2,7 +2,9 @@
 
 Fecha: 2026-12-20. Objetivo: v0.0.14. Estado: propuesta para revisión del propietario.
 
-**Decisión de alcance posterior:** el propietario descarta implementar el plazo individual por validador (punto 3 de la lista de pendientes; auditoría P0-04) en v0.0.14. La aceptación adicional de Kafka (punto 1; P0-01/P0-02) y la retención de diarios (punto 2; P0-03) pasan a mejoras no obligatorias. Los apartados de esta propuesta que dependen de esos plazos o pruebas ampliadas quedan como antecedentes, sin constituir criterios de promoción prod. El checkout no acredita un timeout global de 180 s para todas las validaciones; véase la [ficha de versión vigente](../../version.md).
+**Actualización 21-12:** la arquitectura de entrega descrita en este diseño histórico queda sustituida por el [contrato Kafka at-least-once](../kafka-messaging-and-use-cases.md#entrega-at-least-once-y-reintentos). Las propuestas de gestión de diarios se descartan.
+
+**Decisión de alcance posterior:** el propietario descarta implementar el plazo individual por validador (punto 3 de la lista de pendientes; auditoría P0-04) en v0.0.14. La aceptación de Kafka se actualiza en la ficha de versión vigente; la retención de artefactos de evaluación sigue siendo mejora no obligatoria. Los apartados de esta propuesta que dependen de esos plazos o pruebas ampliadas quedan como antecedentes, sin constituir criterios de promoción prod. El checkout no acredita un timeout global de 180 s para todas las validaciones; véase la [ficha de versión vigente](../../version.md).
 
 ## 1. Objetivo y alcance
 
@@ -58,9 +60,9 @@ News Handler es propietario de las transiciones de la orden y su cierre. Los ser
 
 ### 3.1. Una operación lógica por etapa o asignación
 
-Ampliar `OperationalMessage` y los contratos comunes con metadatos operativos opcionales, versionados y ajenos a la captura de evaluación. Cada operación lleva un identificador estable derivado de `order_id`, etapa y, cuando se trate de una validación, aserción y validador. Las instrucciones y respuestas correlacionan esa identidad; los mensajes históricos mantienen su correlación actual por orderId o postId. El `message_id` de cada solicitud o resultado es estable en sus reentregas. La identidad técnica Kafka topic/partition/offset sigue siendo útil para el inbox, junto a la identidad lógica que evita duplicar sus efectos.
+Ampliar `OperationalMessage` y los contratos comunes con metadatos operativos opcionales, versionados y ajenos a la captura de evaluación. Cada operación lleva un identificador estable derivado de `order_id`, etapa y, cuando se trate de una validación, aserción y validador. Las instrucciones y respuestas correlacionan esa identidad; los mensajes históricos mantienen su correlación actual por orderId o postId. El `message_id` de cada solicitud o resultado es estable en sus reentregas. La identidad técnica Kafka topic/partition/offset determina la recuperación del grupo; la identidad lógica evita duplicar sus efectos.
 
-En MongoDB, persistir dentro de la transición de la orden las intenciones de etapa o de cada asignación, incluyendo su estado, identificador y plazo. La propia transición atómica debe dejar suficiente información para recuperar una publicación interrumpida. El motor `DeliveryJournal` sigue gestionando los bytes enviados y sus ACK; el reconciliador usa la intención registrada para recuperar pasos pendientes, con identidad y contenido estables. Evitar transacciones distribuidas entre SQLite, Kafka y MongoDB y documentar explícitamente las ventanas de replay.
+Las transiciones funcionales de MongoDB conservan el documento, las asignaciones y la confirmación del despacho. Kafka recupera las solicitudes cuyo offset sigue pendiente. Los efectos funcionales requieren identidad estable y reconciliación con sus fuentes de verdad.
 
 Estados internos de una operación: `PENDING`, `QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED`, `EXPIRED`. Un fallo con envío o efecto ambiguo permanece reconciliable hasta su plazo; el historial conserva la incertidumbre aunque se cierre la orden. La proyección pública puede resumir estos estados mediante las fases del Proceso, manteniendo el campo `status` de orden y las validaciones existentes.
 
@@ -84,15 +86,15 @@ Mantener `KAFKA_MAX_RETRIES=3` con su semántica actual de tres reintentos adici
 | HTTP 429 de cuota de la plataforma, permisos o identidad | Resultado de rechazo de la API. El cliente no reinicia automáticamente una publicación. | Gateway/News Handler |
 | HTTP 200 incompleto, JSON inválido o esquema de IA incorrecto | Considerar completa la llamada sólo tras leer y validar la respuesta. Una reparación guiada del LLM comparte el presupuesto de llamadas y tiempo del generador. | LLM y servicio consumidor |
 | Excepción inesperada | Clasificar en común, registrar el tipo y conservar los fallos de ejecución. Reintento acotado sólo cuando la operación sea reproducible con seguridad. | Motor de ejecución |
-| Kafka sin ACK, timeout de envío o desconexión | Mantener el outbox durable, distinguir envío confirmado de pendiente/ambiguo; reanudar por mensaje y con espera. | Motor Kafka |
+| Kafka sin ACK, timeout de envío o desconexión | Conservar el offset pendiente hasta ACK o resolución terminal; para fuentes HTTP resolver el estado funcional y la cuota. | Motor Kafka |
 | Kafka registro corrupto, contrato no válido, tamaño excesivo | Fallo terminal de transporte o entrada; si se puede verificar la correlación, notificar la etapa afectada. | Motor Kafka / receptor |
-| Fallo al procesar un inbox | Reintentos persistidos; al agotarse, emitir y conservar una notificación terminal correlacionada. | Motor Kafka |
+| Fallo al procesar un mensaje | Reintentos locales; al agotarse, publicar una notificación terminal correlacionada y confirmar sólo tras ACK. | Motor Kafka |
 | Blockchain con efecto externo ambiguo | Consultar intención, hash y recibo de transacción; reenviar únicamente la misma transacción cuando proceda y dentro del plazo. | News Chain / validador |
 | Fallback exitoso o fuente individual inaccesible | Conservar incidencia y recuperación. Si la evidencia funcional restante permite completar el trabajo, continuar con resultado válido y cobertura real. | Router / Evidence Search / validador |
 
 El motor de Kafka recupera la entrega y los resultados guardados. Las factorías controlan reintentos de las llamadas reales del proveedor, incluidos reparaciones y recursos de fallback. El presupuesto de una operación ya empezada persiste o se recupera mediante su identidad; reentregar un mensaje no concede un presupuesto nuevo a las llamadas externas que ya constan como realizadas. Ante una caída durante una llamada cuyo proveedor no ofrece idempotencia, registrar el intento ambiguo y reconciliar antes de repetir. La semántica de Kafka sigue siendo entrega al menos una vez con efectos idempotentes a nivel de aplicación.
 
-En el outbox, sustituir el bloqueo por el primer pendiente por selección de operaciones cuyo próximo intento sea elegible. El envío debe estar temporalmente acotado; la cancelación de la espera del ACK puede dejar el efecto ambiguo y el mensaje durable. Los receptores deben comprobar el plazo antes de iniciar trabajo vencido. Conservar resultados, y emitir auditoría tardía para respuestas de trabajo previamente ejecutado. Los errores al almacenar o recuperar el diario se propagan a supervisión del consumidor, con estado pendiente recuperable.
+El envío debe estar temporalmente acotado. Una espera de ACK cancelada puede dejar un efecto ambiguo. Los receptores consultan la elegibilidad antes de empezar trabajo y emiten auditoría tardía para respuestas ya ejecutadas. El consumidor recupera los offsets pendientes del broker.
 
 ## 5. Plazos globales y por operación
 
@@ -149,7 +151,7 @@ Diferenciar el estado HTTP observado de una clasificación local de timeout. Si 
 
 Reutilizar `assertions_not_generated`, `validation_completed`/`light_validation_completed` con `execution_status=ERROR` y `blockchain_registration_failed` para los fallos funcionales de dichas etapas. Incorporar una única acción interna genérica, propuesta `operation_failed`, en `kafka_contracts.py` para fallos de infraestructura, despacho, procesamiento y etapas sin modelo de resultado de error (por ejemplo IPFS). La acción lleva identidad de operación, fase, contexto de evaluación y `error_details`. Usa el topic de respuestas existente con autorización interna y validación de pertenencia a la asignación. No requiere nuevos endpoints públicos.
 
-El diario del consumidor conserva el fallo terminal y la intención de notificarlo en una operación SQLite atómica, y se reintenta su entrega mediante el motor común de outbox. El resultado previamente persistido debe reutilizarse cuando exista. Si el fallo ocurre procesando una respuesta en News Handler, se registra contra su operación o se mantiene reconciliable; no se genera una cadena recursiva de mensajes de fallo de una notificación de fallo. Ante un registro que no permite correlacionar fehacientemente una orden, el diario conserva la incidencia operativa y la orden afectada puede vencer con ausencia auditada por su plazo. Ante un broker inaccesible, el reconciliador independiente de Kafka produce el cierre por plazo; la evidencia terminal puede llegar posteriormente como auditoría.
+El consumidor reintenta los errores transitorios con presupuesto local. Una resolución terminal correlacionada sólo permite confirmar el offset tras ACK. Si la publicación falla, conserva el offset pendiente. News Handler resuelve el estado funcional y evita cadenas recursivas de respuestas de error; los registros no correlacionables permanecen diagnosticables mediante logs.
 
 Revisar el mecanismo `terminal_message()` existente para que el exceso de tamaño identifique la etapa e identidad correctas. Un fallo al entregar una respuesta válida se registra como fallo de entrega, distinguiéndolo de una ejecución fallida real. El documento funcional, cuando se haya generado y guardado, se conserva y se intenta recuperar mediante la identidad de la operación. Mantener el límite vigente de 3,5 MiB y la exclusión de trazas voluminosas.
 
@@ -209,7 +211,7 @@ Los casos se parametrizan por etapa, modo, tipo de fallo y momento de inyección
 | A3 | POST 502/504 después de guardar intención | Recuperar el mismo ID con la misma clave, cuota única |
 | G1 | Generate Assertions: 401/403/429/502, excepción Python, JSON incompleto o esquema inválido | Error tipado, número real de intentos, `ASSERTIONS_NOT_AVAILABLE` al agotar presupuesto, conservación del texto |
 | G2 | Generación correcta y caída antes de publicar | Replay del resultado persistido, sin repetir inferencia acreditada |
-| K1 | Broker caído antes de envío/ACK o reinicio entre inbox y procesamiento | Estado de despacho correcto, recuperación o vencimiento auditable, sin doble efecto |
+| K1 | Broker caído antes de envío/ACK o reinicio entre recepción y procesamiento | Estado de despacho correcto, recuperación o vencimiento auditable, sin doble efecto |
 | K2 | Mensaje permanente, tamaño excesivo, contrato inválido o agotamiento de handler | Liberar plaza; notificar fallo correlacionado o ausencia al plazo; siguiente mensaje progresa |
 | K3 | Notificación terminal no publicable, PVC lleno o perdido | Recuperar intención si es posible, cierre mediante reconciliación, incidencia de almacenamiento/entrega documentada |
 | N1 | Caída entre `DOCUMENT_CREATED` y asignación o entre etapa y despacho | Recuperar etapa exacta sin descartar trabajo por deduplicación prematura |
@@ -237,7 +239,7 @@ Orden de ejecución de pruebas:
 | --- | --- | --- |
 | 1 | Contrato operativo de error y correlación; normalización HTTP y clasificación común; estados terminales compartidos | P0, prod y desa |
 | 2 | Intenciones persistidas, reconciliador de todas las fases e idempotencia de transiciones; recuperación de admisión y cuota | P0, prod y desa |
-| 3 | Notificación durable de fallos Kafka, semántica de ACK, retry de outbox, adaptación IPFS y registro blockchain con reconciliación segura de efectos | P0, prod y desa |
+| 3 | Notificación durable de fallos Kafka, semántica de ACK, reintento de publicación, adaptación IPFS y registro blockchain con reconciliación segura de efectos | P0, prod y desa |
 | 4 | Deadline absoluto por operación, propagación a providers y HTTP, cancelación efectiva, límites de concurrencia y cierre parcial | P0, prod y desa |
 | 5 | Proyección de errores y estados en GUI, OAuth, campañas y runners E2E; aceptación de la matriz | P0, prod y desa |
 | 6 | Exportación FULL ampliada, campañas de calidad/benchmark del detalle y visor | Desa; cierre independiente |

@@ -3,7 +3,7 @@ from web3 import Web3
 import logging
 logger = logging.getLogger("blockchain")
 
-def send_signed_tx(w3,function_call, account_address,private_key, gas_estimate=3_000_000, before_send=None) -> str:
+def send_signed_tx(w3,function_call, account_address,private_key, gas_estimate=3_000_000) -> str:
     """Construye, firma y envía tx; devuelve tx_hash (hex) — no espera minado."""
 
 
@@ -21,10 +21,6 @@ def send_signed_tx(w3,function_call, account_address,private_key, gas_estimate=3
         "gasPrice": w3.eth.gas_price
     })
     signed = w3.eth.account.sign_transaction(tx, private_key)
-    if before_send is not None:
-        # Persist the exact signed transaction before a potentially ambiguous
-        # broadcast. Replaying these bytes cannot create a different transfer.
-        before_send(signed.hash.hex(), bytes(signed.rawTransaction).hex())
     tx_hash = w3.eth.send_raw_transaction(signed.rawTransaction)
     tx_hash_hex = tx_hash.hex()
     logger.info(f"Transacción enviada: {tx_hash_hex}")
@@ -69,3 +65,35 @@ def require_successful_receipt(receipt: Optional[Dict[str, Any]], message: str):
     if not receipt_succeeded(receipt):
         raise RuntimeError(message)
     return receipt
+
+
+def require_no_pending_transaction(w3, account_address):
+    """Wait for an ambiguous prior submission to settle before using a new nonce."""
+    if w3.eth.get_transaction_count(account_address, "pending") != w3.eth.get_transaction_count(account_address, "latest"):
+        raise RuntimeError("BLOCKCHAIN_CONFIRMATION_PENDING")
+
+
+def find_contract_event(event, **identity):
+    """Recover the native chain event corresponding to a confirmed functional effect."""
+    events = event.get_logs(fromBlock=0, toBlock="latest", argument_filters=identity)
+    for result in reversed(events):
+        if all(result["args"].get(key) == value for key, value in identity.items()):
+            return result
+    raise RuntimeError("BLOCKCHAIN_RESULT_EVENT_UNAVAILABLE")
+
+
+def validation_response_from_document(document, post_id, assertion_id, validator, tx_hash=None):
+    from common.models.async_models import ValidationCompletedResponse, ValidationExecutionStatus
+
+    return ValidationCompletedResponse(
+        order_id=document.get("order_id", ""), evaluation=document.get("evaluation", {}),
+        payload={
+            "postId": str(post_id), "idValidator": validator, "idAssertion": str(assertion_id),
+            "approval": document["estado"], "text": document.get("descripcion", ""),
+            "tx_hash": tx_hash, "validator_alias": document.get("validator_alias", ""),
+            **{name: document.get(name) for name in (
+                "sources", "sources_declared", "evidence_used", "evidence_validation",
+                "llm_usage", "resolved_model", "evidence_search_response", "evaluation_capture", "search_policy")},
+            "execution_status": ValidationExecutionStatus.COMPLETED,
+        },
+    )

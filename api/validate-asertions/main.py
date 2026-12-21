@@ -2,12 +2,14 @@ from common.models.evaluation import EvaluationLevel, evaluation_policy
 from common.utils.evaluation_context import evaluation_headers
 from common.utils.evaluation_projection import project_evaluation, project_message
 from common.utils.evaluation_artifacts import canonical_bytes
-from common.utils.kafka_delivery import BoundedKafkaProducer, consumer_size_kwargs, prepare_message, runtime_journal, consume_durable
+from common.utils.order_lifecycle import order_execution_allowed
+from common.utils.kafka_delivery import BoundedKafkaProducer, consumer_size_kwargs, prepare_message, consume_at_least_once
 import os
 import json
 import uuid
 import logging
 import asyncio
+from weakref import WeakValueDictionary
 import time
 import math
 import hashlib
@@ -25,7 +27,7 @@ from dotenv import load_dotenv
 from web3 import Web3
 from abc import ABC, abstractmethod
 
-from common.utils.blockchain import send_signed_tx, wait_for_receipt_blocking, send_and_wait, receipt_succeeded, require_successful_receipt
+from common.utils.blockchain import send_signed_tx, wait_for_receipt_blocking, send_and_wait, receipt_succeeded, require_successful_receipt, require_no_pending_transaction, validation_response_from_document, find_contract_event
 from common.utils.hash_utils import hash_text_to_multihash, multihash_to_base58,multihash_to_base58_dict, uuid_to_uint256,safe_multihash_to_tuple,cid_to_multihash_tuple
 from common.models.veredicto import Veredicto, Validacion
 from common.models.async_models import VerifyInputModel, ValidatorAPIResponse, RAGValidatorAPIResponse,ValidatorRegistrationInput,Multihash, ValidatorConfig, ValidatorType, ValidatorStatus, LightValidationRequest, LightValidationResponse, RequestValidationRequest, ValidationCompletedResponse, ValidationMode, ValidationErrorDetails, ValidationExecutionStatus, ValidatorConfigEvent, ValidatorConfigEventPayload, EvidenceSearchStrategy, evidence_search_strategy_supported
@@ -42,6 +44,7 @@ from common.utils.ipfs_client import (
     upload_bytes_to_ipfs,
     upload_json_to_ipfs as upload_json_payload_to_ipfs,
     unwrap_ipfs_content,
+    get_ipfs_json,
 )
 from common.utils.llm_json import strip_json_markdown
 from common.utils.llm_runtime import fetch_llm_runtime_override
@@ -51,7 +54,7 @@ from common.utils.evidence import evaluate_evidence_grounding
 from common.utils.evidence_bundle import evidence_bundle_hash, evidence_bundle_hash_v2
 from common.utils.validation_prompt import DEFAULT_RAG_PROMPT, format_evidences_for_prompt
 from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
-from aiokafka import AIOKafkaConsumer
+from common.utils.kafka_delivery import supervise_consumer, ProcessingKafkaConsumer as AIOKafkaConsumer, publish_terminal_error
 AIOKafkaProducer = BoundedKafkaProducer
 
 
@@ -996,6 +999,8 @@ async def publish_validator_config_event(
         )
     except Exception as e:
         logger.warning(f"⚠️ Could not publish validator config event to news-handler: {e}")
+        if not source.startswith("startup"):
+            raise
     finally:
         if producer:
             try:
@@ -1008,14 +1013,6 @@ async def handle_light_validation_request(req: LightValidationRequest):
     payload = req.payload
     validator_id = str(payload.validator_id or "")
     if validator_id.lower() != ACCOUNT_ADDRESS.lower():
-        return
-
-    journal = runtime_journal()
-    result_key = f"light:{payload.order_id}:{payload.idAssertion}:{validator_id.lower()}"
-    previous = journal.result(result_key)
-    if previous:
-        await light_producer.send_and_wait(TOPIC_RESPONSES, canonical_bytes(previous))
-        journal.db.close()
         return
 
     logger.info(
@@ -1098,8 +1095,6 @@ async def handle_light_validation_request(req: LightValidationRequest):
         }
     )
     response_data = project_message(response.model_dump(mode="json"))
-    journal.save_result(result_key, response_data)
-    journal.db.close()
     await light_producer.send_and_wait(TOPIC_RESPONSES, canonical_bytes(response_data))
     logger.info(
         f"[LIGHT] Response sent | order_id={payload.order_id} assertion={payload.assertion_index} "
@@ -1118,59 +1113,43 @@ async def handle_blockchain_validation_request(req):
         await publish_blockchain_validation_error(payload.postId, payload.idAssertion,
             ValueError("EVALUATION_POLICY_MISMATCH"), req=req)
         return
-    journal = runtime_journal()
-    key = f"blockchain:{payload.postId}:{payload.idAssertion}:{ACCOUNT_ADDRESS.lower()}"
-    saved = journal.result(key)
-    if saved and saved.get("submitted"):
-        journal.db.close()
-        return
-    try:
-        if saved:
-            verdict, description, extras, evidence_response = (Validacion(saved["verdict"]), saved["description"],
-                saved["extras"], saved["evidence_response"])
-        else:
+    index = payload_v2.assertion.assertion_index
+    post_id = int(payload.postId)
+    await asyncio.to_thread(require_no_pending_transaction, w3, ACCOUNT_ADDRESS)
+    existing = await asyncio.to_thread(contract.functions.getAsertionsWithValidations(post_id).call)
+    vote = next((vote for vote in existing[index][1] if str(vote[0]).lower() == ACCOUNT_ADDRESS.lower()), None)
+    tx_hash = None
+    if vote is None:
+        try:
             verdict, description, extras, evidence_response = await asyncio.to_thread(validate_payload_v2, payload_v2)
-            saved = {"verdict": int(verdict), "description": description, "extras": extras,
-                     "evidence_response": evidence_response}
-            # Persist the functional outcome and capture manifest, never bulk traces.
-            saved["evidence_response"] = project_evaluation(evidence_response, policy,
-                order_id=req.order_id, validation_id=key, stage="retrieval") if evidence_response else None
-            journal.save_result(key, saved)
-        intent_key = key + ":submission"
-        confirmed = journal.result(key + ":confirmed")
-        if confirmed:
+        except ValidationExecutionFailure as failure:
+            await publish_blockchain_validation_error(payload.postId, payload.idAssertion, failure, req=req)
             return
-        intent = journal.result(intent_key)
-        if intent:
-            tx_hash = intent["tx_hash"]
-            try:
-                receipt = dict(w3.eth.get_transaction_receipt(tx_hash))
-            except Exception:
-                try:
-                    w3.eth.send_raw_transaction(bytes.fromhex(intent["raw_transaction"]))
-                except Exception:
-                    pass  # Already known, pending, or transport down; check receipt on retry.
-                raise RuntimeError("BLOCKCHAIN_CONFIRMATION_PENDING")
-        else:
-            tx_hash, receipt = await registrar_validacion_internal(int(payload.postId), payload_v2.assertion.assertion_index,
-                Veredicto(description, verdict), extras, saved["evidence_response"], evaluation=policy, order_id=req.order_id,
-                before_send=lambda tx_hash, raw: journal.save_result(intent_key,
-                    {"tx_hash": tx_hash, "raw_transaction": raw}))
-            if not receipt:
-                if journal.result(intent_key):
-                    raise RuntimeError("BLOCKCHAIN_CONFIRMATION_PENDING")
-                raise ValueError("BLOCKCHAIN_SUBMISSION_FAILED")
+        tx_hash, receipt = await registrar_validacion_internal(
+            post_id, index, Veredicto(description, verdict), extras, evidence_response,
+            evaluation=policy, order_id=req.order_id)
+        if not receipt:
+            raise RuntimeError("BLOCKCHAIN_CONFIRMATION_PENDING")
         if receipt.get("status") != 1:
-            raise ValueError("BLOCKCHAIN_TRANSACTION_REVERTED")
-        journal.save_result(key + ":confirmed", {"tx_hash": str(tx_hash)})
-    except RuntimeError as exc:
-        if str(exc) == "BLOCKCHAIN_CONFIRMATION_PENDING":
-            raise
-        await publish_blockchain_validation_error(payload.postId, payload.idAssertion, exc, req=req)
-    except Exception as exc:
-        await publish_blockchain_validation_error(payload.postId, payload.idAssertion, exc, req=req)
-    finally:
-        journal.db.close()
+            await publish_blockchain_validation_error(payload.postId, payload.idAssertion,
+                ValueError("BLOCKCHAIN_TRANSACTION_REVERTED"), req=req)
+            return
+        existing = await asyncio.to_thread(contract.functions.getAsertionsWithValidations(post_id).call)
+        vote = next(vote for vote in existing[index][1] if str(vote[0]).lower() == ACCOUNT_ADDRESS.lower())
+    if not tx_hash:
+        event = await asyncio.to_thread(find_contract_event, contract.events.ValidationSubmitted(),
+                                        postId=post_id, asertionIndex=index, validator=ACCOUNT_ADDRESS)
+        tx_hash = event["transactionHash"].hex()
+    cid = multihash_to_base58(vote[4])
+    document = await asyncio.to_thread(get_ipfs_json, os.getenv("IPFS_API_URL", "http://127.0.0.1:8000"), cid)
+    if not document:
+        raise RuntimeError("BLOCKCHAIN_VALIDATION_DOCUMENT_UNAVAILABLE")
+    if document.get("order_id") and document["order_id"] != req.order_id:
+        await publish_blockchain_validation_error(
+            payload.postId, payload.idAssertion, ValueError("BLOCKCHAIN_ORDER_CORRELATION_MISMATCH"), req=req)
+        return
+    response = validation_response_from_document(document, post_id, payload.idAssertion, ACCOUNT_ADDRESS, tx_hash)
+    await light_producer.send_and_wait(TOPIC_RESPONSES, response.model_dump_json(exclude_none=True).encode())
 
 
 async def consume_light_validation_requests():
@@ -1182,9 +1161,8 @@ async def consume_light_validation_requests():
         group_id=f"validate-asertions-light-{ACCOUNT_ADDRESS.lower()}", auto_offset_reset="earliest",
         enable_auto_commit=False, **consumer_size_kwargs(), **kafka_security_kwargs())
     light_producer = AIOKafkaProducer(bootstrap_servers=KAFKA_BROKER, **kafka_security_kwargs())
-    await light_consumer.start()
-    await light_producer.start()
-    locks = {}
+    locks = WeakValueDictionary()
+    blockchain_lock = asyncio.Lock()
 
     async def process_message(value):
         try:
@@ -1194,17 +1172,40 @@ async def consume_light_validation_requests():
         except (ValueError, ValidationError):
             logger.warning("validation_request invalid=true")
             raise
+        validator_id = req.payload.idValidator if blockchain else req.payload.validator_id
+        if str(validator_id).lower() != ACCOUNT_ADDRESS.lower():
+            return
         identity = (req.order_id, req.payload.idAssertion)
-        lock = locks.setdefault(identity, asyncio.Lock())
+        lock = blockchain_lock if blockchain else locks.setdefault(identity, asyncio.Lock())
         async with lock:
+            if req.order_id and not await order_execution_allowed(
+                    req.order_id, assertion_id=str(req.payload.idAssertion), validator_id=str(validator_id)):
+                return
             if blockchain:
                 await handle_blockchain_validation_request(req)
             else:
                 await handle_light_validation_request(req)
 
+    async def terminal(value, error):
+        data = json.loads(value)
+        if data.get("action") == "request_validation":
+            req = RequestValidationRequest(**data)
+            async with blockchain_lock:
+                await asyncio.to_thread(require_no_pending_transaction, w3, ACCOUNT_ADDRESS)
+                post_id = int(req.payload.postId)
+                index = req.payload.assertion_validation_payload.assertion.assertion_index
+                existing = await asyncio.to_thread(contract.functions.getAsertionsWithValidations(post_id).call)
+                if any(str(vote[0]).lower() == ACCOUNT_ADDRESS.lower() for vote in existing[index][1]):
+                    raise RuntimeError("BLOCKCHAIN_RESULT_PUBLICATION_PENDING")
+        await publish_terminal_error(light_producer, value, error)
+
     try:
-        await consume_durable(light_consumer, process_message,
-            concurrency=max(1, int(os.getenv("LIGHT_VALIDATION_MAX_IN_FLIGHT", "1"))))
+        await light_consumer.start()
+        await light_producer.start()
+        await consume_at_least_once(light_consumer, process_message,
+            concurrency=max(1, int(os.getenv("LIGHT_VALIDATION_MAX_IN_FLIGHT", "1"))),
+            on_terminal=terminal)
+
     finally:
         await light_consumer.stop()
         await light_producer.stop()
@@ -1294,7 +1295,6 @@ async def registrar_validacion_internal(
     evidence_response: Optional[Dict[str, Any]] = None,
     evaluation=None,
     order_id=None,
-    before_send=None,
 ) -> Tuple[Optional[str], Optional[Dict[str, Any]]]:
     """
     Sube primero el documento de validación a IPFS
@@ -1358,8 +1358,8 @@ async def registrar_validacion_internal(
             (hash_function, hash_size, digest)   
         )
 
-        tx_hash = send_signed_tx(w3, func_call, ACCOUNT_ADDRESS, PRIVATE_KEY, before_send=before_send)
-        receipt = wait_for_receipt_blocking(w3, tx_hash)
+        tx_hash = await asyncio.to_thread(send_signed_tx, w3, func_call, ACCOUNT_ADDRESS, PRIVATE_KEY)
+        receipt = await asyncio.to_thread(wait_for_receipt_blocking, w3, tx_hash, 60)
 
         logger.info(f"⛓️ Validación registrada en blockchain: {tx_hash}")
 
@@ -1367,7 +1367,7 @@ async def registrar_validacion_internal(
 
     except Exception as e:
         logger.exception(f"❌ Error en registrar_validacion_internal: {e}")
-        return None, None
+        raise
 
 
 def consultar_tx_status_internal(tx_hash: str) -> Dict[str, Any]:
@@ -1776,7 +1776,7 @@ async def startup_event():
             logger.warning("Invalid persisted LLM override; using deployment defaults: %s", exc.__class__.__name__)
     ipfs_api_url = os.getenv("IPFS_API_URL", "http://127.0.0.1:8000")
     if is_automatic_validator():
-        asyncio.create_task(consume_light_validation_requests())
+        app.state.kafka_consumer_task = asyncio.create_task(supervise_consumer(consume_light_validation_requests))
         logger.info("[LIGHT] Kafka validation request listener started")
     else:
         logger.info(f"Validator type {VALIDATOR_TYPE.name}; automatic blockchain/Kafka validation listeners disabled")
@@ -1825,6 +1825,14 @@ async def startup_event():
     except Exception as e:
         logger.exception(f"Error en startup registrar validador: {e}")
 
+
+
+@app.on_event("shutdown")
+async def shutdown_event():
+    task = getattr(app.state, "kafka_consumer_task", None)
+    if task:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
 if os.getenv("S03_ENABLED", "false").lower() == "true":
     configure_route_guard(app, os.getenv("S03_POLICY_FILE", "/app/common/security/runtime-policy.json"))

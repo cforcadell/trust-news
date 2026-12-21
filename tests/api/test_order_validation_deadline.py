@@ -236,3 +236,71 @@ def test_gateway_adds_one_policy_header_to_both_publish_routes(monkeypatch):
     assert calls[0][1] == calls[1][1] == {
         "X-Order-Validation-Deadline-Minutes": str(gateway.ORDER_VALIDATION_DEADLINE_MINUTES)
     }
+
+
+def test_phase1_order_snapshot_survives_changes_and_duplicate_out_of_order_responses():
+    from common.utils.scoring import phase1_weights, phase1_weight_snapshot
+
+    module = load_handler()
+
+    class Config:
+        weights = {"RAG_EVIDENCE_VALIDATION_LOCAL": 2}
+
+        async def find_one(self, query):
+            return {"weights": dict(self.weights)}
+
+    class Collection(Orders):
+        async def insert_one(self, doc):
+            self.order = copy.deepcopy(doc)
+
+    module.config_collection = Config()
+    module.orders_collection = Collection({})
+    initial = pending_order(minutes_ago=-1)
+    initial.update(validations={}, validators_pending=3, validators=[{
+        "idAssertion": "1", "validatorAddresses": ["a", "b", "local"]
+    }])
+    asyncio.run(module.save_order_doc(initial))
+    module.config_collection.weights["RAG_EVIDENCE_VALIDATION_LOCAL"] = 10
+    stored = module.orders_collection.order["consensus_snapshot"]["weights"]
+    assert stored["RAG_EVIDENCE_VALIDATION_LOCAL"] == 2
+
+    def entry(vote, kind, strategy=None):
+        return {"execution_status": "COMPLETED", "approval": vote, **phase1_weight_snapshot(
+            {"config": {"type": kind, "evidence_search_strategy": strategy}}, stored)}
+
+    async def accept():
+        assert await module.persist_validation_result("order-1", "1", "local", entry("TRUE", 3, "LOCAL")) == "VALIDATION_PENDING"
+        result = module.orders_collection.order["assertion_results"]["1"]
+        assert result["verdict"] == "TRUE" and result["indicators"]["provisional"]
+        assert await module.persist_validation_result("order-1", "1", "local", entry("FALSE", 3, "LOCAL")) is None
+        assert await module.persist_validation_result("order-1", "1", "disabled", entry("FALSE", 1)) is None
+        assert await module.persist_validation_result("order-1", "1", "b", entry("FALSE", 2)) == "VALIDATION_PENDING"
+        assert await module.persist_validation_result("order-1", "1", "a", entry("FALSE", 1)) == "VALIDATED"
+        result = module.orders_collection.order["assertion_results"]["1"]
+        assert result["reason_code"] == "TRUE_FALSE_WEIGHT_TIE"
+        assert result["scores"] == {"TRUE": 2, "FALSE": 2, "UNKNOWN": 0}
+        assert not result["indicators"]["provisional"]
+
+    asyncio.run(accept())
+    asyncio.run(module.save_order_doc({"order_id": "new"}))
+    assert module.orders_collection.order["consensus_snapshot"]["weights"]["RAG_EVIDENCE_VALIDATION_LOCAL"] == 10
+
+
+def test_phase1_automatic_closure_marks_unanswered_without_changing_votes():
+    from common.utils.scoring import phase1_weights, phase1_weight_snapshot
+
+    module = load_handler()
+    order = pending_order()
+    weights = phase1_weights()
+    order["consensus_snapshot"] = {"version": "consensus-v3", "weights": weights}
+    order["validations"]["1"]["a"].update(phase1_weight_snapshot(
+        {"config": {"type": 3, "evidence_search_strategy": "LOCAL"}}, weights))
+    module.orders_collection = Orders(order)
+    assert asyncio.run(module.expire_validation_order("order-1"))
+    result = module.orders_collection.order["assertion_results"]["1"]
+    assert result["verdict"] == "TRUE"
+    assert result["scores"] == {"TRUE": 2, "FALSE": 0, "UNKNOWN": 0}
+    assert result["indicators"]["unanswered_count"] == 1
+    assert result["indicators"]["pending_count"] == 0
+    assert not result["indicators"]["provisional"]
+    assert not result["indicators"]["unanimous"]

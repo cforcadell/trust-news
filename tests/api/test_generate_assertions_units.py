@@ -182,7 +182,7 @@ def test_kafka_generation_publishes_trace_with_timing_fields(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("generation_failed", [False, True])
-async def test_kafka_generation_delivery_retry_reuses_result(monkeypatch, generation_failed):
+async def test_kafka_generation_delivery_retry_recomputes_result(monkeypatch, generation_failed):
     calls = []
     assertion = generate.Assertion.model_validate({
         "idAssertion": "1", "text": "España superó los 49 millones de habitantes en 2025.",
@@ -215,8 +215,8 @@ async def test_kafka_generation_delivery_retry_reuses_result(monkeypatch, genera
     with pytest.raises(ConnectionError):
         await generate.process_message_bytes(request, producer)
     await generate.process_message_bytes(request, producer)
-    assert calls == ["Noticia"]
-    assert producer.messages[0] == producer.messages[1]
+    assert calls == ["Noticia", "Noticia"]
+    assert producer.messages[0]["order_id"] == producer.messages[1]["order_id"]
     assert producer.messages[1]["action"] == ("assertions_not_generated" if generation_failed else "assertions_generated")
 
 
@@ -340,3 +340,20 @@ async def test_direct_generation_preserves_partial_result_and_finalizes_quota(mo
         assert response.payload.execution_metrics["generation_outcome"] == "PARTIAL"
         assert len(response.payload.assertions_document.assertions) == 1
         assert calls == ["reserve", "consume"]
+
+
+@pytest.mark.asyncio
+async def test_generation_kafka_eligibility_skips_closed_order(monkeypatch):
+    async def denied(order_id):
+        assert order_id == "closed"
+        return False
+
+    async def unexpected(*args, **kwargs):
+        pytest.fail("A closed order must not start another inference")
+
+    monkeypatch.setattr(generate, "order_execution_allowed", denied)
+    monkeypatch.setattr(generate, "extract_assertions_from_text", unexpected)
+    request = generate.GenerateAssertionsRequest(
+        order_id="closed", payload={"text": "Noticia", "validation_mode": "LIGHT"},
+    ).model_dump_json().encode()
+    await generate.process_message_bytes(request, None, check_execution=True)

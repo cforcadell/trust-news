@@ -46,7 +46,6 @@ def api_session(auth_token):
 
 @pytest.fixture(autouse=True)
 def isolated_evaluation_runtime(tmp_path, monkeypatch):
-    monkeypatch.setenv("KAFKA_OUTBOX_ROOT", str(tmp_path / "runtime"))
     artifacts = tmp_path / "artifacts"
     artifacts.mkdir()
     monkeypatch.setenv("EVALUATION_ARTIFACT_ROOT", str(artifacts))

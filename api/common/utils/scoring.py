@@ -1,4 +1,5 @@
 import math
+from decimal import Decimal
 from typing import Any, Callable, Dict, Optional
 
 from common.models.async_models import ValidatorType, get_validator_type_weight, normalize_validation_result
@@ -10,6 +11,49 @@ CONSENSUS_POLICY = {
     "tie_epsilon": 1e-9,
 }
 WEIGHTS_POLICY_VERSION = "validator-weights-v1"
+
+
+PHASE1_POLICY = {"version": "consensus-v3"}
+PHASE1_CONFIG_ID = "validator_consensus_weights_v3"
+LOCAL_WEIGHT_KEY = "RAG_EVIDENCE_VALIDATION_LOCAL"
+
+
+def phase1_default_weights() -> dict:
+    return {**{kind.name: 1.0 for kind in ValidatorType}, LOCAL_WEIGHT_KEY: 2.0}
+
+
+def phase1_weights(configured=None) -> dict:
+    weights = phase1_default_weights()
+    for name, value in (configured or {}).items():
+        if name not in weights or isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(f"Invalid validator weight key: {name}")
+        numeric = float(value)
+        if not math.isfinite(numeric) or numeric <= 0:
+            raise ValueError(f"Weight must be positive and finite: {name}")
+        weights[name] = numeric
+    return weights
+
+
+def phase1_weight_snapshot(validator_config, weights):
+    cfg = validator_config or {}
+    config = cfg.get("config") or {}
+    raw_kind = cfg.get("validator_type") or config.get("type")
+    try:
+        kind = ValidatorType(int(raw_kind)).name
+    except (ValueError, TypeError):
+        kind = str(raw_kind or "UNKNOWN")
+    strategy = cfg.get("evidence_search_strategy") or config.get("evidence_search_strategy")
+    strategy = getattr(strategy, "value", strategy)
+    local = kind == ValidatorType.RAG_EVIDENCE_VALIDATION.name and strategy == "LOCAL"
+    key = LOCAL_WEIGHT_KEY if local else kind
+    weight = weights.get(key, 1.0)
+    return {
+        "validator_type": kind, "evidence_search_strategy": strategy,
+        "validator_type_weight": weight, "effective_weight": weight,
+        "reputation_at_validation": _safe_non_negative_number(cfg.get("reputation", 1.0)),
+        "weights_policy_version": PHASE1_POLICY["version"], "legacy_dynamic_weight": False,
+        "preselected_domains": local,
+    }
 
 
 def _safe_non_negative_number(value: Any, default: float = 0.0) -> float:
@@ -107,7 +151,7 @@ def validation_weight_detail(
     result = normalize_validation_result(validation.get("approval", payload.get("approval")))
     return {
         "validator": validator,
-        "validator_type": validator_type_name(validator_type),
+        "validator_type": str(validator_type) if validation.get("weights_policy_version") == PHASE1_POLICY["version"] else validator_type_name(validator_type),
         "validator_type_weight": type_weight,
         "reputation": reputation,
         "reputation_at_validation": reputation,
@@ -115,6 +159,8 @@ def validation_weight_detail(
         "weights_policy_version": validation.get("weights_policy_version") or payload.get("weights_policy_version") or WEIGHTS_POLICY_VERSION,
         "legacy_dynamic_weight": legacy_dynamic_weight,
         "result": result,
+        "evidence_search_strategy": validation.get("evidence_search_strategy", payload.get("evidence_search_strategy")),
+        "preselected_domains": validation.get("preselected_domains", payload.get("preselected_domains", False)),
         "description": validation.get("text", ""),
         "sources": validation.get("sources") or payload.get("sources") or [],
         "sources_declared": validation.get("sources_declared") or payload.get("sources_declared") or [],
@@ -146,6 +192,7 @@ def calculate_assertion_result(
     validators_obj: dict,
     get_cached_validator_config: Optional[Callable[[str], Optional[dict]]] = None,
     validator_type_weights: Optional[dict] = None,
+    *, phase1: bool = False, expected_validators=None, provisional: bool = False,
 ) -> dict:
     responses = sorted((validators_obj or {}).items(), key=lambda item: str(item[0]))
     completed = [
@@ -170,7 +217,15 @@ def calculate_assertion_result(
             raw_weight[result_name],
         )
 
+    if phase1:
+        raw_weight = {
+            result: float(sum((Decimal(str(detail["effective_weight"])) for detail in details
+                               if detail["result"] == result), Decimal(0)))
+            for result in raw_weight
+        }
     distribution = _rounded_distribution(raw_weight)
+    if phase1:
+        distribution["raw_weight"] = raw_weight
     true_weight = raw_weight["TRUE"]
     false_weight = raw_weight["FALSE"]
     decisive_weight = true_weight + false_weight
@@ -182,9 +237,9 @@ def calculate_assertion_result(
         verdict, decision_status = "UNKNOWN", "NO_VALID_RESPONSES"
     elif decisive_weight == 0:
         verdict, decision_status, reason_code = "UNKNOWN", "INSUFFICIENT_EVIDENCE", "NO_DECISIVE_VALIDATIONS"
-    elif decisive_coverage <= CONSENSUS_POLICY["min_decisive_coverage"]:
+    elif not phase1 and decisive_coverage <= CONSENSUS_POLICY["min_decisive_coverage"]:
         verdict, decision_status, reason_code = "UNKNOWN", "INSUFFICIENT_EVIDENCE", "DECISIVE_COVERAGE_TOO_LOW"
-    elif abs(true_weight - false_weight) <= CONSENSUS_POLICY["tie_epsilon"]:
+    elif (true_weight == false_weight if phase1 else abs(true_weight - false_weight) <= CONSENSUS_POLICY["tie_epsilon"]):
         verdict, decision_status, reason_code = "UNKNOWN", "NO_CONSENSUS", "TRUE_FALSE_WEIGHT_TIE"
     elif false_weight == 0 and true_weight > 0:
         verdict, decision_status, reason_code = "TRUE", "CONSENSUS", "ALL_DECISIVE_AGREE_TRUE"
@@ -198,6 +253,31 @@ def calculate_assertion_result(
     decisive_count = sum(detail["result"] in {"TRUE", "FALSE"} for detail in details)
     abstention_count = sum(detail["result"] == "UNKNOWN" for detail in details)
     winner = verdict if verdict in {"TRUE", "FALSE"} else None
+    indicators = {}
+    if phase1:
+        decisive = [detail for detail in details if detail["result"] != "UNKNOWN"]
+        selected = [detail for detail in details if detail["preselected_domains"]]
+        expected = set(expected_validators or [])
+        outstanding_count = len(expected - {str(validator) for validator, _ in responses})
+        pending_count = outstanding_count if provisional else 0
+        indicators = {
+            "disagreement": true_weight > 0 and false_weight > 0,
+            "preselected_disagreement": any(
+                other["result"] != preferred["result"]
+                for preferred in selected if preferred["result"] != "UNKNOWN"
+                for other in decisive if other["validator"] != preferred["validator"]
+            ),
+            "preselected_unconfirmed": not any(detail["result"] != "UNKNOWN" for detail in selected),
+            "unanimous": bool(details) and len(decisive) == len(details) and
+                len({detail["result"] for detail in details}) == 1 and not failed and not outstanding_count,
+            "pending_count": pending_count,
+            "unanswered_count": outstanding_count if not provisional else 0,
+            "provisional": provisional,
+        }
+    if phase1 and decision_status == "CONSENSUS" and not indicators["unanimous"]:
+        decision_status = "WEIGHTED_MAJORITY"
+        reason_code = "TRUE_WEIGHT_EXCEEDS_FALSE_WEIGHT" if verdict == "TRUE" else "FALSE_WEIGHT_EXCEEDS_TRUE_WEIGHT"
+    policy = PHASE1_POLICY if phase1 else CONSENSUS_POLICY
     return {
         "assertion_id": assertion_id,
         "verdict": verdict,
@@ -210,9 +290,11 @@ def calculate_assertion_result(
             "decisive": decisive_count,
             "abstentions": abstention_count,
             "errors": len(failed),
+            **({"pending": indicators["pending_count"]} if phase1 else {}),
         },
-        "consensus_policy": dict(CONSENSUS_POLICY),
-        "consensus_policy_version": CONSENSUS_POLICY["version"],
+        "consensus_policy": dict(policy),
+        "consensus_policy_version": policy["version"],
+        **({"indicators": indicators} if phase1 else {}),
         # Compatibility aliases. `scores` now contains raw weights, not the old
         # per-response normalized values. `winner` is null for every non-decision.
         "scores": distribution["raw_weight"],
@@ -232,7 +314,12 @@ def calculate_order_assertion_results(
     validator_type_weights: Optional[dict] = None,
 ) -> Dict[str, dict]:
     validations = order.get("validations") or {}
+    phase1 = (order.get("consensus_snapshot") or {}).get("version") == PHASE1_POLICY["version"]
+    expected = {str(item["idAssertion"]): item.get("validatorAddresses", []) for item in order.get("validators") or []}
+    provisional = order.get("status") in {"CREATED", "ASSERTIONS_REQUESTED", "DOCUMENT_CREATED", "IPFS_PENDING", "IPFS_UPLOADED", "BLOCKCHAIN_REQUESTED", "VALIDATION_PENDING"}
     assertion_ids = set(str(k) for k in validations.keys())
+    if phase1:
+        assertion_ids.update(expected)
     for index, assertion in enumerate(order.get("assertions") or []):
         assertion_ids.add(str(assertion.get("idAssertion", index)))
     return {
@@ -241,6 +328,7 @@ def calculate_order_assertion_results(
             validations.get(aid, {}),
             get_cached_validator_config,
             validator_type_weights,
+            phase1=phase1, expected_validators=expected.get(aid), provisional=provisional,
         )
         for aid in sorted(assertion_ids)
     }

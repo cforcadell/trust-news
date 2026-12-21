@@ -182,8 +182,69 @@ In Kubernetes, `k8s/apis/validate-asertions/base/configmap-common.yaml` defines 
 
 ## Scoring and weighted result
 
-Consensus-v2 freezes the validator type weight and reputation for each new
-validation. Their product is the effective weight. Legacy records without a
+### Consensus-v3 (Phase 1)
+
+New orders snapshot the configured weights in MongoDB when the order is created. The validator type and strategy are frozen when News Handler assigns the validators. The effective weight equals the configured value, independently of model and reputation.
+
+| Type / strategy | Default weight |
+|---|---:|
+| `LLM_MEMORY_VALIDATION` | 1 |
+| `LLM_SEARCH_VALIDATION` | 1 |
+| `RAG_EVIDENCE_VALIDATION` with `LOCAL` | 2 |
+| `RAG_EVIDENCE_VALIDATION` with external strategies | 1 |
+| `DETERMINISTIC_VALIDATION`, `HUMAN`, other types | 1 |
+
+The LOCAL override is a configuration key, `RAG_EVIDENCE_VALIDATION_LOCAL`. The real validator type remains 3. TRUE and FALSE weights determine the result. A tie or no decisive votes gives UNKNOWN. UNKNOWN is informative and pending or failed responses do not contribute. The response includes indicators for unanimity, disagreement, disagreement with preselected domains, absence of their decisive confirmation, provisional status and pending/unanswered counts.
+
+Configuration is stored in the separate MongoDB document `validator_consensus_weights_v3`. Existing Admin GET/PUT `/config/validator-type-weights` exposes it. The GUI uses the existing authenticated component route `/backend/admin/llm/components/consensus` with the same trust-admin authorization. Changes affect subsequently created orders. The existing per-assertion distribution and decision contract is extended, and News Handler persists the consensus on each accepted validation or deadline closure. The GUI continues to derive the global document result from assertion verdicts.
+
+The administrative GET returns, for example:
+
+```json
+{
+  "config_id": "validator_consensus_weights_v3",
+  "version": "consensus-v3",
+  "weights": {
+    "LLM_MEMORY_VALIDATION": 1,
+    "LLM_SEARCH_VALIDATION": 1,
+    "RAG_EVIDENCE_VALIDATION": 1,
+    "DETERMINISTIC_VALIDATION": 1,
+    "HUMAN": 1,
+    "RAG_EVIDENCE_VALIDATION_LOCAL": 2
+  },
+  "updated_at": null
+}
+```
+
+A PUT accepts a partial weight map, for example `{"weights":{"RAG_EVIDENCE_VALIDATION_LOCAL":2.5}}`. Values must be positive finite numbers. Admin creates the new configuration on startup if absent, leaving the legacy configuration document available to historical orders.
+
+Example with two FALSE votes of weight 1 and one LOCAL TRUE vote of weight 2:
+
+```json
+{
+  "verdict": "UNKNOWN",
+  "decision_status": "NO_CONSENSUS",
+  "reason_code": "TRUE_FALSE_WEIGHT_TIE",
+  "consensus_policy_version": "consensus-v3",
+  "scores": {"TRUE": 2, "FALSE": 2, "UNKNOWN": 0},
+  "indicators": {
+    "disagreement": true,
+    "preselected_disagreement": true,
+    "preselected_unconfirmed": false,
+    "unanimous": false,
+    "pending_count": 0,
+    "unanswered_count": 0,
+    "provisional": false
+  }
+}
+```
+
+Historical orders use their existing consensus and frozen weights. Historical records without a stored result remain readable with the legacy consensus-v2 algorithm and its historical weight lookup. Existing records are not backfilled. No Kafka or IPFS/blockchain document schema change is required.
+
+### Historical consensus-v2
+
+Consensus-v2 froze the validator type weight and reputation for each
+validation created under that policy. Their product is the effective weight. Legacy records without a
 snapshot use a dynamic lookup and are marked accordingly. Type weights are
 configurable; the code defaults are:
 

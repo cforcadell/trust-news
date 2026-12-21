@@ -240,3 +240,75 @@ def test_legacy_assertion_result_model_remains_readable():
     )
     assert legacy.winner == "TRUE"
     assert legacy.details[0].reputation_at_validation is None
+
+
+@pytest.mark.parametrize(("votes", "weights", "verdict"), [
+    (("TRUE", "TRUE", "TRUE"), (4, 0), "TRUE"),
+    (("TRUE", "FALSE", "TRUE"), (3, 1), "TRUE"),
+    (("FALSE", "FALSE", "TRUE"), (2, 2), "UNKNOWN"),
+    (("TRUE", "TRUE", "FALSE"), (2, 2), "UNKNOWN"),
+    (("FALSE", "UNKNOWN", "TRUE"), (2, 1), "TRUE"),
+    (("TRUE", "UNKNOWN", "FALSE"), (1, 2), "FALSE"),
+    (("TRUE", "TRUE", "UNKNOWN"), (2, 0), "TRUE"),
+    (("TRUE", "FALSE", "UNKNOWN"), (1, 1), "UNKNOWN"),
+    (("UNKNOWN", "UNKNOWN", "UNKNOWN"), (0, 0), "UNKNOWN"),
+])
+def test_phase1_weighted_consensus_table(votes, weights, verdict):
+    from common.utils.scoring import phase1_weights, phase1_weight_snapshot, calculate_order_assertion_results
+
+    configurations = [
+        {"config": {"type": 1}, "reputation": 0.1},
+        {"config": {"type": 2}, "reputation": 0.5},
+        {"config": {"type": 3, "evidence_search_strategy": "LOCAL"}, "reputation": 0.2},
+    ]
+    snapshot = phase1_weights()
+    validations = {str(i): {"approval": vote, "execution_status": "COMPLETED",
+                            **phase1_weight_snapshot(cfg, snapshot)}
+                   for i, (vote, cfg) in enumerate(zip(votes, configurations))}
+    order = {"status": "VALIDATED", "consensus_snapshot": {"version": "consensus-v3", "weights": snapshot},
+             "validations": {"1": validations}, "validators": [{"idAssertion": "1", "validatorAddresses": list(validations)}]}
+    result = calculate_order_assertion_results(order)["1"]
+    assert result["verdict"] == verdict
+    assert (result["scores"]["TRUE"], result["scores"]["FALSE"]) == weights
+    assert result["consensus_policy_version"] == "consensus-v3"
+    assert result["indicators"]["disagreement"] == bool(weights[0] and weights[1])
+    assert result["indicators"]["pending_count"] == 0
+    assert result["indicators"]["preselected_unconfirmed"] == (votes[2] == "UNKNOWN")
+    if weights == (2, 2) or weights == (1, 1):
+        assert result["reason_code"] == "TRUE_FALSE_WEIGHT_TIE"
+    elif weights == (0, 0):
+        assert result["reason_code"] == "NO_DECISIVE_VALIDATIONS"
+
+
+def test_phase1_only_local_rag_has_extra_weight_and_positive_finite_configuration():
+    from common.utils.scoring import phase1_weights, phase1_weight_snapshot
+
+    weights = phase1_weights()
+    for strategy, expected in (("LOCAL", 2), ("EXT_ONLY_OFFICIAL", 1), ("EXT_OFFICIAL_FIRST", 1)):
+        assert phase1_weight_snapshot({"config": {"type": 3, "evidence_search_strategy": strategy}}, weights)["effective_weight"] == expected
+    for invalid in (-1, 0, float("nan"), float("inf"), True):
+        with pytest.raises(ValueError):
+            phase1_weights({"LLM_MEMORY_VALIDATION": invalid})
+
+
+def test_phase1_pending_and_disabled_validators_and_snapshot_compatibility():
+    from common.utils.scoring import phase1_weights, phase1_weight_snapshot, calculate_order_assertion_results
+
+    weights = phase1_weights()
+    local = phase1_weight_snapshot({"config": {"type": 3, "evidence_search_strategy": "LOCAL"}}, weights)
+    web = phase1_weight_snapshot({"config": {"type": 2}}, weights)
+    order = {"status": "VALIDATION_PENDING", "consensus_snapshot": {"version": "consensus-v3", "weights": weights},
+             "validations": {"1": {"local": {"approval": "TRUE", "execution_status": "COMPLETED", **local}}},
+             "validators": [{"idAssertion": "1", "validatorAddresses": ["local", "web"]}]}
+    result = calculate_order_assertion_results(order)["1"]
+    assert result["verdict"] == "TRUE"
+    assert result["indicators"]["provisional"] is True
+    assert result["indicators"]["pending_count"] == 1
+    assert result["scores"] == {"TRUE": 2, "FALSE": 0, "UNKNOWN": 0}
+    order["validations"]["1"]["web"] = {"approval": "FALSE", "execution_status": "COMPLETED", **web}
+    order["status"] = "VALIDATED"
+    result = calculate_order_assertion_results(order, validator_type_weights={"RAG_EVIDENCE_VALIDATION": 999})["1"]
+    assert result["verdict"] == "TRUE"
+    assert result["indicators"]["preselected_disagreement"] is True
+    assert result["indicators"]["provisional"] is False
+    assert result["scores"] == {"TRUE": 2, "FALSE": 1, "UNKNOWN": 0}

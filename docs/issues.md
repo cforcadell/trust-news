@@ -147,7 +147,7 @@ must include a unique, citationable, and server-created `context_id`. URL, title
 - **New local validation:**27 grounding and Evidence Search tests pass;
 cover invented, ambiguous, non-quota context, injected URL/texto and original source. The cache incorporates `citation_contract=retrieved-context-id-v1` to prevent the reuse of incompatible responses.
 - **Formal closure:**E of the three types and routes
-Kafka/IPFS/MongoDB/navegador, especially BLOCKCHAIN and the target environment. The semantic implication check between affirmation and quote is maintained as scope of ISSUE-017.
+Kafka/IPFS/MongoDB/navegador, especially BLOCKCHAIN and the target environment. Validate at-least-once replay, offsets, quota idempotence and ambiguous blockchain submission against real services. The semantic implication check between affirmation and quote is maintained as scope of ISSUE-017.
 - **Limit discovered:** check that an appointment belongs to the corpus does not prove
 Independency and quality of the source. Self-confirmation and documentary eligibility are separated in ISSUE-021 so as not to reopen the scope already implemented.
 

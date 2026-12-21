@@ -53,7 +53,7 @@ Hetzner/K3s es preproducción y usa los overlays denominados `prod`. En esta fic
 | Generate Assertions | GPT-5 Nano; cambios comunes de transporte y modelos | F01-C GPT-OSS-120B y prompt extendido en kind; benchmark aislado |
 | Validadores LIGHT | Cinco tareas concurrentes por worker, tres workers | Misma capacidad |
 | Source Router | Una réplica | Una réplica |
-| Kafka persistente | Código común y PVC privados de runtime de 2 GiB en manifiestos base | Mismo mecanismo |
+| Kafka persistente | Kafka at-least-once, offsets manuales | Mismo mecanismo |
 | Evaluación | Sólo nivel OFF; caché WARM. SUMMARY, FULL y COLD deben rechazarse en este perfil | OFF/SUMMARY/FULL y COLD sólo en campañas autorizadas |
 | Artefactos FULL | Sin montaje en overlays prod | PVC compartido RWO de 5 GiB y patches locales de News Handler, Evidence Search, Source Router y tres validadores; falta acreditar todos los escritores y lectores, incluido Generate Assertions |
 | Visor y benchmarks | Herramientas de desarrollo | Exportación, hidratación y campañas |
@@ -88,11 +88,11 @@ El benchmark reutiliza el prompt y esquema de producción, guarda versiones de l
 
 ## Captura de evaluación y mensajería incorporadas
 
-El commit `82ef4ff` incorpora `evaluation-context-v1`, niveles OFF/SUMMARY/FULL por orden, proyección de trazas para Kafka y persistencia, artefactos privados con hash, límite de aplicación de 3,5 MiB antes del envío y una respuesta terminal compacta cuando el mensaje funcional lo supera. Incluye diarios SQLite de entrega y recepción y cambios en LIGHT y BLOCKCHAIN. El contrato está en [benchmark-viewer-contract.md](tests/benchmark-viewer-contract.md). El identificador de ejecución por sí solo conserva OFF según [el código vigente](../api/common/utils/evaluation_context.py), aunque la descripción histórica de cabeceras directas del visor todavía indica FULL implícito.
+El commit `82ef4ff` incorpora `evaluation-context-v1`, niveles OFF/SUMMARY/FULL por orden, proyección de trazas para Kafka y persistencia, artefactos privados con hash, límite de aplicación de 3,5 MiB antes del envío y una respuesta terminal compacta cuando el mensaje funcional lo supera. Incluyó diarios SQLite de entrega y recepción, que se retiran en la simplificación posterior, y cambios en LIGHT y BLOCKCHAIN. El contrato está en [benchmark-viewer-contract.md](tests/benchmark-viewer-contract.md). El identificador de ejecución por sí solo conserva OFF según [el código vigente](../api/common/utils/evaluation_context.py), aunque la descripción histórica de cabeceras directas del visor todavía indica FULL implícito.
 
 FULL exige almacenamiento privado accesible por todos los escritores y lectores. Los [manifiestos locales](../k8s/apis/evaluation-artifacts-pvc.yaml) ya incluyen un PVC de 5 GiB, con afinidad a un nodo kind e imágenes fijadas en los patches de evaluación. Los límites son 8 MiB por artefacto, 32 MiB por validación y 128 MiB por orden, con expiración lógica a 30 días. Disponibilidad, hidratación y borrado físico pendientes de aceptación de desa.
 
-La mensajería duradera es independiente de la captura. El consumidor guarda inbox antes de confirmar offset y el productor guarda outbox antes de publicar. La recuperación, los efectos idempotentes y la saturación de los diarios afectan también a órdenes OFF.
+La mensajería Kafka at-least-once es independiente de la captura. Se confirma el offset tras procesar y obtener el ACK de las publicaciones derivadas. Se elimina el almacenamiento privado de mensajes y se acepta repetir inferencias tras fallos.
 
 ## Valoración técnica de referencia
 
@@ -109,22 +109,21 @@ Los identificadores corresponden a la auditoría. La clasificación de alcance s
 | 3 | P0-03 Retención y capacidad de almacenamiento | Política de purgado, capacidad y artefactos pasan a mejora | No |
 | 4 | P0-04 Deadline individual | Implementación descartada para esta versión; conservar cierre por orden y límites por dependencia | No |
 | 5 | P0-05 Contrato FULL | FULL en desa; imponer únicamente OFF/WARM en prod y preservar datos funcionales | Sí, sólo contrato prod |
-| 6 | P1-01 Escalado horizontal y diarios SQLite | Verificar topología efectiva; expansión horizontal opcional | Sí, sólo topología desplegada |
+| 6 | P1-01 Escalado horizontal | Verificar recuperación Kafka y topología efectiva | Pendiente |
 
 ### 1. Reintentos Kafka acotados (P0-01)
 
-- [x] **Implementación local, prod y desa.** El motor común `consume_durable()` usa `KAFKA_MAX_RETRIES=3` (tres reintentos adicionales al intento inicial; `0` desactiva reintentos), espera exponencial de 2, 4 y 8 segundos con techo de 30 segundos, y clasificación de errores permanentes. La migración del inbox conserva registros existentes. El contador de fallos persiste en SQLite; al agotarse el presupuesto se conserva el mensaje original, estado terminal, tipo de error y fecha, y se libera la plaza. Generate Assertions reutiliza el resultado ya persistido ante fallos de publicación, también cuando el resultado es un error de generación.
-- [ ] **Mejora no obligatoria, prod y desa.** La batería focalizada local de 124 pruebas correctas acredita agotamiento, error permanente, éxito tras fallo transitorio, continuación del siguiente mensaje, recuperación del presupuesto tras reinicio y migración del diario. Se comprobaron los diez overlays de Generate Assertions, News Handler y los tres validadores (local y prod) con `kubectl kustomize`; todos incorporan `KAFKA_MAX_RETRIES=3`. Falta comprobar el comportamiento con broker y servicios desplegados. El resultado terminal del inbox es operativo; la recuperación de mensajes del outbox y los efectos idempotentes se tratan en el punto 2. [Contrato de reintentos](architecture/kafka-messaging-and-use-cases.md#reintentos-del-consumidor-duradero).
+- [x] Motor común at-least-once con presupuesto local de reintentos, ACK, commit manual y prefijos por partición. Consulta interna de elegibilidad previa al trabajo LLM mediante identidades S03 de servicio.
+- [ ] Aceptación con broker real, incluyendo fallos, reinicios, publicación terminal y rebalanceos. [Contrato Kafka](architecture/kafka-messaging-and-use-cases.md#entrega-at-least-once-y-reintentos).
 
 ### 2. Recuperación e idempotencia Kafka (P0-02)
 
-- [ ] **Mejora no obligatoria, prod y desa.** Probar productores, broker, topics y consumidores efectivos, reinicio tras guardar inbox y confirmar offset, caída tras publicar y antes de confirmar outbox, rebalanceos, pérdida/inaccesibilidad de PVC y replay. Definir recuperación ante pérdida de almacenamiento. Verificar efectos en MongoDB, cuotas, IPFS y blockchain en los modos aplicables.
-- [ ] Integrar la resolución del incidente de tamaño de mensaje de `68ba2aa9-04c9-469c-823a-f742551aa6ce`, aserción 4, worker 3 (LOCAL). El LLM respondió pero Kafka rechazó 4.379.445 bytes frente a 4.194.304. El límite de 3,5 MiB y error compacto están implementados. Falta acreditar entrega terminal, replay, duplicados y respuestas tardías sin dobles cargos, cambios de voto ni pérdida silenciosa.
+- [ ] Verificar recuperación y efectos persistentes con Kafka, MongoDB, cuotas, IPFS y blockchain, incluyendo publicación HTTP y respuestas tardías. Se acepta repetir inferencias y búsquedas.
+- [ ] Acreditar entrega terminal ante mensajes sobredimensionados (límite de aplicación de 3,5 MiB).
 
 ### 3. Retención y límites de almacenamiento (P0-03)
 
-- [ ] **Mejora no obligatoria, prod y desa.** [DeliveryJournal](../api/common/utils/kafka_delivery.py) conserva inbox, outbox y resultados sin purgado. Establecer retención segura compatible con replay e idempotencia, presupuesto de disco, métricas/alertas y comportamiento ante PVC lleno. Comprobar mecanismos operativos existentes antes de añadir otros.
-- [ ] **Desa, no bloqueante para prod.** [evaluation_artifacts.py](../api/common/utils/evaluation_artifacts.py) impide leer artefactos expirados pero no elimina los archivos. Completar borrado e índices, límites globales, ocupación y recuperación. El antiguo modo de captura añadió 1.076 fragmentos y 1,64 MB a una evidencia de `bd030342-5f86-4b31-9fcd-cd21d2182cbb`; la proyección actual ya separa esos datos de las evidencias citables.
+- [ ] **Desa, no bloqueante para prod.** [evaluation_artifacts.py](../api/common/utils/evaluation_artifacts.py) impide leer artefactos expirados pero no elimina los archivos. Completar borrado e índices, límites globales, ocupación y recuperación.
 
 ### 4. Deadline individual de validación (P0-04) — implementación descartada
 
@@ -148,11 +147,10 @@ El incidente de `9f2c8c6e-c338-479b-9a1a-7a2d1fe56f46` (aserción 3, worker 2, s
 | Resumen de evaluación | No | Sí | Sí |
 | Trazas detalladas | No | No | Sí, mediante artefactos |
 
-### 6. Topología de ejecución y SQLite (P1-01)
+### 6. Topología de ejecución (P1-01)
 
-- [x] **Implementación local, perfil prod.** Un comprobador común renderiza los overlays de los consumidores con diario SQLite y exige una réplica, `Recreate`, un PVC privado por consumidor, montaje escribible y capacidad solicitada. El preflight de CI lo ejecuta y guarda la identidad de los PVC existentes. Tras el rollout, CI verifica Deployments, pods listos, PVC `Bound`, capacidad y conservación del mismo PVC y volumen; News Chain entra sólo con `BLOCKCHAIN_ENABLED=ON`. Se eliminó la clave `strategy` duplicada en [news-chain](../k8s/apis/news-chain/deployment.yaml).
-- [ ] **Aceptación prod.** Ejecutar el preflight y el despliegue del candidato para acreditar la topología efectiva y la continuidad del PVC durante su actualización. No se ha ejecutado un reinicio forzado ni una prueba de replay con broker real; esta última es mejora no obligatoria. Capacidad actual de cinco validaciones LIGHT por worker y Source Router con una réplica.
-- [ ] **Opcional, evolución de capacidad.** Diseñar coordinación y recuperación con múltiples réplicas del mismo consumidor antes de habilitarlas. Un PVC compartido no garantiza coordinación entre procesos. El escalado puede quedar para una versión posterior mientras se valide la topología vigente.
+- [x] Eliminación local de PVC y comprobaciones CI específicos de mensajería. Se conserva una réplica por servicio activo y cinco tareas LIGHT por worker.
+- [ ] Acreditar la recuperación con broker real en desa y la topología efectiva en prod. Escalado horizontal opcional.
 
 ## Mejoras opcionales
 
@@ -183,7 +181,7 @@ El propietario ha confirmado en esta conversación «pruebas E2E OK». Se regist
 
 | Tipo | Objetivo | Entorno de aceptación |
 | --- | --- | --- |
-| Unitarias | Modelos, contratos, errores, proyección, diario y GUI | Desa |
+| Unitarias | Modelos, contratos, errores, proyección, offsets y GUI | Desa |
 | Integración/resiliencia | Kafka, MongoDB, persistencia, fallos, recuperación y efectos idempotentes | Mejora no obligatoria en kind y candidato prod |
 | Benchmark aislado | Calidad, coste y latencia de Generate Assertions | Desa; sólo generador |
 | Evaluación FULL/visor | Trazas, hidratación, almacenamiento y calidad factual | Desa |

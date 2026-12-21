@@ -520,6 +520,15 @@ async def test_gateway_llm_admin_requires_verified_admin_role(monkeypatch):
             allowed = await client.get("/admin/llm/components", headers={"x-test-auth": "admin"})
             assert allowed.status_code == 200
             assert allowed.json()["updated_by"] == "alice"
+            assert (await client.get("/admin/llm/components/consensus", headers={"x-test-auth": "user"})).status_code == 403
+            assert (await client.put("/admin/llm/components/consensus", headers={"x-test-auth": "user"},
+                                     json={"weights": {"RAG_EVIDENCE_VALIDATION_LOCAL": 3}})).status_code == 403
+            for method in ("GET", "PUT"):
+                response = await client.request(method, "/admin/llm/components/consensus",
+                                                headers={"x-test-auth": "admin"})
+                assert response.status_code == 200
+                assert response.json()["target"].endswith("/config/validator-type-weights")
+
             assert (await client.get("/admin/llm/models/openrouter", headers={"x-test-auth": "invalid"})).status_code == 401
             assert (await client.get("/admin/llm/models/openrouter", headers={"x-test-auth": "user"})).status_code == 403
             recommended = await client.get(
@@ -532,3 +541,35 @@ async def test_gateway_llm_admin_requires_verified_admin_role(monkeypatch):
             )
     finally:
         gateway.app.dependency_overrides.pop(gateway.get_current_user, None)
+
+
+@pytest.mark.asyncio
+async def test_consensus_admin_weights_persist_separately_and_validate(monkeypatch):
+    admin = importlib.import_module("admin.main")
+
+    class WeightCollection(MemoryConfigCollection):
+        async def update_one(self, query, update, upsert=False):
+            changes = copy.deepcopy(update.get("$set", {}))
+            dotted = {key: changes.pop(key) for key in list(changes) if key.startswith("weights.")}
+            await super().update_one(query, {**update, "$set": changes}, upsert)
+            document = self.documents[query["_id"]]
+            for key, value in dotted.items():
+                document.setdefault("weights", {})[key.split(".", 1)[1]] = value
+
+    collection = WeightCollection()
+    legacy_id = admin.VALIDATOR_TYPE_WEIGHTS_CONFIG_ID
+    collection.documents[legacy_id] = {"weights": {"RAG_EVIDENCE_VALIDATION": 0.75}}
+    monkeypatch.setattr(admin, "config_collection", collection)
+    before = await admin.get_validator_type_weights()
+    assert before["weights"]["RAG_EVIDENCE_VALIDATION_LOCAL"] == 2
+    assert before["weights"]["RAG_EVIDENCE_VALIDATION"] == 1
+    updated = await admin.update_validator_type_weights(admin.ValidatorTypeWeightsUpdate(
+        weights={"RAG_EVIDENCE_VALIDATION_LOCAL": 3.5}))
+    assert updated["weights"]["RAG_EVIDENCE_VALIDATION_LOCAL"] == 3.5
+    assert updated["weights"]["LLM_MEMORY_VALIDATION"] == 1
+    assert collection.documents[legacy_id] == {"weights": {"RAG_EVIDENCE_VALIDATION": 0.75}}
+    for invalid in (0, -1, float("inf"), float("nan")):
+        with pytest.raises(HTTPException) as error:
+            await admin.update_validator_type_weights(admin.ValidatorTypeWeightsUpdate(
+                weights={"RAG_EVIDENCE_VALIDATION_LOCAL": invalid}))
+        assert error.value.status_code == 422

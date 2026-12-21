@@ -330,3 +330,35 @@ def test_kafka_billing_skips_order_with_quota_operation(monkeypatch):
     monkeypatch.setattr(admin, "record_consumption", charged)
     asyncio.run(admin.process_quota_event({"action": "assertions_generated", "order_id": "order-one"}))
     assert charges == []
+
+
+def test_kafka_charge_is_atomic_and_uses_functional_identity(monkeypatch):
+    from types import SimpleNamespace
+
+    class Quotas:
+        def __init__(self):
+            self.operations = {}
+            self.consumed = 0
+
+        async def update_one(self, query, update):
+            operation = update["$push"]["quota_operations"]
+            assert query["quota_operations.id"] == {"$ne": operation["id"]}
+            if operation["id"] in self.operations:
+                return SimpleNamespace(matched_count=0)
+            self.operations[operation["id"]] = operation
+            self.consumed += update["$inc"]["consumed.blockchain_validation"]
+            return SimpleNamespace(matched_count=1)
+
+        async def find_one(self, query):
+            return self.operations.get(query["quota_operations.id"])
+
+    quotas = Quotas()
+    monkeypatch.setattr(admin, "quotas_collection", quotas)
+
+    async def check():
+        await admin.record_consumption("client", "blockchain_validation", "post:1:validator")
+        await admin.record_consumption("client", "blockchain_validation", "post:1:validator")
+        await admin.record_consumption("client", "blockchain_validation", "post:2:validator")
+
+    asyncio.run(check())
+    assert quotas.consumed == 2

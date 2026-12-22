@@ -4,6 +4,7 @@ metadata:
   name: news-chain-config
   namespace: apis
 data:
+  KAFKA_MAX_MESSAGE_BYTES: "4194304"
   # --- Comunicación interna entre Microservicios ---
   KAFKA_BOOTSTRAP: "kafka.infra.svc.cluster.local:9092"
   KAFKA_REQUEST_TOPIC: "fake_news_requests_blockchain"

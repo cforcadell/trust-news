@@ -44,6 +44,7 @@ def parser(kind):
     p.add_argument("--model", action="append", default=[], help="provider:model; repeatable")
     p.add_argument("--temperature", type=float, default=0.0)
     p.add_argument("--repetitions", type=int, default=1)
+    p.add_argument("--trace-level", choices=["SUMMARY", "FULL"], default="FULL")
     p.add_argument("--cache", choices=["COLD", "WARM", "FROZEN"])
     p.add_argument("--replay-artifact", type=Path)
     p.add_argument("--order", type=Path, help="Inspect an existing order.json; no network calls")
@@ -91,8 +92,8 @@ def main(kind, argv=None):
             raise EvaluationError("replay requires --replay-artifact")
         if replay and args.mode != "replay":
             raise EvaluationError("--replay-artifact requires --mode replay")
-        if args.publish and (args.mode != "full" or args.model or args.cache or args.order or args.counterfactuals):
-            raise EvaluationError("--publish uses the deployed LIGHT configuration; omit model/cache/order/counterfactuals")
+        if args.publish and (args.mode != "full" or args.model or args.cache == "FROZEN" or args.order or args.counterfactuals):
+            raise EvaluationError("--publish uses the deployed LIGHT configuration; omit model/FROZEN/order/counterfactuals")
         if args.counterfactuals and (args.mode != "full" or args.order):
             raise EvaluationError("--counterfactuals requires live --mode full")
         if args.order and (args.mode != "full" or args.model or args.cache or args.repetitions != 1):
@@ -164,6 +165,7 @@ def main(kind, argv=None):
                                   timeout_seconds=args.result_timeout)
                         order = publish_and_wait(
                             client, dataset, wait, timeout_seconds=args.result_timeout,
+                            evaluation_level=args.trace_level, cache_mode=args.cache or "WARM",
                             on_publish=published_order,
                             progress=lambda current, status, event: trace(
                                 "order.poll", parent_run_id=parent_id, order_id=published.get("order_id"),
@@ -191,7 +193,7 @@ def main(kind, argv=None):
                         # terminal document once without masking the original failure.
                         if order is None and published.get("order_id"):
                             try:
-                                failed_order = client.get(f"/orders/{published['order_id']}")
+                                failed_order = client.get(f"/orders/{published['order_id']}?include_evaluation=true")
                                 if isinstance(failed_order, dict):
                                     order = failed_order
                                     write_json(output / (parent_id + "-order.json"), order)

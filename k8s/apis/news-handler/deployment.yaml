@@ -4,6 +4,8 @@ metadata:
   name: news-handler
   namespace: apis
 spec:
+  strategy:
+    type: Recreate
   replicas: 1
   selector:
     matchLabels:

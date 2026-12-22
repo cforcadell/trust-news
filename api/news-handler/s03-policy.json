@@ -1,6 +1,7 @@
 [
   {"method":"POST","path":"/publishNew","action":"orders:create","callers":["assermetry-gateway"],"user_required":true,"roles":[],"scope":"own","actors":["human","integration"]},
   {"method":"POST","path":"/publishWithAssertions","action":"orders:create","callers":["assermetry-gateway"],"user_required":true,"roles":[],"scope":"own","actors":["human","integration"]},
+  {"method":"GET","path":"/internal/orders/{order_id}/execution","action":"orders:execution:read","callers":["assermetry-generate","assermetry-validator"],"user_required":false,"roles":[],"scope":"system","actors":["service"]},
   {"method":"GET","path":"/orders/{order_id}","action":"orders:read","callers":["assermetry-gateway"],"user_required":true,"roles":[],"scope":"own","actors":["human","integration"]},
   {"method":"GET","path":"/news/{order_id}/events","action":"events:read","callers":["assermetry-gateway"],"user_required":true,"roles":[],"scope":"own","actors":["human","integration"]},
   {"method":"GET","path":"/news","action":"orders:list","callers":["assermetry-gateway"],"user_required":true,"roles":[],"scope":"own","actors":["human","integration"]},

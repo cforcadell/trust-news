@@ -1,0 +1,28 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: source-router
+  namespace: apis
+spec:
+  template:
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: trust-news-worker
+      securityContext:
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+      volumes:
+        - name: evaluation-artifacts
+          persistentVolumeClaim:
+            claimName: evaluation-artifacts
+      containers:
+        - name: s03-tls-proxy
+          image: gateway:fc02a2f3a9fd7fb1d67ec2acb8b21eb1999dbb9aeb7906b56a35f7105dd1f983
+        - name: source-router
+          image: source-router:49feac26c3b09226fc0363200503383952686193a9e2b360c8558aa4a8ef6215
+          env:
+            - name: EVALUATION_ARTIFACT_ROOT
+              value: /var/lib/trustnews/evaluation
+          volumeMounts:
+            - name: evaluation-artifacts
+              mountPath: /var/lib/trustnews/evaluation

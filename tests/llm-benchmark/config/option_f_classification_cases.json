@@ -1,0 +1,250 @@
+{
+  "C5": {
+    "id": "C5",
+    "source": "synthetic-classification-v1",
+    "news": "Boletín sintético de Japón de 2026. El informe del mercado bursátil sitúa el índice de la bolsa de Tokio un 8 % por encima de su nivel al inicio del año. Por separado, el registro de la competición nacional de atletismo recoge que la selección japonesa ganó 12 medallas en 2026. Una publicación científica de un equipo universitario japonés describe en 2026 la detección de 3 especies bacterianas hasta entonces desconocidas. El orden de presentación es editorial; los tres datos son independientes.",
+    "assertions": [
+      {
+        "id": "JP_MARKET",
+        "text": "El índice de la bolsa de Tokio subió un 8 % desde el inicio de 2026.",
+        "category_ids": [
+          1
+        ],
+        "expected_topic_code": "FINANCE_MARKETS",
+        "expected_evidence_kind": "STATISTICAL_DATA",
+        "expected_country_code": "JP",
+        "required_terms": [
+          "bolsa",
+          "Tokio",
+          "8",
+          "2026"
+        ]
+      },
+      {
+        "id": "JP_MEDALS",
+        "text": "La selección japonesa ganó 12 medallas en la competición nacional de atletismo de 2026.",
+        "category_ids": [
+          2
+        ],
+        "expected_topic_code": "SPORTS",
+        "expected_evidence_kind": "SPORTS_RECORD",
+        "expected_country_code": "JP",
+        "required_terms": [
+          "selección japonesa",
+          "12",
+          "medallas",
+          "atletismo",
+          "2026"
+        ]
+      },
+      {
+        "id": "JP_BACTERIA",
+        "text": "Un equipo universitario japonés detectó 3 especies bacterianas hasta entonces desconocidas en 2026.",
+        "category_ids": [
+          7
+        ],
+        "expected_topic_code": "SCIENCE_RESEARCH",
+        "expected_evidence_kind": "RESEARCH_PUBLICATION",
+        "expected_country_code": "JP",
+        "required_terms": [
+          "japonés",
+          "3",
+          "especies bacterianas",
+          "desconocidas",
+          "2026"
+        ]
+      }
+    ]
+  },
+  "C6": {
+    "id": "C6",
+    "source": "synthetic-classification-v1",
+    "news": "Un balance sintético de Alemania recoge tres cuestiones independientes en 2026. Una empresa alemana comunicó que su nueva red de servidores puede procesar 800 solicitudes por segundo en 2026. El informe sanitario alemán de 2026 indica que la incidencia nacional de gripe disminuyó un 18 % respecto al año anterior. Finalmente, el acta electoral federal de 2026 certificó que el partido ficticio Horizonte obtuvo el 32 % de los votos válidos en Alemania. El documento separa las secciones técnica, sanitaria y electoral.",
+    "assertions": [
+      {
+        "id": "DE_SERVERS",
+        "text": "La nueva red de servidores de una empresa alemana procesa 800 solicitudes por segundo en 2026.",
+        "category_ids": [
+          4
+        ],
+        "expected_topic_code": "TECHNOLOGY",
+        "expected_evidence_kind": "COMPANY_DISCLOSURE",
+        "expected_country_code": "DE",
+        "required_terms": [
+          "alemana",
+          "servidores",
+          "800",
+          "solicitudes",
+          "segundo",
+          "2026"
+        ]
+      },
+      {
+        "id": "DE_FLU",
+        "text": "La incidencia de gripe en Alemania disminuyó un 18 % en 2026 respecto al año anterior.",
+        "category_ids": [
+          5
+        ],
+        "expected_topic_code": "HEALTH_PUBLIC_HEALTH",
+        "expected_evidence_kind": "STATISTICAL_DATA",
+        "expected_country_code": "DE",
+        "required_terms": [
+          "Alemania",
+          "gripe",
+          "18",
+          "2026"
+        ]
+      },
+      {
+        "id": "DE_ELECTION",
+        "text": "El partido Horizonte obtuvo el 32 % de los votos válidos en las elecciones federales de Alemania de 2026.",
+        "category_ids": [
+          3
+        ],
+        "expected_topic_code": "ELECTIONS",
+        "expected_evidence_kind": "ELECTION_RESULT",
+        "expected_country_code": "DE",
+        "required_terms": [
+          "Horizonte",
+          "32",
+          "votos",
+          "Alemania",
+          "2026"
+        ]
+      }
+    ]
+  },
+  "C7": {
+    "id": "C7",
+    "source": "synthetic-classification-v1",
+    "news": "En este boletín sintético de Francia se recogen tres resultados de 2026. Una distribuidora cinematográfica francesa anunció que su nueva película de entretenimiento vendió 4 millones de entradas en Francia durante 2026. El registro patrimonial francés documentó en ese mismo año la inscripción de 15 edificios históricos en el inventario nacional de bienes culturales. En otro ámbito, un informe de observación ambiental registró que la superficie de humedales naturales de Francia se redujo un 6 % en 2026. Se trata de tres noticias independientes sin relación causal.",
+    "assertions": [
+      {
+        "id": "FR_FILM",
+        "text": "Una nueva película de entretenimiento vendió 4 millones de entradas en Francia durante 2026.",
+        "category_ids": [
+          6
+        ],
+        "expected_topic_code": "ENTERTAINMENT",
+        "expected_evidence_kind": "COMPANY_DISCLOSURE",
+        "expected_country_code": "FR",
+        "required_terms": [
+          "película",
+          "4 millones",
+          "entradas",
+          "Francia",
+          "2026"
+        ]
+      },
+      {
+        "id": "FR_HERITAGE",
+        "text": "Francia inscribió 15 edificios históricos en su inventario nacional de bienes culturales en 2026.",
+        "category_ids": [
+          8
+        ],
+        "expected_topic_code": "CULTURE",
+        "expected_evidence_kind": "GOVERNMENT_RECORD",
+        "expected_country_code": "FR",
+        "required_terms": [
+          "Francia",
+          "15",
+          "edificios históricos",
+          "inventario",
+          "2026"
+        ]
+      },
+      {
+        "id": "FR_WETLANDS",
+        "text": "La superficie de humedales naturales de Francia se redujo un 6 % en 2026.",
+        "category_ids": [
+          9
+        ],
+        "expected_topic_code": "ENVIRONMENT",
+        "expected_evidence_kind": "STATISTICAL_DATA",
+        "expected_country_code": "FR",
+        "required_terms": [
+          "Francia",
+          "humedales",
+          "6",
+          "2026"
+        ]
+      }
+    ]
+  },
+  "C8": {
+    "id": "C8",
+    "source": "synthetic-classification-v1",
+    "news": "El boletín sintético de Canadá de 2026 presenta cuatro afirmaciones independientes. Las estadísticas canadienses indican que el 72 % de las familias elegibles recibió la prestación pública por dependencia en 2026. En el ámbito comercial, el registro estadístico de Canadá cifra en un 11 % el incremento de las exportaciones durante 2026. En materia judicial, una sentencia canadiense de 2026 anuló un contrato público de construcción por incumplimiento del procedimiento legal de adjudicación. Por último, una compañía canadiense anunció que su nuevo sistema de detección de intrusiones identificó el 94 % de los ataques simulados durante las pruebas de 2026.",
+    "assertions": [
+      {
+        "id": "CA_BENEFIT",
+        "text": "El 72 % de las familias elegibles de Canadá recibió la prestación pública por dependencia en 2026.",
+        "category_ids": [
+          10
+        ],
+        "expected_topic_code": "SOCIAL_WELFARE",
+        "expected_evidence_kind": "STATISTICAL_DATA",
+        "expected_country_code": "CA",
+        "required_terms": [
+          "Canadá",
+          "72",
+          "familias",
+          "prestación",
+          "dependencia",
+          "2026"
+        ]
+      },
+      {
+        "id": "CA_EXPORT",
+        "text": "Las exportaciones de Canadá aumentaron un 11 % durante 2026.",
+        "category_ids": [
+          1
+        ],
+        "expected_topic_code": "TRADE",
+        "expected_evidence_kind": "STATISTICAL_DATA",
+        "expected_country_code": "CA",
+        "required_terms": [
+          "Canadá",
+          "exportaciones",
+          "11",
+          "2026"
+        ]
+      },
+      {
+        "id": "CA_JUDGMENT",
+        "text": "Una sentencia de Canadá anuló un contrato público de construcción en 2026 por incumplimiento del procedimiento legal de adjudicación.",
+        "category_ids": [
+          3
+        ],
+        "expected_topic_code": "LAW_JUSTICE",
+        "expected_evidence_kind": "JUDICIAL_DECISION",
+        "expected_country_code": "CA",
+        "required_terms": [
+          "Canadá",
+          "sentencia",
+          "anuló",
+          "contrato",
+          "adjudicación",
+          "2026"
+        ]
+      },
+      {
+        "id": "CA_SECURITY",
+        "text": "Un sistema canadiense de detección de intrusiones identificó el 94 % de los ataques simulados en pruebas de 2026.",
+        "category_ids": [
+          4
+        ],
+        "expected_topic_code": "CYBERSECURITY",
+        "expected_evidence_kind": "COMPANY_DISCLOSURE",
+        "expected_country_code": "CA",
+        "required_terms": [
+          "canadiense",
+          "detección de intrusiones",
+          "94",
+          "ataques simulados",
+          "2026"
+        ]
+      }
+    ]
+  }
+}

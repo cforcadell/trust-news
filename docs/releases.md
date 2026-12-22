@@ -1,6 +1,6 @@
 # Releases
 
-Este documento contiene solo las versiones liberadas, hasta v0.0.13d. El estado de una release se distingue de su etiquetado Git y de la aceptación operativa para clientes. La ficha [v0.0.13c](version.md) conserva su fotografía histórica; las versiones no liberadas están en [next_releases.md](next_releases.md) y el trabajo pendiente en [backlog.md](backlog.md).
+Este documento contiene solo las versiones liberadas, hasta v0.0.13d. El estado de una release se distingue de su etiquetado Git y de la aceptación operativa para clientes. La ficha [v0.0.13c](releases/v0.0.13c.md) conserva su fotografía histórica; las versiones no liberadas están en [next_releases.md](next_releases.md) y el trabajo pendiente en [backlog.md](backlog.md).
 
 ## v0.0.13b — Plataforma de demos controladas
 
@@ -17,7 +17,7 @@ No hay etiqueta local ni promoción comprobada a ambas ramas `main`. Antes de et
 
 ## v0.0.13c — Generación y cierre de órdenes
 
-**Estado: publicación en GitLab y GitHub comunicada por el operador; tag y SHA remotos aún sin cotejar desde este entorno.** El checkout local `postTFM` está en `2eab4fb`; la corrección de cuotas sigue sin commit y no forma parte verificable de la publicación actual. La referencia local `origin/main..postTFM` contiene 41 commits, 30 de ellos hasta `d8b97af`; esta comparación no acredita el estado de los remotos. [Inventario local y aceptación pendiente](version.md).
+**Estado histórico al 03-12-2026: publicación en GitLab y GitHub comunicada por el operador.** En aquella fotografía el tag y el SHA remotos seguían sin cotejar, el checkout local `postTFM` estaba en `2eab4fb` y la corrección de cuotas estaba pendiente de commit. La referencia local `origin/main..postTFM` contenía 41 commits, 30 de ellos hasta `d8b97af`. [Inventario local y aceptación pendiente](releases/v0.0.13c.md).
 
 - Generate Assertions: pruebas de estrategias y prompts, prompt versionado que separa hechos, timeout HTTP/GUI de 120 segundos y documentación de diseños. Las pruebas aisladas no acreditan mejora de calidad o rapidez en producción.
 - GUI: muestra el tiempo de generación y propaga `source_url` al publicar una noticia importada.

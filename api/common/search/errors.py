@@ -5,6 +5,8 @@ class SearchError(RuntimeError):
 class SearchConfigurationError(SearchError):
     """The selected provider is unknown or lacks required configuration."""
 
+    retryable = False
+
 
 class SearchProviderError(SearchError):
     """The upstream provider failed after the configured retry policy."""

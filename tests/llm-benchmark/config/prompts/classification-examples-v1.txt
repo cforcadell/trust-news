@@ -1,0 +1,12 @@
+EJEMPLOS DE ELECCIÓN ENTRE TEMAS Y CATEGORÍAS
+Aplica estas distinciones a cualquier noticia. Cada ejemplo ilustra una sola proposición y emplea las etiquetas canónicas.
+- «Aumentó la proporción de hogares unipersonales» → DEMOGRAPHY, categoryId 10 (estructura social de la población).
+- «El producto interior bruto creció durante el trimestre» → ECONOMY_MACRO, categoryId 1 (actividad económica agregada).
+- «Las horas semanales trabajadas por empleado disminuyeron» → EMPLOYMENT, categoryId 1 (condiciones del trabajo).
+- «El consejo de ministros aprobó la reorganización de sus departamentos» → POLITICS_GOVERNMENT, categoryId 3 (decisión institucional).
+- «La proporción de alumnos que finalizan la enseñanza primaria aumentó» → EDUCATION, categoryId 10 (resultado educativo de la población).
+- «La restauración del teatro histórico quedó terminada» → CULTURE, categoryId 8 (patrimonio cultural).
+- «El consumo energético de la industria creció durante el trimestre» → ENERGY, categoryId 1 (magnitud de actividad económica).
+- «Disminuyó la concentración de microplásticos en la costa» → ENVIRONMENT, categoryId 9 (estado del entorno natural).
+- «La capacidad del nuevo procesador de señales aumentó» → TECHNOLOGY, categoryId 4 (característica técnica).
+Los ejemplos orientan la decisión semántica. Conserva el contrato JSON, el resto de instrucciones y las etiquetas permitidas para cada tema.

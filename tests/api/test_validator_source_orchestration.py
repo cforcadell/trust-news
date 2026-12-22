@@ -56,16 +56,18 @@ def minimal_payload():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("limit", [1, 3])
+@pytest.mark.parametrize("limit", [1, 3, 5])
 async def test_light_consumer_bounds_parallel_validations(validator, monkeypatch, limit):
+    from test_evaluation_policy import BatchConsumer
+    from unittest.mock import AsyncMock
     monkeypatch.setenv("LIGHT_VALIDATION_MAX_IN_FLIGHT", str(limit))
     active = 0
     peak = 0
     completed = []
 
-    class Consumer:
+    class Consumer(BatchConsumer):
         def __init__(self, *args, **kwargs):
-            self.index = 0
+            super().__init__(*(json.dumps({"index": index}).encode() for index in range(3)))
             self.stopped = False
 
         async def start(self):
@@ -73,16 +75,6 @@ async def test_light_consumer_bounds_parallel_validations(validator, monkeypatch
 
         async def stop(self):
             self.stopped = True
-
-        def __aiter__(self):
-            return self
-
-        async def __anext__(self):
-            if self.index == 3:
-                raise StopAsyncIteration
-            value = json.dumps({"index": self.index}).encode()
-            self.index += 1
-            return SimpleNamespace(value=value)
 
     class Producer:
         def __init__(self, *args, **kwargs):
@@ -106,14 +98,18 @@ async def test_light_consumer_bounds_parallel_validations(validator, monkeypatch
     monkeypatch.setattr(validator, "AIOKafkaProducer", Producer)
     monkeypatch.setattr(validator, "kafka_security_kwargs", lambda: {})
     monkeypatch.setattr(validator, "LightValidationRequest", lambda **data: SimpleNamespace(
-        index=data["index"], payload=SimpleNamespace(validation_mode=validator.ValidationMode.LIGHT)))
+        index=data["index"], order_id="order", payload=SimpleNamespace(idAssertion=str(data["index"]),
+            validator_id=validator.ACCOUNT_ADDRESS, validation_mode=validator.ValidationMode.LIGHT)))
+    monkeypatch.setattr(validator, "order_execution_allowed", AsyncMock(return_value=True))
     monkeypatch.setattr(validator, "handle_light_validation_request", handle)
 
-    await validator.consume_light_validation_requests()
+    with pytest.raises(StopAsyncIteration):
+        await validator.consume_light_validation_requests()
 
-    assert peak == limit
+    assert peak == min(limit, 3)
     assert sorted(completed) == [0, 1, 2]
     assert validator.light_consumer.stopped
+    assert validator.light_consumer.committed[-1] == 3
     assert validator.light_producer.stopped
 
 
@@ -389,6 +385,60 @@ def test_source_router_http_status_is_preserved_as_retryable(validator, monkeypa
     assert details.message == "classification failed"
 
 
+def test_source_router_wrapped_timeout_is_retryable(validator):
+    try:
+        raise validator.SourceRouterRequestError(validator.httpx.ReadTimeout("timed out")) from validator.httpx.ReadTimeout("timed out")
+    except validator.SourceRouterRequestError as exc:
+        details = validator.validation_error_details(validator.ValidationExecutionFailure("SOURCE_ROUTER", exc, [], None))
+    assert details.code == "SOURCE_ROUTER_TIMEOUT"
+    assert details.retryable is True
+
+
+@pytest.mark.parametrize("diagnostic,retryable", [("CLASSIFICATION_FAILED", False), ("CLASSIFICATION_TIMEOUT", True)])
+def test_router_technical_failure_without_sources_is_not_abstention(validator, monkeypatch, diagnostic, retryable):
+    class Response:
+        def raise_for_status(self): return None
+        def json(self): return {"sources": [], "degraded": True, "diagnostic_code": diagnostic}
+
+    monkeypatch.setattr(validator.httpx, "post", lambda *args, **kwargs: Response())
+    with pytest.raises(validator.SourceRouterRequestError) as captured:
+        validator.resolve_local_sources(minimal_payload())
+    details = validator.validation_error_details(validator.ValidationExecutionFailure("SOURCE_ROUTER", captured.value, [], None))
+    assert details.code == f"SOURCE_ROUTER_{diagnostic}"
+    assert details.retryable is retryable
+
+
+def test_router_classification_failure_reaches_validation_error(validator, monkeypatch):
+    monkeypatch.setattr(validator, "VALIDATOR_TYPE", validator.ValidatorType.RAG_EVIDENCE_VALIDATION)
+    monkeypatch.setattr(validator, "ai_validator", SimpleNamespace())
+    monkeypatch.setenv("EVIDENCE_SEARCH_STRATEGY", "LOCAL")
+
+    class Response:
+        def raise_for_status(self): return None
+        def json(self): return {"sources": [], "degraded": True, "diagnostic_code": "CLASSIFICATION_TIMEOUT"}
+
+    monkeypatch.setattr(validator.httpx, "post", lambda *args, **kwargs: Response())
+    payload = minimal_payload()
+    payload.mode = validator.ValidationMode.LIGHT
+    payload.assertion.assertion_id = "1"
+    with pytest.raises(validator.ValidationExecutionFailure) as captured:
+        validator.validate_payload_v2(payload)
+    assert captured.value.stage == "SOURCE_ROUTER"
+    assert validator.validation_error_details(captured.value).code == "SOURCE_ROUTER_CLASSIFICATION_TIMEOUT"
+
+
+def test_router_invalid_response_is_attributed_to_router(validator, monkeypatch):
+    class Response:
+        def raise_for_status(self): return None
+        def json(self): return []
+
+    monkeypatch.setattr(validator.httpx, "post", lambda *args, **kwargs: Response())
+    with pytest.raises(validator.SourceRouterRequestError) as captured:
+        validator.resolve_local_sources(minimal_payload())
+    details = validator.validation_error_details(validator.ValidationExecutionFailure("SOURCE_ROUTER", captured.value, [], None))
+    assert details.code == "SOURCE_ROUTER_INVALID_RESPONSE"
+
+
 def test_source_router_uses_configured_timeout(validator, monkeypatch):
     monkeypatch.setattr(validator, "SOURCE_ROUTER_TIMEOUT_SECONDS", 145.0)
     observed = {}
@@ -541,18 +591,22 @@ def test_production_handoff_can_be_replayed_with_identical_prompt(validator, mon
     assert result.validator_input["response_schema_hash"] == response["validator_input"]["response_schema_hash"]
 
 
-def test_evaluation_headers_apply_only_to_light_orders(validator, monkeypatch):
+def test_evaluation_headers_are_fixed_per_order_for_both_modes(validator, monkeypatch):
+    from common.models.evaluation import EvaluationContext
     order_id = "123e4567-e89b-12d3-a456-426614174000"
+    policy = EvaluationContext(level="FULL", cache_mode="COLD", run_id=order_id)
     payload = SimpleNamespace(mode=validator.ValidationMode.LIGHT,
-                              correlation=SimpleNamespace(order_id=order_id))
-    monkeypatch.setenv("EVALUATION_CAPTURE_PIPELINE", "true")
-    monkeypatch.setenv("EVALUATION_CAPTURE_COLD", "true")
-    assert validator.evaluation_headers_for_payload(payload) == {
-        "X-Evaluation-Run-ID": order_id, "X-Evaluation-Cache": "COLD"}
+                             correlation=SimpleNamespace(order_id=order_id, evaluation=policy))
+    expected = {"X-Evaluation-Run-ID": order_id, "X-Evaluation-Cache": "COLD",
+                "X-Evaluation-Level": "FULL", "X-Evaluation-Version": "evaluation-context-v1",
+                "X-Evaluation-Order-ID": "123e4567-e89b-12d3-a456-426614174000"}
+    assert validator.evaluation_headers_for_payload(payload) == expected
     payload.mode = validator.ValidationMode.BLOCKCHAIN
-    assert validator.evaluation_headers_for_payload(payload) == {}
-    payload.mode = validator.ValidationMode.LIGHT
-    monkeypatch.delenv("EVALUATION_CAPTURE_PIPELINE")
+    assert validator.evaluation_headers_for_payload(payload) == expected
+    monkeypatch.setenv("EVALUATION_CAPTURE_PIPELINE", "false")
+    assert validator.evaluation_headers_for_payload(payload) == expected
+    payload.correlation.evaluation = EvaluationContext()
+    monkeypatch.setenv("EVALUATION_CAPTURE_PIPELINE", "true")
     assert validator.evaluation_headers_for_payload(payload) == {}
 
 
@@ -563,7 +617,9 @@ def test_evaluation_headers_reach_router_and_evidence_search(validator, monkeypa
     monkeypatch.setenv("EVALUATION_CAPTURE_COLD", "true")
     payload = minimal_payload()
     payload.mode = validator.ValidationMode.LIGHT
-    payload.correlation = SimpleNamespace(order_id="123e4567-e89b-12d3-a456-426614174000")
+    from common.models.evaluation import EvaluationContext
+    payload.correlation = SimpleNamespace(order_id="123e4567-e89b-12d3-a456-426614174000",
+        evaluation=EvaluationContext(level="FULL", cache_mode="COLD", run_id="123e4567-e89b-12d3-a456-426614174000"))
     calls = []
 
     class Response:
@@ -579,4 +635,6 @@ def test_evaluation_headers_reach_router_and_evidence_search(validator, monkeypa
     validator.fetch_evidences_for_payload(payload)
     assert len(calls) == 2
     assert calls[0][1] == calls[1][1] == {
-        "X-Evaluation-Run-ID": payload.correlation.order_id, "X-Evaluation-Cache": "COLD"}
+        "X-Evaluation-Run-ID": payload.correlation.order_id, "X-Evaluation-Cache": "COLD",
+        "X-Evaluation-Level": "FULL", "X-Evaluation-Version": "evaluation-context-v1",
+                "X-Evaluation-Order-ID": "123e4567-e89b-12d3-a456-426614174000"}

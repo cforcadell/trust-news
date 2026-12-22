@@ -6,7 +6,7 @@ Este documento contiene los hitos posteriores a [v0.0.13d](releases.md#v0013d--i
 
 | Version | Objective | Main exit criterion |
 | --- | --- | --- |
-| v0.0.14 | Rediseño frontend | Flujos GUI coherentes, accesibles y probados en escritorio y móvil |
+| v0.0.14 | Rediseño frontend y fiabilidad de la validación | Flujos GUI probados y cierre de los criterios que afectan al perfil prod |
 | v0.0.15 | Beta closed by invitation | Hasta dos clientes autónomos, dos evaluaciones y un candidato para piloto |
 | v0.0.16 | Pilot with design partners | A pilot with evidence of value and explicit decision of continuity |
 | v0.0.17 | Production preparation | Hardening and recovery demonstrated; risks resolved or accepted |
@@ -15,7 +15,9 @@ Este documento contiene los hitos posteriores a [v0.0.13d](releases.md#v0013d--i
 
 ## v0.0.14 — Rediseño frontend
 
-**Planificada.** Rediseñar de forma transversal la GUI existente: navegación, jerarquía visual, formularios, estados de orden, revisión de aserciones, evidencias y resultados. Conservar acciones, rutas, permisos, datos de auditoría y flujos OIDC; unificar componentes y patrones compartidos para escritorio y móvil. Incluir accesibilidad, teclado, foco, ES/EN y las incidencias [009, 010 y 020](issues.md). Validar los recorridos LIGHT y SMART con pruebas de navegador y sin ampliar el acceso autónomo. Las puertas técnicas y operativas pendientes siguen en [backlog.md](backlog.md).
+**En desarrollo.** Rediseñar de forma transversal la GUI existente: navegación, jerarquía visual, formularios, estados de orden, revisión de aserciones, evidencias y resultados. Conservar acciones, rutas, permisos, datos de auditoría y flujos OIDC; unificar componentes y patrones compartidos para escritorio y móvil. Incluir accesibilidad, teclado, foco, ES/EN y las incidencias [009, 010 y 020](issues.md). Validar los recorridos LIGHT y SMART con pruebas de navegador y sin ampliar el acceso autónomo. La [ficha vigente de v0.0.14](version.md) recoge el alcance versionado, las decisiones de estabilización y los criterios independientes de prod y desa. La simplificación de Kafka forma parte de la versión; la aceptación de recuperación y efectos persistentes en entornos reales queda pendiente. La retención de artefactos de evaluación es una mejora no obligatoria y se descarta implementar el plazo individual por validador en esta versión. Los pendientes exclusivos de evaluación, benchmarks y experimentación no bloquean la release del producto. Las puertas técnicas y operativas posteriores siguen en [backlog.md](backlog.md).
+
+La v0.0.14 incorpora la simplificación de mensajería Kafka at-least-once. Aceptación de replay, cuotas y efectos blockchain pendiente en los entornos correspondientes (véase [version.md](version.md)).
 
 ## v0.0.15 - Beta closed by invitation
 

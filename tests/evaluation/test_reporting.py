@@ -158,14 +158,16 @@ def test_publish_uses_shared_light_runner_and_imports_results(tmp_path, monkeypa
     path = tmp_path / "case.json"
     path.write_text(json.dumps(dataset))
     client = Mock()
-    client.post.return_value = {"order_id": "order-id"}
+    client.post.return_value = {"order_id": "order-id", "evaluation": {"level": "FULL", "cache_mode": "WARM"}}
     order = {"order_id": "order-id", "assertions": [{"idAssertion": "1", "text": dataset["assertions"][0]["text"]}],
         "validations": {"1": {"validator": {"execution_status": "COMPLETED", "approval": "TRUE"}}}}
+    client.get.side_effect = [{"evaluation": {"levels": ["FULL"]}}, order]
     wait = Mock(return_value=order)
     monkeypatch.setattr(cli, "legacy_client", lambda *args: (client, wait))
     output = tmp_path / "published"
     assert cli.main("pipeline", ["--dataset", str(path), "--publish", "--output", str(output)]) == 0
-    client.post.assert_called_once_with("/orders/publishNew", {"text": dataset["news"], "validation_mode": "LIGHT"})
+    client.post.assert_called_once_with("/orders/publishNew", {"text": dataset["news"], "validation_mode": "LIGHT",
+        "evaluation": {"schema_version": "evaluation-context-v1", "level": "FULL", "cache_mode": "WARM"}})
     report = json.loads((output / "report.json").read_text())
     assert report["end_to_end_correct"] == 1
     manifest = json.loads((output / "manifest.json").read_text())
@@ -182,11 +184,11 @@ def test_publish_terminal_failure_preserves_order_for_viewer(tmp_path, monkeypat
     path = tmp_path / "case.json"
     path.write_text(json.dumps(dataset))
     client = Mock()
-    client.post.return_value = {"order_id": "failed-order"}
+    client.post.return_value = {"order_id": "failed-order", "evaluation": {"level": "FULL", "cache_mode": "WARM"}}
     failed_order = {"order_id": "failed-order", "status": "ASSERTIONS_NOT_AVAILABLE",
                     "text": dataset["news"], "assertions": [],
                     "assertions_error": {"provider": "example", "error": "unavailable"}}
-    client.get.return_value = failed_order
+    client.get.side_effect = [{"evaluation": {"levels": ["FULL"]}}, failed_order]
     wait = Mock(side_effect=BenchmarkError(
         "La orden failed-order terminó en ASSERTIONS_NOT_AVAILABLE"))
     monkeypatch.setattr(cli, "legacy_client", lambda *args: (client, wait))
@@ -220,6 +222,7 @@ def test_publish_authentication_failure_is_explicit_and_grouped(tmp_path, monkey
     path = tmp_path / "case.json"
     path.write_text(json.dumps(dataset))
     client = Mock()
+    client.get.return_value = {"evaluation": {"levels": ["FULL"]}}
     client.post.side_effect = BenchmarkError(
         "No se pudo obtener token de Keycloak: <urlopen error [Errno 111] Connection refused>")
     monkeypatch.setattr(cli, "legacy_client", lambda *args: (client, Mock()))
@@ -250,8 +253,9 @@ def test_publish_timeout_records_limit_and_last_status(tmp_path, monkeypatch, ca
     path = tmp_path / "case.json"
     path.write_text(json.dumps(dataset))
     client = Mock()
-    client.post.return_value = {"order_id": "slow-order"}
-    client.get.return_value = {"order_id": "slow-order", "status": "PROCESSING", "assertions": []}
+    client.post.return_value = {"order_id": "slow-order", "evaluation": {"level": "FULL", "cache_mode": "WARM"}}
+    client.get.side_effect = [{"evaluation": {"levels": ["FULL"]}},
+        {"order_id": "slow-order", "status": "PROCESSING", "assertions": []}]
     wait = Mock(side_effect=BenchmarkError(
         "Timeout esperando la orden slow-order; último estado: PROCESSING"))
     monkeypatch.setattr(cli, "legacy_client", lambda *args: (client, wait))
@@ -278,6 +282,60 @@ def test_error_diagnostics_redact_credentials():
     assert "hunter2" not in value
     assert "Bearer abc" not in value
     assert "[REDACTED]" in value
+
+
+def test_oauth_publish_client_sends_unique_idempotency_keys(monkeypatch):
+    from unittest.mock import Mock
+    from evaluation.core.order_execution import legacy_client
+    import urllib.request
+
+    monkeypatch.setenv("ASSERMETRY_ACCESS_TOKEN", "test-token")
+    requests = []
+
+    def open_request(request, **kwargs):
+        requests.append(request)
+        response = Mock()
+        response.read.return_value = b'{}'
+        context = Mock()
+        context.__enter__ = Mock(return_value=response)
+        context.__exit__ = Mock(return_value=False)
+        return context
+
+    monkeypatch.setattr(urllib.request, "urlopen", open_request)
+    client, _ = legacy_client("https://localhost:7443/backend", False, 30)
+    client.post("/orders/publishNew", {})
+    client.post("/orders/publishNew", {})
+    client.get("/capabilities")
+    keys = [request.get_header("Idempotency-key") for request in requests]
+    assert keys[0] and keys[1] and keys[0] != keys[1]
+    assert keys[2] is None
+
+
+def test_transient_gateway_error_retries_only_read_requests(monkeypatch):
+    import sys
+    from unittest.mock import Mock
+    from evaluation.core.order_execution import legacy_client
+
+    client, _ = legacy_client("https://localhost:7443/backend", False, 30)
+    benchmark = sys.modules["evaluation_legacy_benchmark"]
+    monkeypatch.setattr(benchmark.time, "sleep", lambda _: None)
+    request = Mock(side_effect=[benchmark.ApiError(502, "temporary disconnect"), {"status": "VALIDATED"}])
+    monkeypatch.setattr(client, "request", request)
+    assert client.get("/orders/order")["status"] == "VALIDATED"
+    assert request.call_count == 2
+    request.reset_mock(side_effect=True)
+    request.side_effect = benchmark.ApiError(502, "temporary disconnect")
+    with pytest.raises(benchmark.ApiError):
+        client.post("/orders/publishNew", {})
+    assert request.call_count == 1
+    import urllib.error
+    request.reset_mock(side_effect=True)
+    forbidden = benchmark.ApiError(403, "forbidden")
+    forbidden.__cause__ = urllib.error.HTTPError("https://localhost", 403, "forbidden", {}, None)
+    request.side_effect = forbidden
+    with pytest.raises(benchmark.ApiError):
+        client.get("/orders/order/events")
+    assert request.call_count == 1
 
 
 def test_existing_output_is_rejected_before_any_llm_call(tmp_path, monkeypatch):

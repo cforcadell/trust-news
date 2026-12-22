@@ -122,6 +122,8 @@ class EvidenceSearchResponseV2(BaseModel):
     cache_key: str
     evidence_bundle_hash: str | None = None
     evidence_bundle_hash_v2: str | None = None
+    evaluation_capture: dict | None = None
+    execution_metrics: dict | None = None
     provider_trace: dict | None = None
     evaluation_trace: dict | None = None
     retrieval_summary: EvidenceRetrievalSummary | None = None

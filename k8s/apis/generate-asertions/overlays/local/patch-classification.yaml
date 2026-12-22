@@ -1,0 +1,29 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: generate-asertions-config
+  namespace: apis
+data:
+  AI_PROVIDER: "openrouter"
+  OPENROUTER_MODEL: "openai/gpt-oss-120b"
+  OPENROUTER_MODEL_OPTIONS: '{"openai/gpt-oss-120b":{"provider":"cerebras/fp16","reasoning_effort":"low"}}'
+  PROMPT_EXTENSION: |-
+    CRITERIOS DE CLASIFICACIÓN SEMÁNTICA
+    - Clasifica cada aserción de forma independiente, a partir de su proposición verificable y del contexto necesario para interpretar su sentido. La institución que publica un dato, el país citado y la fuente de evidencia tienen una función contextual.
+    - Decide primero el topic_code más específico aplicable al hecho. Después elige categoryId entre las categorías permitidas para ese topic_code, según la naturaleza del hecho central. Revisa mentalmente la coherencia de ambas etiquetas antes de escribir el JSON. Las etiquetas del ejemplo de formato son ilustrativas.
+    - Para distinguir temas cercanos, considera qué hecho debe comprobarse: DEMOGRAPHY describe el tamaño, composición y evolución de las poblaciones; ECONOMY_MACRO, indicadores agregados de actividad o precios; EMPLOYMENT, el mercado laboral y las condiciones de trabajo; POLITICS_GOVERNMENT, decisiones y actuaciones institucionales. EDUCATION abarca los sistemas y resultados educativos; CULTURE, patrimonio y manifestaciones culturales. ENERGY se ocupa de producción, distribución y consumo de energía; ENVIRONMENT, de ecosistemas, contaminación y recursos naturales; CLIMATE, de condiciones y cambios climáticos.
+    - Selecciona la categoría principal atendiendo al mismo hecho: ECONOMÍA para magnitudes y actividad económica; POLÍTICA para decisiones de gobierno o ejercicio del poder público; SOCIAL para población, bienestar y acceso a servicios; TECNOLOGÍA para características y funcionamiento técnico; SALUD para efectos y prácticas sanitarias; CIENCIA para resultados de investigación; MEDIO AMBIENTE para efectos ecológicos o uso sostenible de recursos; CULTURA para patrimonio y actividades culturales; DEPORTES y ENTRETENIMIENTO para hechos de sus respectivos ámbitos. Conserva las alternativas permitidas por la taxonomía cuando la dimensión central del hecho lo justifique.
+    - Antes de cerrar cada aserción, comprueba que la etiqueta describe su contenido concreto, que la categoría es compatible con el tema y que el texto, las entidades, las cifras, la evidencia y las consultas siguen apoyados por la noticia.
+
+    EJEMPLOS DE ELECCIÓN ENTRE TEMAS Y CATEGORÍAS
+    Aplica estas distinciones a cualquier noticia. Cada ejemplo ilustra una sola proposición y emplea las etiquetas canónicas.
+    - «Aumentó la proporción de hogares unipersonales» → DEMOGRAPHY, categoryId 10 (estructura social de la población).
+    - «El producto interior bruto creció durante el trimestre» → ECONOMY_MACRO, categoryId 1 (actividad económica agregada).
+    - «Las horas semanales trabajadas por empleado disminuyeron» → EMPLOYMENT, categoryId 1 (condiciones del trabajo).
+    - «El consejo de ministros aprobó la reorganización de sus departamentos» → POLITICS_GOVERNMENT, categoryId 3 (decisión institucional).
+    - «La proporción de alumnos que finalizan la enseñanza primaria aumentó» → EDUCATION, categoryId 10 (resultado educativo de la población).
+    - «La restauración del teatro histórico quedó terminada» → CULTURE, categoryId 8 (patrimonio cultural).
+    - «El consumo energético de la industria creció durante el trimestre» → ENERGY, categoryId 1 (magnitud de actividad económica).
+    - «Disminuyó la concentración de microplásticos en la costa» → ENVIRONMENT, categoryId 9 (estado del entorno natural).
+    - «La capacidad del nuevo procesador de señales aumentó» → TECHNOLOGY, categoryId 4 (característica técnica).
+    Los ejemplos orientan la decisión semántica. Conserva el contrato JSON, el resto de instrucciones y las etiquetas permitidas para cada tema.

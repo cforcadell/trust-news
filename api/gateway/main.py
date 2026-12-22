@@ -87,7 +87,10 @@ ORDER_VALIDATION_DEADLINE_HEADER = "X-Order-Validation-Deadline-Minutes"
 
 @app.get("/capabilities", tags=["Capabilities"])
 async def capabilities():
-    return {"blockchain_enabled": BLOCKCHAIN_ENABLED}
+    return {"blockchain_enabled": BLOCKCHAIN_ENABLED, "evaluation": {
+        "schema_version": "evaluation-context-v1", "default_level": "OFF",
+        "levels": ["OFF", "SUMMARY", "FULL"], "requires_authorization": True,
+        "full_requires_storage": True, "limits_profile": "evaluation-limits-v1"}}
 
 
 def require_blockchain_enabled() -> None:
@@ -372,7 +375,10 @@ async def list_openrouter_models(request: Request, auth_payload: dict = Depends(
 
 @admin_llm_router.api_route("/components/{component}", methods=["GET", "PUT"])
 async def llm_component(component: str, request: Request, auth_payload: dict = Depends(require_admin_user)):
-    return await proxy_admin_request(request, admin_target(f"components/{quote(component, safe='')}"), auth_payload)
+    # Reuse the administrative component route for the consensus configuration.
+    target = (f"{ADMIN_URL.rstrip('/')}/config/validator-type-weights" if component == "consensus"
+              else admin_target(f"components/{quote(component, safe='')}"))
+    return await proxy_admin_request(request, target, auth_payload)
 
 
 @admin_llm_router.get("/validators")
@@ -560,6 +566,8 @@ async def proxy_get_order(order_id: str, request: Request, auth_payload: dict = 
     admin = str(is_read_all_user(auth_payload)).lower()
     
     target_url = f"{NEWS_HANDLER_URL}/orders/{order_id}?client_id={client_id}&admin={admin}"
+    if request.query_params.get("include_evaluation") == "true":
+        target_url += "&include_evaluation=true"
     return await proxy_request(request, target_url)
 
 @router.get("/orders/checkOrderConsistency/{order_id}", tags=["Orders"])

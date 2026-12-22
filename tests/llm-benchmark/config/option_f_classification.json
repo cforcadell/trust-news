@@ -1,0 +1,39 @@
+{
+  "reference": "F01-A",
+  "models": [
+    {
+      "id": "F01-A",
+      "model": "openai/gpt-oss-120b",
+      "provider": "cerebras/fp16",
+      "reasoning_effort": "low"
+    },
+    {
+      "id": "F01-B",
+      "model": "openai/gpt-oss-120b",
+      "provider": "cerebras/fp16",
+      "reasoning_effort": "low",
+      "prompt_file": "prompts/classification-v1.txt"
+    },
+    {
+      "id": "F01-C",
+      "model": "openai/gpt-oss-120b",
+      "provider": "cerebras/fp16",
+      "reasoning_effort": "low",
+      "prompt_file": ["prompts/classification-v1.txt", "prompts/classification-examples-v1.txt"]
+    },
+    {
+      "id": "F01-D",
+      "model": "openai/gpt-oss-120b",
+      "provider": "cerebras/fp16",
+      "reasoning_effort": "medium",
+      "prompt_file": ["prompts/classification-v1.txt", "prompts/classification-examples-v1.txt"]
+    }
+  ],
+  "corpus": ["option_f_cases.json", "option_f_classification_cases.json"],
+  "acceptance": {
+    "min_latency_improvement_pct": null,
+    "max_mean_seconds": 5,
+    "min_category_accuracy": 0.7674,
+    "min_topic_code_accuracy": 0.864
+  }
+}

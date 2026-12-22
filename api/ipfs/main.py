@@ -4,11 +4,11 @@ import asyncio
 import logging
 import uuid
 import httpx
-import time
 from typing import Optional
 
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException
-from aiokafka import AIOKafkaConsumer, AIOKafkaProducer
+from common.utils.kafka_delivery import supervise_consumer, ProcessingKafkaConsumer as AIOKafkaConsumer, publish_terminal_error
+from common.utils.kafka_delivery import BoundedKafkaProducer as AIOKafkaProducer, consumer_size_kwargs, consume_at_least_once
 from dotenv import load_dotenv
 from pydantic import ValidationError
 
@@ -35,8 +35,6 @@ logger = logging.getLogger("ipfs-agent")
 KAFKA_BOOTSTRAP = os.getenv("KAFKA_BOOTSTRAP", DEFAULT_KAFKA_BOOTSTRAP)
 REQUEST_TOPIC = os.getenv("KAFKA_REQUEST_TOPIC", DEFAULT_TOPIC_REQUESTS_IPFS)
 RESPONSE_TOPIC = os.getenv("KAFKA_RESPONSE_TOPIC", DEFAULT_TOPIC_RESPONSES)
-MAX_RETRIES = 10
-RETRY_DELAY = 3
 
 IPFS_API_ADD = os.getenv("IPFS_API_ADD", "http://127.0.0.1:5001/api/v0/add")
 IPFS_API_CAT = os.getenv("IPFS_API_CAT", "http://127.0.0.1:5001/api/v0/cat")
@@ -130,30 +128,19 @@ async def consume_and_process():
         bootstrap_servers=KAFKA_BOOTSTRAP,
         group_id="ipfs-agent-group",
         auto_offset_reset="earliest",
+        **consumer_size_kwargs(),
         **kafka_security_kwargs(),
     )
     producer = AIOKafkaProducer(bootstrap_servers=KAFKA_BOOTSTRAP, **kafka_security_kwargs())
 
-    # Reintentos de conexión
-    for attempt in range(1, MAX_RETRIES + 1):
-        try:
-            await consumer.start()
-            await producer.start()
-            logger.info("✅ Conectado a Kafka correctamente")
-            break
-        except Exception as e:
-            logger.warning(f"⚠️ Kafka no disponible (intento {attempt}/{MAX_RETRIES}): {e}")
-            if attempt == MAX_RETRIES:
-                logger.error("No se pudo conectar a Kafka después de múltiples intentos")
-                raise
-            await asyncio.sleep(RETRY_DELAY)
-
     try:
-        async for msg in consumer:
+        await consumer.start()
+        await producer.start()
+        async def process(value):
             order_id = str(uuid.uuid4())
             try:
                 # 1. Parsear y validar el mensaje con Pydantic
-                message_json = json.loads(msg.value.decode())
+                message_json = json.loads(value.decode())
                 
                 # Usamos el modelo común para la validación
                 request_model = UploadIpfsRequest(**message_json)
@@ -163,7 +150,7 @@ async def consume_and_process():
                 
                 if action != "upload_ipfs":
                     logger.warning(f"[{order_id}] Ignorando mensaje con action inesperada: {action}")
-                    continue
+                    return
 
                 # 2. Serializar documento. Los documentos protocolarios v2 se suben
                 # sin inyectar metadata operativa ni order_id.
@@ -176,7 +163,7 @@ async def consume_and_process():
                 else:
                     current_metadata = Metadata(
                         generated_by="ipfs-agent",
-                        timestamp=time.time()
+                        timestamp=message_json.get("payload", {}).get("document", {}).get("metadata", {}).get("timestamp") or 0
                     )
                     doc.metadata = current_metadata
                     document_bytes = doc.model_dump_json(exclude_none=True, by_alias=True).encode("utf-8")
@@ -186,6 +173,7 @@ async def consume_and_process():
 
                 # 4. Publicar CID en Kafka usando el modelo de respuesta
                 response_model = IpfsUploadedResponse(
+                    evaluation=request_model.evaluation,
                     action="ipfs_uploaded",
                     order_id=order_id,
                     payload={"cid": cid}
@@ -199,8 +187,13 @@ async def consume_and_process():
 
             except ValidationError as ve:
                 logger.error(f"[{order_id}] Error de validación Pydantic del payload: {ve}")
+                raise
             except Exception as e:
                 logger.exception(f"Error procesando mensaje Kafka: {e}")
+                raise
+
+        await consume_at_least_once(consumer, process, name="ipfs",
+            on_terminal=lambda value, error: publish_terminal_error(producer, value, error))
 
     finally:
         await consumer.stop()
@@ -212,5 +205,13 @@ async def consume_and_process():
 # -----------------------------
 @app.on_event("startup")
 async def startup_event():
-    asyncio.create_task(consume_and_process())
+    app.state.kafka_consumer_task = asyncio.create_task(supervise_consumer(consume_and_process))
     logger.info("🚀 IPFS agent startup complete")
+
+
+@app.on_event("shutdown")
+async def shutdown_event():
+    task = getattr(app.state, "kafka_consumer_task", None)
+    if task:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)

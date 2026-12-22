@@ -124,3 +124,42 @@ def test_real_signature_issuer_audience_and_client():
         assert exc.value.status_code == 401
 
     asyncio.run(checks())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first_status,second_status,expected_tokens", [(401, 200, 2), (401, 401, 2), (403, 200, 1)])
+async def test_order_eligibility_refreshes_only_rejected_service_token(monkeypatch, first_status, second_status, expected_tokens):
+    from common.utils.order_lifecycle import order_execution_allowed
+    from common.utils.kafka_delivery import retryable_handler_error, handler_http_status
+
+    tokens = []
+    calls = []
+
+    def respond(request):
+        if request.method == "POST":
+            token = f"token-{len(tokens) + 1}"
+            tokens.append(token)
+            return httpx.Response(200, json={"access_token": token, "expires_in": 300})
+        calls.append(request.headers["Authorization"])
+        status = first_status if len(calls) == 1 else second_status
+        return httpx.Response(status, json={"allowed": status == 200})
+
+    original_client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: original_client(
+        transport=httpx.MockTransport(respond), **kwargs))
+    monkeypatch.setenv("S03_ENABLED", "true")
+    monkeypatch.setattr(engine, "_outbound_client", engine.ServiceTokenClient(
+        token_url="https://issuer.example/token", client_id="validator", client_secret="test-secret"))
+
+    if first_status == 401 and second_status == 200:
+        assert await order_execution_allowed("order", assertion_id="1", validator_id="validator")
+        assert calls == ["Bearer token-1", "Bearer token-2"]
+        # Concurrent stale callers reuse the replacement rather than refreshing it again.
+        assert (await engine.internal_headers("assermetry-news-handler",
+                                              rejected_authorization="Bearer token-1"))["Authorization"] == "Bearer token-2"
+    else:
+        with pytest.raises(httpx.HTTPStatusError) as error:
+            await order_execution_allowed("order", assertion_id="1", validator_id="validator")
+        assert handler_http_status(error.value) == (second_status if first_status == 401 else first_status)
+        assert not retryable_handler_error(error.value)
+    assert len(tokens) == expected_tokens

@@ -788,3 +788,7 @@ Active PVC destructive restorations are prohibited. Según el [backlog vigente](
 Las puertas y pendientes vigentes están en [version.md](../version.md); la
 secuencia operativa y la evidencia más reciente, en [working.md](../../working.md).
 Los criterios de versiones futuras se mantienen en [next_releases.md](../next_releases.md).
+
+### Mensajería Kafka v0.0.14
+
+La conciliación S03 descrita en este documento debe incorporar las audiencias de Generate Assertions y Validator hacia News Handler antes de desplegar el candidato. Los consumidores consultan un booleano de elegibilidad con la identidad de servicio. Los PVC de entrega de mensajes se han retirado de los manifiestos; la recuperación utiliza los offsets de Kafka.

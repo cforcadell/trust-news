@@ -14,7 +14,9 @@ from urllib.parse import urlparse
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request, Depends
 from common.security.engine import configure_route_guard, require_internal_route
-from common.utils.evaluation_context import evaluation_context
+from common.utils.evaluation_context import evaluation_context, request_evaluation_policy, evaluation_order_scope
+from common.models.evaluation import EvaluationLevel
+from common.utils.evaluation_projection import project_evaluation
 from motor.motor_asyncio import AsyncIOMotorClient
 from common.models.async_models import EvidenceSearchStrategy
 from common.models.evidence_models import EvidenceSearchRequestV2, EvidenceSearchResponseV2
@@ -1402,6 +1404,8 @@ async def clear_cache():
 async def search_evidence(req: EvidenceSearchRequestV2, request: Request = None):
     """Search for evidence supporting a validated assertion payload."""
     cold, run_id = evaluation_context(request)
+    capture_policy = request_evaluation_policy(request)
+    capture_order_id = evaluation_order_scope(request, capture_policy)
     if run_id:
         logger.info({"event": "evaluation.retrieval", "run_id": run_id, "assertion_id": str(req.assertion.assertion_id), "cold": cold})
     # Validate the minimum assertion text required to build any useful query.
@@ -1456,7 +1460,8 @@ async def search_evidence(req: EvidenceSearchRequestV2, request: Request = None)
                                                 "query_execution": [],
                                                 "chunk_detail": "NOT_RECORDED_ON_CACHE_HIT"}
             logger.info(f"[evidence-search] cache_hit=true assertion_id={assertion.get('assertion_id')} cache_key={cache_key}")
-            return response
+            return project_evaluation(response, capture_policy, stage="retrieval", order_id=capture_order_id,
+                                      validation_id=str(req.assertion.assertion_id))
 
     # Attach caller-selected LOCAL domains as metadata; no discovery or route memory lives here.
     if use_local_routing:
@@ -1629,7 +1634,9 @@ async def search_evidence(req: EvidenceSearchRequestV2, request: Request = None)
             detail={
                 "code": "EVIDENCE_PROVIDER_FAILED", "message": "All evidence provider requests failed",
                 "provider": provider_name, "errors": provider_errors, "search_policy": effective_search_policy,
-                "provider_trace": failed_provider_trace,
+                "evaluation_capture": project_evaluation({"provider_trace": failed_provider_trace}, capture_policy,
+                    stage="retrieval", order_id=capture_order_id,
+                    validation_id=str(req.assertion.assertion_id))["evaluation_capture"],
             },
         )
 
@@ -1657,7 +1664,7 @@ async def search_evidence(req: EvidenceSearchRequestV2, request: Request = None)
         domain_resolution,
         max_results=effective_search_policy["max_results"],
         origin_document=origin_document,
-        capture_chunks=bool(run_id),
+        capture_chunks=capture_policy.level == EvaluationLevel.FULL,
         extract_budget=extract_budget,
     )
     await persist_unusable_url_outcomes(evidences)
@@ -1704,7 +1711,7 @@ async def search_evidence(req: EvidenceSearchRequestV2, request: Request = None)
             refill_resolution,
             max_results=1,
             origin_document=origin_document,
-            capture_chunks=bool(run_id),
+            capture_chunks=capture_policy.level == EvaluationLevel.FULL,
             rank_offset=len(evidences),
             extract_budget=extract_budget,
         )
@@ -1880,7 +1887,7 @@ async def search_evidence(req: EvidenceSearchRequestV2, request: Request = None)
                 fallback_resolution,
                 max_results=effective_search_policy["max_results"] - len(evidences),
                 origin_document=origin_document,
-                capture_chunks=bool(run_id),
+                capture_chunks=capture_policy.level == EvaluationLevel.FULL,
                 rank_offset=len(evidences),
                 extract_budget=extract_budget,
             )
@@ -1974,7 +1981,7 @@ async def search_evidence(req: EvidenceSearchRequestV2, request: Request = None)
             tier_evidences = await build_evidences_with_optional_contexts(
                 assertion, scheduled_tier, domain_resolution,
                 max_results=candidate_budget,
-                origin_document=origin_document, capture_chunks=bool(run_id),
+                origin_document=origin_document, capture_chunks=capture_policy.level == EvaluationLevel.FULL,
                 rank_offset=len(evidences),
                 extract_budget=extract_budget,
             )
@@ -2001,7 +2008,9 @@ async def search_evidence(req: EvidenceSearchRequestV2, request: Request = None)
         raise HTTPException(status_code=502, detail={
             "code": "EVIDENCE_PROVIDER_FAILED", "message": "All evidence provider requests failed",
             "provider": provider_name, "errors": provider_errors,
-            "search_policy": effective_search_policy, "provider_trace": failed_provider_trace,
+            "search_policy": effective_search_policy, "evaluation_capture": project_evaluation({"provider_trace": failed_provider_trace}, capture_policy,
+                    stage="retrieval", order_id=capture_order_id,
+                    validation_id=str(req.assertion.assertion_id))["evaluation_capture"],
         })
 
     attach_provider_lineage(evidences, trace_requests)
@@ -2048,11 +2057,7 @@ async def search_evidence(req: EvidenceSearchRequestV2, request: Request = None)
     }
 
     # Evaluation-only chunk text must never be stored in the shared response cache.
-    cache_response = response
-    if run_id:
-        cache_response = deepcopy(response)
-        for source in cache_response["evidences"]:
-            source.pop("evaluation_chunks", None)
+    cache_response = project_evaluation(response, stage="retrieval")
 
     # Store the response with TTL metadata so identical future requests can reuse it.
     if cache_collection is not None:
@@ -2098,8 +2103,9 @@ async def search_evidence(req: EvidenceSearchRequestV2, request: Request = None)
                                                    "window_after": EVIDENCE_CONTEXT_WINDOW_AFTER,
                                                    "chunk_size_chars": EVIDENCE_CHUNK_SIZE_CHARS,
                                                    "chunk_overlap_chars": EVIDENCE_CHUNK_OVERLAP_CHARS}}
-    # Return the fresh response to the validator service.
-    return response
+    # Projection never changes the contexts used by grounding or the cache key.
+    return project_evaluation(response, capture_policy, stage="retrieval", order_id=capture_order_id,
+                              validation_id=str(req.assertion.assertion_id))
 
 
 if os.getenv("S03_ENABLED", "false").lower() == "true":

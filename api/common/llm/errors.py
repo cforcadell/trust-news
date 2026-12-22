@@ -3,7 +3,7 @@ class LLMError(RuntimeError):
 
 
 class LLMConfigurationError(LLMError):
-    pass
+    retryable = False
 
 
 class LLMProviderError(LLMError):

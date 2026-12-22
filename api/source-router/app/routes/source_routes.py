@@ -1,6 +1,9 @@
 from typing import Annotated
+import asyncio
 import logging
-from common.utils.evaluation_context import evaluation_context
+import os
+from common.utils.evaluation_context import evaluation_context, request_evaluation_policy, evaluation_order_scope
+from common.utils.evaluation_projection import project_evaluation
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from common.security.engine import require_internal_route
@@ -8,7 +11,7 @@ from common.security.engine import require_internal_route
 from ..models import ResolveRouteRequest, ResolveRouteResponse, StoredRouteResponse
 from ..repository import utc_now
 from ..query_builder import build_discovery_queries
-from ..signatures import build_route_signature
+from ..signatures import build_route_signature, route_key
 
 router = APIRouter(prefix="/routes", tags=["source-routes"])
 
@@ -22,10 +25,19 @@ def service(request: Request):
 async def resolve_route(payload: ResolveRouteRequest, source_router=Depends(service), request: Request = None):
     cold, run_id = evaluation_context(request)
     trace = {} if run_id else None
-    if run_id:
-        response = await source_router.resolve(payload, force_refresh=cold, evaluation_trace=trace)
-    else:
-        response = await source_router.resolve(payload, force_refresh=True) if cold else await source_router.resolve(payload)
+    budget = max(1.0, float(os.getenv("SOURCE_ROUTER_REQUEST_BUDGET_SECONDS", "120")))
+    deadline = None
+    try:
+        async with asyncio.timeout(budget) as deadline:
+            if run_id:
+                response = await source_router.resolve(payload, force_refresh=cold, evaluation_trace=trace)
+            else:
+                response = await source_router.resolve(payload, force_refresh=cold)
+    except TimeoutError as exc:
+        if deadline is None or not deadline.expired():
+            raise
+        logging.getLogger(__name__).warning("Source Router request budget exhausted route_key=%s", route_key(build_route_signature(payload)))
+        raise HTTPException(status_code=504, detail={"code": "SOURCE_ROUTER_TIMEOUT", "message": "Source Router request budget exhausted"}) from exc
     if run_id:
         planned = build_discovery_queries(build_route_signature(payload), payload)
         executed = {item["query"]: item for item in trace.get("query_execution", [])}
@@ -55,7 +67,8 @@ async def resolve_route(payload: ResolveRouteRequest, source_router=Depends(serv
         }
         logging.getLogger(__name__).info({"event": "evaluation.route", "run_id": run_id,
                                          "route_key": response.route_key, "route_state": response.route_state, "cold": cold})
-    return response
+    return ResolveRouteResponse(**project_evaluation(response.model_dump(mode="json", exclude_none=True),
+        request_evaluation_policy(request), stage="router", order_id=evaluation_order_scope(request, request_evaluation_policy(request)), validation_id=response.route_key))
 
 
 def stored_response(route) -> StoredRouteResponse:

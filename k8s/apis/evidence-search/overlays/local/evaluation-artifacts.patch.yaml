@@ -1,0 +1,28 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: evidence-search
+  namespace: apis
+spec:
+  template:
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: trust-news-worker
+      securityContext:
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+      volumes:
+        - name: evaluation-artifacts
+          persistentVolumeClaim:
+            claimName: evaluation-artifacts
+      containers:
+        - name: s03-tls-proxy
+          image: gateway:fc02a2f3a9fd7fb1d67ec2acb8b21eb1999dbb9aeb7906b56a35f7105dd1f983
+        - name: evidence-search
+          image: evidence-search:df3937161e4444aaca394c0ddff4061a7503b7bc0817d8eeee6821b48b9c512e
+          env:
+            - name: EVALUATION_ARTIFACT_ROOT
+              value: /var/lib/trustnews/evaluation
+          volumeMounts:
+            - name: evaluation-artifacts
+              mountPath: /var/lib/trustnews/evaluation

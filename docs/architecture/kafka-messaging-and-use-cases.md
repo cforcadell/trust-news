@@ -38,6 +38,20 @@ Names can be set by environment, but the usual values are:
 
 Note: in code there are historical faults trustnews.validation.requests and trustnews.validation.responses, but the current ConfigMaps point the flow light to fake_news_requests_light_validation and fake_news_responses.
 
+## Entrega at-least-once y reintentos
+
+Generate Assertions, News Handler, Validator, IPFS, News Chain y Admin comparten el motor `consume_at_least_once()` de `api/common/utils/kafka_delivery.py`. Kafka conserva los mensajes y offsets del grupo. Cada productor usa idempotencia nativa, proyección y un presupuesto de aplicación de 3,5 MiB. Una publicación sólo se considera confirmada tras recibir el ACK del broker.
+
+Los consumidores deshabilitan auto-commit. La ventana de ejecución repone plazas conforme llegan registros y finalizan tareas, hasta la concurrencia configurada (cinco tareas para LIGHT). Se limita la ventana de registros sin confirmar a seis veces esa concurrencia (30 registros por worker LIGHT). Cada partición confirma el offset siguiente al último mensaje procesado de su prefijo consecutivo. Si existe un fallo anterior, los mensajes posteriores de esa partición pueden repetirse. Los rebalanceos cancelan las tareas de la generación revocada y delegan su recuperación al grupo Kafka.
+
+El evento `kafka_record_timing` correlaciona orden, aserción, validador, topic, partición y offset. Registra la espera desde el timestamp Kafka, el procesamiento incluyendo los reintentos, el tiempo de publicación hasta ACK y el tiempo total de ejecución.
+
+`KAFKA_MAX_RETRIES=3` proporciona tres reintentos adicionales al intento inicial, con esperas exponenciales de 2, 4 y 8 segundos y techo de 30 segundos. Los errores permanentes no consumen reintentos adicionales. Cuando existe correlación funcional, el motor puede publicar un error terminal compacto; confirma el offset sólo tras su ACK. Si la resolución terminal falla, conserva el offset pendiente y vuelve a intentar después de la espera. El contador de intentos se mantiene en memoria.
+
+La entrega at-least-once permite repetir inferencias y búsquedas, incluso tras haber publicado una respuesta antes de confirmar el offset. News Handler usa las asignaciones, transiciones y resultados de MongoDB para conservar el estado de la orden y evitar reabrir una finalizada. Los consumidores de generación y validación consultan la elegibilidad de la operación antes de empezar el trabajo. La consulta interna devuelve un booleano y usa las identidades de servicio S03 existentes. Una orden puede finalizar entre la consulta y una operación ya iniciada. El consumo de cuotas se identifica por operación funcional. En blockchain se consulta el estado de la cadena y las transacciones pendientes antes de volver a enviar; se requiere aceptación real de estos escenarios. Una publicación HTTP sin ACK devuelve error y usa el estado y las cuotas de la orden para resolver el fallo.
+
+Los volúmenes privados de entrega se eliminan de los manifiestos base. Kafka es la fuente de recuperación de mensajes; el almacenamiento de evaluación y los demás PVC se mantienen. La pérdida de resultados intermedios implica posible repetición de operaciones recuperables. No se afirma una garantía exactly-once.
+
 ## Acciones Kafka normalizadas
 
 ### generate_assertions

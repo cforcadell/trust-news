@@ -6,6 +6,7 @@ resources:
 patches:
   - path: ../../../../s03/runtime/patches/apis-source-router-deployment.json
   - path: ../../../../s03/runtime/patches/apis-source-router-service.json
+  - path: evaluation-artifacts.patch.yaml
 secretGenerator:
   - name: source-router-enc
     namespace: apis

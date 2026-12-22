@@ -1,3 +1,4 @@
+import json
 import os
 import re
 from copy import deepcopy
@@ -54,6 +55,29 @@ class OpenAICompatibleProvider(LLMProvider):
             raise LLMConfigurationError(f"{self.name} is not configured")
         return api_url, api_key
 
+    def _apply_model_options(self, payload: dict, model: str) -> None:
+        """Apply optional deployment routing settings only to the selected model."""
+        raw = os.getenv("OPENROUTER_MODEL_OPTIONS")
+        if self.name != "openrouter" or not raw:
+            return
+        try:
+            options = json.loads(raw)
+            if not isinstance(options, dict):
+                raise ValueError("Invalid model options")
+            selected = options.get(model, {})
+            if not isinstance(selected, dict) or selected.keys() - {"provider", "reasoning_effort"}:
+                raise ValueError("Invalid model options")
+            for value in selected.values():
+                if value is not None and (not isinstance(value, str) or not value.strip()):
+                    raise ValueError("Invalid model option value")
+        except (ValueError, TypeError) as exc:
+            raise LLMConfigurationError("Invalid OPENROUTER_MODEL_OPTIONS") from exc
+        if selected.get("provider"):
+            payload.setdefault("provider", {}).update(only=[selected["provider"].strip()], allow_fallbacks=False, require_parameters=True)
+        if selected.get("reasoning_effort"):
+            payload["reasoning"] = {"effort": selected["reasoning_effort"].strip()}
+            payload.setdefault("provider", {})["require_parameters"] = True
+
     def _payload(self, request: LLMRequest) -> dict:
         payload = {"model": request.model, "messages": [{"role": "user", "content": request.prompt}]}
         # OpenRouter's require_parameters applies to every request parameter.
@@ -78,6 +102,7 @@ class OpenAICompatibleProvider(LLMProvider):
             payload["provider"] = {"require_parameters": True}
         elif request.response_schema or (request.json_mode and self.name == "mistral"):
             payload["response_format"] = {"type": "json_object"}
+        self._apply_model_options(payload, request.model)
         return payload
 
     def _parse(self, body: dict, request: LLMRequest) -> LLMResponse:

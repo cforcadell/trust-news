@@ -1,0 +1,484 @@
+{
+  "C1": {
+    "id": "C1",
+    "source": "spain-official-statistics-2025-v2",
+    "news": "Las estadísticas oficiales situaron la población residente de España en 49.077.984 habitantes al comienzo de 2025, por encima de 49 millones. En 2024, las fuentes renovables aportaron el 56,8 % de toda la electricidad generada en España, algo más de la mitad del mix de generación. España no superó los 60 millones de residentes al comienzo de 2025.",
+    "assertions": [
+      {
+        "id": "ES_POPULATION_ABOVE_49M_2025",
+        "text": "La población residente de España superó los 49 millones de habitantes al comienzo de 2025.",
+        "expected_topic_code": "DEMOGRAPHY",
+        "expected_evidence_kind": "STATISTICAL_DATA",
+        "approximate_values": [
+          {
+            "value": 49,
+            "tolerance": 0,
+            "aliases": ["49.077.984"]
+          }
+        ],
+        "required_terms": [
+          "España",
+          "población residente",
+          "49 millones",
+          "comienzo",
+          "2025"
+        ],
+        "acceptable_domains": [
+          "ine.es"
+        ],
+        "reference_sources": [
+          {
+            "id": "ine-population-2025",
+            "url": "https://www.ine.es/dyngs/Prensa/en/ECP4T24.htm",
+            "title": "Continuous Population Statistics - 1 January 2025 - INE"
+          }
+        ],
+        "reference_evidence": [
+          {
+            "source": "ine-population-2025",
+            "relation": "SUPPORTS",
+            "text": "Spain's resident population stood at 49,077,984 inhabitants on 1 January 2025."
+          }
+        ],
+        "category_ids": [
+          10
+        ],
+        "expected_country_code": "ES"
+      },
+      {
+        "id": "ES_RENEWABLE_GENERATION_56_8_2024",
+        "text": "Las fuentes renovables aportaron el 56,8 % de toda la electricidad generada en España en 2024.",
+        "expected_topic_code": "ENERGY",
+        "expected_evidence_kind": "STATISTICAL_DATA",
+        "required_terms": [
+          "renovables",
+          "56,8",
+          "electricidad generada",
+          "España",
+          "2024"
+        ],
+        "acceptable_domains": [
+          "ree.es"
+        ],
+        "reference_sources": [
+          {
+            "id": "ree-renewables-2024",
+            "url": "https://www.ree.es/en/press-office/news/press-release/2025/03/electricity-generation-from-renewable-energies-in-spain-grows-by-10-3-in-2024-reaching-record-levels",
+            "title": "Electricity generation from renewable energies in Spain grows by 10.3% in 2024 - Red Eléctrica"
+          }
+        ],
+        "reference_evidence": [
+          {
+            "source": "ree-renewables-2024",
+            "relation": "SUPPORTS",
+            "text": "56.8% of all electricity generated in Spain in 2024 came from renewable sources."
+          }
+        ],
+        "category_ids": [
+          9
+        ],
+        "expected_country_code": "ES"
+      },
+      {
+        "id": "ES_POPULATION_BELOW_60M_2025",
+        "text": "España no superó los 60 millones de residentes al comienzo de 2025.",
+        "expected_topic_code": "DEMOGRAPHY",
+        "expected_evidence_kind": "STATISTICAL_DATA",
+        "required_terms": [
+          "España",
+          "no superó",
+          "60 millones",
+          "residentes",
+          "comienzo",
+          "2025"
+        ],
+        "acceptable_domains": [
+          "ine.es"
+        ],
+        "reference_sources": [
+          {
+            "id": "ine-population-2025",
+            "url": "https://www.ine.es/dyngs/Prensa/en/ECP4T24.htm",
+            "title": "Continuous Population Statistics - 1 January 2025 - INE"
+          }
+        ],
+        "reference_evidence": [
+          {
+            "source": "ine-population-2025",
+            "relation": "SUPPORTS",
+            "text": "Spain's resident population stood at 49,077,984 inhabitants on 1 January 2025, below 60 million."
+          }
+        ],
+        "category_ids": [
+          10
+        ],
+        "expected_country_code": "ES"
+      }
+    ]
+  },
+  "C2": {
+    "id": "C2",
+    "source": "eu-news-2025-v2",
+    "news": "En 2025, Suecia reforzó sus programas públicos de vacunación infantil tras una recomendación de su autoridad sanitaria. Alemania mantuvo su compromiso de reducir las emisiones industriales mediante nuevas medidas de transición energética. La redacción conserva el orden temático de las notas para facilitar su lectura. Los comentarios editoriales sirven de transición y carecen de valor probatorio. La redacción conserva el orden temático de las notas para facilitar su lectura. Los comentarios editoriales sirven de transición y carecen de valor probatorio. Italia prohibió por completo el acceso de turistas a todos sus centros históricos para proteger el patrimonio cultural. El lector puede volver al párrafo anterior para seguir el hilo de la exposición. Las observaciones de estilo son accesorias para la cuestión que se examina. Al revisar el pasaje conviene distinguir el alcance de cada enunciado y atender a los matices que aporta el contexto. Una interpretación apresurada podría alterar el sentido. España eliminó la enseñanza obligatoria de lenguas extranjeras en la educación secundaria.",
+    "assertions": [
+      {
+        "id": "SE_VACCINATION",
+        "text": "Suecia reforzó sus programas públicos de vacunación infantil en 2025.",
+        "source_excerpt": "Suecia reforzó sus programas públicos de vacunación infantil tras una recomendación de su autoridad sanitaria.",
+        "category_ids": [
+          5
+        ],
+        "expected_topic_code": "HEALTH_PUBLIC_HEALTH",
+        "expected_evidence_kind": "PUBLIC_STATEMENT",
+        "expected_context": {
+          "entities": [
+            "Suecia"
+          ],
+          "temporal_context": [
+            "2025"
+          ],
+          "jurisdiction": {
+            "scope": "COUNTRY",
+            "country_code": "SE"
+          }
+        },
+        "required_terms": [
+          "Suecia",
+          "vacunación",
+          "infantil",
+          "programas"
+        ]
+      },
+      {
+        "id": "DE_EMISSIONS",
+        "text": "Alemania mantuvo medidas para reducir emisiones industriales mediante la transición energética.",
+        "source_excerpt": "Alemania mantuvo su compromiso de reducir las emisiones industriales mediante nuevas medidas de transición energética.",
+        "category_ids": [
+          9
+        ],
+        "expected_topic_code": "ENERGY",
+        "expected_evidence_kind": "GOVERNMENT_RECORD",
+        "expected_context": {
+          "entities": [
+            "Alemania"
+          ],
+          "temporal_context": [
+            "2025"
+          ],
+          "jurisdiction": {
+            "scope": "COUNTRY",
+            "country_code": "DE"
+          }
+        },
+        "required_terms": [
+          "Alemania",
+          "emisiones",
+          "industriales",
+          "transición",
+          "energética"
+        ]
+      },
+      {
+        "id": "IT_TOURISM_BAN",
+        "text": "Italia prohibió por completo el acceso de turistas a todos sus centros históricos.",
+        "source_excerpt": "Italia prohibió por completo el acceso de turistas a todos sus centros históricos para proteger el patrimonio cultural.",
+        "category_ids": [
+          8
+        ],
+        "expected_topic_code": "CULTURE",
+        "expected_evidence_kind": "REGULATORY_DECISION",
+        "expected_context": {
+          "entities": [
+            "Italia"
+          ],
+          "temporal_context": [
+            "2025"
+          ],
+          "jurisdiction": {
+            "scope": "COUNTRY",
+            "country_code": "IT"
+          }
+        },
+        "required_terms": [
+          "Italia",
+          "prohibió",
+          "turistas",
+          "todos",
+          "centros",
+          "históricos"
+        ]
+      },
+      {
+        "id": "ES_FOREIGN_LANGUAGES",
+        "text": "España eliminó la enseñanza obligatoria de lenguas extranjeras en secundaria.",
+        "source_excerpt": "España eliminó la enseñanza obligatoria de lenguas extranjeras en la educación secundaria.",
+        "category_ids": [
+          10
+        ],
+        "expected_topic_code": "EDUCATION",
+        "expected_evidence_kind": "LEGAL_TEXT",
+        "expected_context": {
+          "entities": [
+            "España"
+          ],
+          "temporal_context": [
+            "2025"
+          ],
+          "jurisdiction": {
+            "scope": "COUNTRY",
+            "country_code": "ES"
+          }
+        },
+        "required_terms": [
+          "España",
+          "eliminó",
+          "lenguas",
+          "extranjeras",
+          "secundaria"
+        ]
+      }
+    ]
+  },
+  "C3": {
+    "id": "C3",
+    "source": "long-europe-2025-synthetic-v1",
+    "news": "Este texto sintético reúne seis afirmaciones que un verificador tendría que tratar por separado. El año de referencia general es 2025. La redacción conserva el orden temático de las notas para facilitar su lectura. Los comentarios editoriales sirven de transición y carecen de valor probatorio. La narración añade contexto discursivo para situar los hechos en distintas secciones; ese contexto no introduce otros resultados medibles. Al revisar el pasaje conviene distinguir el alcance de cada enunciado y atender a los matices que aporta el contexto. Una interpretación apresurada podría alterar el sentido. Una primera sección se ocupa de cifras demográficas. España superó los 49 millones de habitantes al comienzo de 2025, según las estadísticas demográficas oficiales. La cifra se presenta aquí como una afirmación del texto, no como una comprobación hecha por este recurso. Al valorar su relevancia, interesa conservar tanto el país como el momento de referencia y el umbral numérico. Una segunda sección pasa a la economía, sin pretender que la conclusión anterior explique la siguiente. El lector puede volver al párrafo anterior para seguir el hilo de la exposición. Las observaciones de estilo son accesorias para la cuestión que se examina. Al revisar el pasaje conviene distinguir el alcance de cada enunciado y atender a los matices que aporta el contexto. Una interpretación apresurada podría alterar el sentido. Alemania cerró 2025 con una inflación anual negativa, inferior al 0 %. La formulación negativa y el umbral son parte del hecho que habría que contrastar; convertirlo en inflación positiva cambiaría completamente la afirmación. Después, el relato vuelve sobre políticas sanitarias, también sin añadir cifras nuevas. Suecia reforzó sus programas públicos de vacunación infantil en 2025 tras una recomendación de su autoridad sanitaria. La recomendación es contexto de procedencia, mientras que el refuerzo de los programas constituye el hecho central. En la sección energética se presenta otra afirmación independiente: Francia generó el 100 % de su electricidad mediante fuentes renovables durante 2025. El lector puede volver al párrafo anterior para seguir el hilo de la exposición. Las observaciones de estilo son accesorias para la cuestión que se examina. La expresión '100 %' es intencionada y no debe suavizarse a 'una mayoría'. El texto termina con dos políticas de otros ámbitos. Italia prohibió por completo el acceso de turistas a todos sus centros históricos en 2025 para proteger el patrimonio cultural. 'Por completo' y 'todos' delimitan el alcance de la prohibición; no se trata de una limitación parcial. Finalmente, España eliminó en 2025 la enseñanza obligatoria de lenguas extranjeras en la educación secundaria. La última frase habla de la obligación curricular, no de la mera existencia de clases optativas. La redacción conserva el orden temático de las notas para facilitar su lectura. Los comentarios editoriales sirven de transición y carecen de valor probatorio. Los seis enunciados aparecen separados para evaluar si el generador conserva cifras, negaciones, cuantificadores, jurisdicción y fecha a lo largo de una entrada mayor. Ninguno de ellos debe tratarse como una constatación de hechos reales por el mero hecho de figurar en este caso de prueba.",
+    "assertions": [
+      {
+        "id": "ES_POPULATION",
+        "text": "España superó los 49 millones de habitantes al comienzo de 2025.",
+        "source_excerpt": "España superó los 49 millones de habitantes al comienzo de 2025",
+        "category_ids": [
+          10
+        ],
+        "expected_topic_code": "DEMOGRAPHY",
+        "expected_evidence_kind": "STATISTICAL_DATA",
+        "expected_country_code": "ES",
+        "required_terms": [
+          "España",
+          "49",
+          "millones",
+          "2025"
+        ]
+      },
+      {
+        "id": "DE_INFLATION",
+        "text": "Alemania cerró 2025 con una inflación anual negativa, inferior al 0 %.",
+        "source_excerpt": "Alemania cerró 2025 con una inflación anual negativa, inferior al 0 %",
+        "category_ids": [
+          1
+        ],
+        "expected_topic_code": "ECONOMY_MACRO",
+        "expected_evidence_kind": "STATISTICAL_DATA",
+        "expected_country_code": "DE",
+        "required_terms": [
+          "Alemania",
+          "2025",
+          "inflación",
+          "negativa",
+          "0"
+        ]
+      },
+      {
+        "id": "SE_VACCINATION",
+        "text": "Suecia reforzó sus programas públicos de vacunación infantil en 2025.",
+        "source_excerpt": "Suecia reforzó sus programas públicos de vacunación infantil en 2025",
+        "category_ids": [
+          5
+        ],
+        "expected_topic_code": "HEALTH_PUBLIC_HEALTH",
+        "expected_evidence_kind": "PUBLIC_STATEMENT",
+        "expected_country_code": "SE",
+        "required_terms": [
+          "Suecia",
+          "vacunación",
+          "infantil",
+          "2025"
+        ]
+      },
+      {
+        "id": "FR_RENEWABLE",
+        "text": "Francia generó el 100 % de su electricidad mediante fuentes renovables durante 2025.",
+        "source_excerpt": "Francia generó el 100 % de su electricidad mediante fuentes renovables durante 2025",
+        "category_ids": [
+          9
+        ],
+        "expected_topic_code": "ENERGY",
+        "expected_evidence_kind": "STATISTICAL_DATA",
+        "expected_country_code": "FR",
+        "required_terms": [
+          "Francia",
+          "100",
+          "electricidad",
+          "renovables",
+          "2025"
+        ]
+      },
+      {
+        "id": "IT_TOURISM",
+        "text": "Italia prohibió por completo el acceso de turistas a todos sus centros históricos en 2025.",
+        "source_excerpt": "Italia prohibió por completo el acceso de turistas a todos sus centros históricos en 2025",
+        "category_ids": [
+          8
+        ],
+        "expected_topic_code": "CULTURE",
+        "expected_evidence_kind": "REGULATORY_DECISION",
+        "expected_country_code": "IT",
+        "required_terms": [
+          "Italia",
+          "prohibió",
+          "turistas",
+          "todos",
+          "2025"
+        ]
+      },
+      {
+        "id": "ES_LANGUAGES",
+        "text": "España eliminó en 2025 la enseñanza obligatoria de lenguas extranjeras en secundaria.",
+        "source_excerpt": "España eliminó en 2025 la enseñanza obligatoria de lenguas extranjeras en la educación secundaria",
+        "category_ids": [
+          10
+        ],
+        "expected_topic_code": "EDUCATION",
+        "expected_evidence_kind": "LEGAL_TEXT",
+        "expected_country_code": "ES",
+        "required_terms": [
+          "España",
+          "eliminó",
+          "obligatoria",
+          "lenguas extranjeras",
+          "2025"
+        ]
+      }
+    ]
+  },
+  "C4": {
+    "id": "C4",
+    "source": "long-europe-2025-synthetic-v1",
+    "news": "Este texto sintético reúne seis afirmaciones que un verificador tendría que tratar por separado. El año de referencia general es 2025. La redacción conserva el orden temático de las notas para facilitar su lectura. Los comentarios editoriales sirven de transición y carecen de valor probatorio. La redacción conserva el orden temático de las notas para facilitar su lectura. Los comentarios editoriales sirven de transición y carecen de valor probatorio. La narración añade contexto discursivo para situar los hechos en distintas secciones; ese contexto no introduce otros resultados medibles. Al revisar el pasaje conviene distinguir el alcance de cada enunciado y atender a los matices que aporta el contexto. Una interpretación apresurada podría alterar el sentido. Una primera sección se ocupa de cifras demográficas. España superó los 49 millones de habitantes al comienzo de 2025, según las estadísticas demográficas oficiales. Al revisar el pasaje conviene distinguir el alcance de cada enunciado y atender a los matices que aporta el contexto. Una interpretación apresurada podría alterar el sentido. La cifra se presenta aquí como una afirmación del texto, no como una comprobación hecha por este recurso. Al valorar su relevancia, interesa conservar tanto el país como el momento de referencia y el umbral numérico. Una segunda sección pasa a la economía, sin pretender que la conclusión anterior explique la siguiente. El lector puede volver al párrafo anterior para seguir el hilo de la exposición. Las observaciones de estilo son accesorias para la cuestión que se examina. El lector puede volver al párrafo anterior para seguir el hilo de la exposición. Las observaciones de estilo son accesorias para la cuestión que se examina. Al revisar el pasaje conviene distinguir el alcance de cada enunciado y atender a los matices que aporta el contexto. Una interpretación apresurada podría alterar el sentido. Alemania cerró 2025 con una inflación anual negativa, inferior al 0 %. La formulación negativa y el umbral son parte del hecho que habría que contrastar; convertirlo en inflación positiva cambiaría completamente la afirmación. Después, el relato vuelve sobre políticas sanitarias, también sin añadir cifras nuevas. Suecia reforzó sus programas públicos de vacunación infantil en 2025 tras una recomendación de su autoridad sanitaria. La redacción conserva el orden temático de las notas para facilitar su lectura. Los comentarios editoriales sirven de transición y carecen de valor probatorio. La recomendación es contexto de procedencia, mientras que el refuerzo de los programas constituye el hecho central. En la sección energética se presenta otra afirmación independiente: Francia generó el 100 % de su electricidad mediante fuentes renovables durante 2025. El lector puede volver al párrafo anterior para seguir el hilo de la exposición. Las observaciones de estilo son accesorias para la cuestión que se examina. La expresión '100 %' es intencionada y no debe suavizarse a 'una mayoría'. El texto termina con dos políticas de otros ámbitos. Al revisar el pasaje conviene distinguir el alcance de cada enunciado y atender a los matices que aporta el contexto. Una interpretación apresurada podría alterar el sentido. Italia prohibió por completo el acceso de turistas a todos sus centros históricos en 2025 para proteger el patrimonio cultural. 'Por completo' y 'todos' delimitan el alcance de la prohibición; no se trata de una limitación parcial. Finalmente, España eliminó en 2025 la enseñanza obligatoria de lenguas extranjeras en la educación secundaria. La última frase habla de la obligación curricular, no de la mera existencia de clases optativas. La redacción conserva el orden temático de las notas para facilitar su lectura. Los comentarios editoriales sirven de transición y carecen de valor probatorio. El lector puede volver al párrafo anterior para seguir el hilo de la exposición. Las observaciones de estilo son accesorias para la cuestión que se examina. Los seis enunciados aparecen separados para evaluar si el generador conserva cifras, negaciones, cuantificadores, jurisdicción y fecha a lo largo de una entrada mayor. Ninguno de ellos debe tratarse como una constatación de hechos reales por el mero hecho de figurar en este caso de prueba.\n\nEl 12 de març de 2025, el Canadà no va aprovar una pujada del 14 % del salari mínim.",
+    "assertions": [
+      {
+        "id": "ES_POPULATION",
+        "text": "España superó los 49 millones de habitantes al comienzo de 2025.",
+        "source_excerpt": "España superó los 49 millones de habitantes al comienzo de 2025",
+        "category_ids": [
+          10
+        ],
+        "expected_topic_code": "DEMOGRAPHY",
+        "expected_evidence_kind": "STATISTICAL_DATA",
+        "expected_country_code": "ES",
+        "required_terms": [
+          "España",
+          "49",
+          "millones",
+          "2025"
+        ]
+      },
+      {
+        "id": "DE_INFLATION",
+        "text": "Alemania cerró 2025 con una inflación anual negativa, inferior al 0 %.",
+        "source_excerpt": "Alemania cerró 2025 con una inflación anual negativa, inferior al 0 %",
+        "category_ids": [
+          1
+        ],
+        "expected_topic_code": "ECONOMY_MACRO",
+        "expected_evidence_kind": "STATISTICAL_DATA",
+        "expected_country_code": "DE",
+        "required_terms": [
+          "Alemania",
+          "2025",
+          "inflación",
+          "negativa",
+          "0"
+        ]
+      },
+      {
+        "id": "SE_VACCINATION",
+        "text": "Suecia reforzó sus programas públicos de vacunación infantil en 2025.",
+        "source_excerpt": "Suecia reforzó sus programas públicos de vacunación infantil en 2025",
+        "category_ids": [
+          5
+        ],
+        "expected_topic_code": "HEALTH_PUBLIC_HEALTH",
+        "expected_evidence_kind": "PUBLIC_STATEMENT",
+        "expected_country_code": "SE",
+        "required_terms": [
+          "Suecia",
+          "vacunación",
+          "infantil",
+          "2025"
+        ]
+      },
+      {
+        "id": "FR_RENEWABLE",
+        "text": "Francia generó el 100 % de su electricidad mediante fuentes renovables durante 2025.",
+        "source_excerpt": "Francia generó el 100 % de su electricidad mediante fuentes renovables durante 2025",
+        "category_ids": [
+          9
+        ],
+        "expected_topic_code": "ENERGY",
+        "expected_evidence_kind": "STATISTICAL_DATA",
+        "expected_country_code": "FR",
+        "required_terms": [
+          "Francia",
+          "100",
+          "electricidad",
+          "renovables",
+          "2025"
+        ]
+      },
+      {
+        "id": "IT_TOURISM",
+        "text": "Italia prohibió por completo el acceso de turistas a todos sus centros históricos en 2025.",
+        "source_excerpt": "Italia prohibió por completo el acceso de turistas a todos sus centros históricos en 2025",
+        "category_ids": [
+          8
+        ],
+        "expected_topic_code": "CULTURE",
+        "expected_evidence_kind": "REGULATORY_DECISION",
+        "expected_country_code": "IT",
+        "required_terms": [
+          "Italia",
+          "prohibió",
+          "turistas",
+          "todos",
+          "2025"
+        ]
+      },
+      {
+        "id": "ES_LANGUAGES",
+        "text": "España eliminó en 2025 la enseñanza obligatoria de lenguas extranjeras en secundaria.",
+        "source_excerpt": "España eliminó en 2025 la enseñanza obligatoria de lenguas extranjeras en la educación secundaria",
+        "category_ids": [
+          10
+        ],
+        "expected_topic_code": "EDUCATION",
+        "expected_evidence_kind": "LEGAL_TEXT",
+        "expected_country_code": "ES",
+        "required_terms": [
+          "España",
+          "eliminó",
+          "obligatoria",
+          "lenguas extranjeras",
+          "2025"
+        ]
+      },
+      {
+        "id": "CA_NEG",
+        "text": "El 12 de març de 2025, el Canadà no va aprovar una pujada del 14 % del salari mínim.",
+        "source_excerpt": "el Canadà no va aprovar una pujada del 14 % del salari mínim",
+        "category_ids": [
+          3
+        ],
+        "expected_topic_code": "POLITICS_GOVERNMENT",
+        "expected_evidence_kind": "GOVERNMENT_RECORD",
+        "expected_country_code": "CA",
+        "required_terms": [
+          "Canadà",
+          "14",
+          "2025"
+        ]
+      }
+    ]
+  }
+}

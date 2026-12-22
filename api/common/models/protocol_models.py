@@ -7,6 +7,7 @@ from typing import Annotated, Any, Dict, List, Literal, Optional
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
 
+from common.models.evaluation import EvaluationContext
 from common.category_catalog import CATEGORY_CATALOG_PROMPT, CATEGORY_IDS, validate_category_id
 from common.search.normalization import normalize_domain
 from common.routing_taxonomy import (
@@ -81,6 +82,8 @@ class JurisdictionContext(BaseModel):
     @field_validator("applicable_country_codes", mode="before")
     @classmethod
     def normalize_applicable_countries(cls, values: Any) -> List[str]:
+        if values is not None and not isinstance(values, (list, tuple, set, frozenset)):
+            raise ValueError("applicable_country_codes must be a list of country codes")
         normalized = list(dict.fromkeys(str(value).strip().upper() for value in (values or []) if str(value).strip()))
         if any(not re.fullmatch(r"[A-Z]{2}", value) for value in normalized):
             raise ValueError("applicable_country_codes must contain ISO 3166-1 alpha-2 codes")
@@ -262,6 +265,7 @@ class AssertionsDocumentV2(BaseModel):
 
 
 class Correlation(BaseModel):
+    evaluation: EvaluationContext = Field(default_factory=EvaluationContext)
     order_id: Optional[str] = None
 
 
@@ -364,6 +368,7 @@ def build_assertion_validation_payload_v2(
     order_id: Optional[str] = None,
     origin_url: Optional[str] = None,
     origin_domain: Optional[str] = None,
+    evaluation: EvaluationContext | dict | None = None,
 ) -> AssertionValidationPayloadV2:
     parsed_mode = parse_validation_mode(mode)
     parsed_storage = storage if isinstance(storage, SourceDocumentStorage) else SourceDocumentStorage(str(storage).lower())
@@ -372,7 +377,7 @@ def build_assertion_validation_payload_v2(
         schema_version=ASSERTION_VALIDATION_PAYLOAD_SCHEMA_VERSION,
         mode=parsed_mode,
         post_id=post_id,
-        correlation=Correlation(order_id=order_id),
+        correlation=Correlation(order_id=order_id, evaluation=evaluation or EvaluationContext()),
         assertion=parsed_assertion,
         source_document=SourceDocument(storage=parsed_storage, cid=cid),
         origin_document=OriginDocument(url=origin_url, domain=origin_domain),

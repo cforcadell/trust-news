@@ -4,6 +4,7 @@ metadata:
   name: ipfs-fastapi-config
   namespace: apis
 data:
+  KAFKA_MAX_MESSAGE_BYTES: "4194304"
   # Cambiamos 'ipfs' por el nombre DNS completo en el namespace infra
   IPFS_API_ADD: "http://ipfs.infra.svc.cluster.local:5001/api/v0/add"
   IPFS_API_CAT: "http://ipfs.infra.svc.cluster.local:5001/api/v0/cat"

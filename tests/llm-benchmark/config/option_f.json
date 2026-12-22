@@ -1,0 +1,35 @@
+{
+  "models": [
+    {
+      "id": "B0",
+      "model": "openai/gpt-5-nano",
+      "provider": null,
+      "reasoning_effort": null
+    },
+    {
+      "id": "F01",
+      "model": "openai/gpt-oss-120b",
+      "provider": "cerebras/fp16",
+      "reasoning_effort": "low"
+    },
+    {
+      "id": "F02",
+      "model": "openai/gpt-5.4-nano",
+      "provider": "openai",
+      "reasoning_effort": "none"
+    },
+    {
+      "id": "F03",
+      "model": "google/gemini-3.5-flash-lite",
+      "provider": "google-ai-studio",
+      "reasoning_effort": "minimal"
+    },
+    {
+      "id": "F04",
+      "model": "openai/gpt-5.4-mini",
+      "provider": "openai",
+      "reasoning_effort": "none"
+    }
+  ],
+  "corpus": "option_f_cases.json"
+}

@@ -11,7 +11,6 @@ data:
   
 
   VALIDATOR_TYPE: "1"
-  EVALUATION_CAPTURE_PIPELINE: "true"
   EVIDENCE_SEARCH_URL: "http://evidence-search.apis.svc.cluster.local:8074"
   EVIDENCE_SEARCH_TIMEOUT_SECONDS: "90"
   # A transient dependency failure gets one extra attempt, but both attempts
@@ -19,12 +18,12 @@ data:
   # amplifying a repeated Evidence Search outage.
   EVIDENCE_SEARCH_REQUEST_MAX_ATTEMPTS: "2"
   EVIDENCE_SEARCH_REQUEST_BUDGET_SECONDS: "120"
-  LIGHT_VALIDATION_MAX_IN_FLIGHT: "1" # Override per worker after sizing external quotas/resources.
+  LIGHT_VALIDATION_MAX_IN_FLIGHT: "5"
   EVIDENCE_SEARCH_REQUEST_RETRY_BASE_SECONDS: "0.25"
   EVIDENCE_SEARCH_CIRCUIT_FAILURE_THRESHOLD: "3"
   EVIDENCE_SEARCH_CIRCUIT_COOLDOWN_SECONDS: "30"
   SOURCE_ROUTER_URL: "http://source-router.apis.svc.cluster.local:8075"
-  SOURCE_ROUTER_TIMEOUT_SECONDS: "180"
+  SOURCE_ROUTER_TIMEOUT_SECONDS: "135"
   ADMIN_URL: "http://admin-service.apis.svc.cluster.local:8400"
   OPENROUTER_API_URL: "https://openrouter.ai/api/v1/chat/completions"
   MISTRAL_API_URL: "https://api.mistral.ai/v1/chat/completions"
@@ -94,6 +93,8 @@ data:
   # Kafka (Namespace infra)
   KAFKA_BOOTSTRAP: "kafka.infra.svc.cluster.local:9092"
   KAFKA_MAX_MESSAGE_BYTES: "4194304"
+  KAFKA_MAX_RETRIES: "3"
+  TOPIC_REQUESTS_VALIDATE: "fake_news_requests_validate"
   TOPIC_RESPONSES: "fake_news_responses"
   TOPIC_LIGHT_VALIDATION_REQUESTS: "fake_news_requests_light_validation"
 

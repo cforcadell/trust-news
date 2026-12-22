@@ -239,11 +239,10 @@ def wire_to_full(item: SemanticWire) -> dict:
     }
 
 
-def parse_and_validate(variant: str, content: str, news: str) -> list[dict]:
+def parse_and_validate(variant: str, content: str, news: str, diagnostics=None) -> list[dict]:
     raw = json.loads(content)
     if variant == "LEGACY":
-        batch = target.AssertionBatch.model_validate(raw)
-        assertions = target.parse_assertions_content(batch.model_dump(mode="json"))
+        assertions = target.parse_assertions_content(raw, diagnostics)
     elif variant == "C1_semantic":
         items = FullBatch.model_validate(raw).assertions
         assertions = [Assertion.model_validate({**item.model_dump(mode="json"),
@@ -337,7 +336,10 @@ async def main() -> None:
             result["finish_reason"] = body.get("choices", [{}])[0].get("finish_reason")
             result["content"] = bench.response_content(body)
             try:
-                result["assertions"] = parse_and_validate(variant, result["content"], case["news"])
+                diagnostics = {}
+                result["assertions"] = parse_and_validate(variant, result["content"], case["news"], diagnostics)
+                if diagnostics:
+                    result["generation_diagnostics"] = diagnostics
                 result["status"] = "VALID"
             except Exception as exc:
                 result["error_type"] = type(exc).__name__

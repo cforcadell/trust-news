@@ -27,7 +27,13 @@ python3 scripts/security/reconcile_s03_keycloak.py --kind-local --local-overlays
 python3 scripts/security/render_s03_runtime.py --check
 ```
 
-El generador de PKI reutiliza certificados existentes, crea los que faltan fuera del repositorio y prepara enlaces `pki` ignorados para los dos overlays locales de TLS. Skaffold genera los Secrets TLS. El reconciliador de clientes necesita Keycloak ya disponible y escribe los `s03-client.env` locales con permisos `0600`. Si esos archivos ya existen y las identidades no han cambiado, un redespliegue ordinario solo necesita el perfil Skaffold correspondiente. `infra` despliega la misma configuración S03 que `infra-basic`.
+El generador de PKI reutiliza certificados existentes, crea los que faltan fuera del repositorio y prepara enlaces `pki` ignorados para los dos overlays locales de TLS. Skaffold genera los Secrets TLS. El reconciliador de clientes necesita Keycloak ya disponible y escribe los `s03-client.env` locales con permisos `0600`. Si esos archivos ya existen y las identidades y sus audiencias declaradas siguen siendo las mismas, un redespliegue ordinario solo necesita el perfil Skaffold correspondiente. Cuando cambie el contrato de llamadas internas, conciliar las audiencias antes del despliegue. Para actualizar exclusivamente las audiencias de los clientes existentes de generación y validación, sin exportar sus credenciales, usar:
+
+```bash
+python3 scripts/security/reconcile_s03_keycloak.py --kind-local --audiences-only --service-client assermetry-generate --service-client assermetry-validator
+```
+
+La consulta interna de elegibilidad de News Handler requiere su audiencia en ambos clientes. Una respuesta 401 provoca una renovación del token de servicio y un segundo intento; si persiste, se registra el error de autorización. `infra` despliega la misma configuración S03 que `infra-basic`.
 
 ## Provisión manual en Hetzner/K3s
 

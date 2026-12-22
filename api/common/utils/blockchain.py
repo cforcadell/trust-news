@@ -65,3 +65,35 @@ def require_successful_receipt(receipt: Optional[Dict[str, Any]], message: str):
     if not receipt_succeeded(receipt):
         raise RuntimeError(message)
     return receipt
+
+
+def require_no_pending_transaction(w3, account_address):
+    """Wait for an ambiguous prior submission to settle before using a new nonce."""
+    if w3.eth.get_transaction_count(account_address, "pending") != w3.eth.get_transaction_count(account_address, "latest"):
+        raise RuntimeError("BLOCKCHAIN_CONFIRMATION_PENDING")
+
+
+def find_contract_event(event, **identity):
+    """Recover the native chain event corresponding to a confirmed functional effect."""
+    events = event.get_logs(fromBlock=0, toBlock="latest", argument_filters=identity)
+    for result in reversed(events):
+        if all(result["args"].get(key) == value for key, value in identity.items()):
+            return result
+    raise RuntimeError("BLOCKCHAIN_RESULT_EVENT_UNAVAILABLE")
+
+
+def validation_response_from_document(document, post_id, assertion_id, validator, tx_hash=None):
+    from common.models.async_models import ValidationCompletedResponse, ValidationExecutionStatus
+
+    return ValidationCompletedResponse(
+        order_id=document.get("order_id", ""), evaluation=document.get("evaluation", {}),
+        payload={
+            "postId": str(post_id), "idValidator": validator, "idAssertion": str(assertion_id),
+            "approval": document["estado"], "text": document.get("descripcion", ""),
+            "tx_hash": tx_hash, "validator_alias": document.get("validator_alias", ""),
+            **{name: document.get(name) for name in (
+                "sources", "sources_declared", "evidence_used", "evidence_validation",
+                "llm_usage", "resolved_model", "evidence_search_response", "evaluation_capture", "search_policy")},
+            "execution_status": ValidationExecutionStatus.COMPLETED,
+        },
+    )

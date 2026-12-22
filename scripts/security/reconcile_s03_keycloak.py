@@ -114,8 +114,21 @@ def reconcile(config, client, token, credential_paths):
         attach(client_id, config["user_audiences"])
 
     for client_id, audiences in config["service_clients"].items():
-        client_uuid, _ = confidential_service_client(client, root, client_id)
+        if credential_paths is None:
+            row = exact_one(request(client, "GET", f"{root}/clients", params={"clientId": client_id}), client_id)
+            if (row.get("publicClient") or not row.get("enabled") or not row.get("serviceAccountsEnabled")
+                    or row.get("standardFlowEnabled") or row.get("directAccessGrantsEnabled")):
+                raise RuntimeError(f"Service client has unsafe or inactive flows: {client_id}")
+            client_uuid = row["id"]
+        else:
+            client_uuid, _ = confidential_service_client(client, root, client_id)
         attach_audiences(client, root, client_uuid, [scopes[audience] for audience in audiences])
+        if credential_paths is None:
+            assigned = {item["id"] for item in request(client, "GET", f"{root}/clients/{client_uuid}/default-client-scopes")}
+            if any(scopes[audience] not in assigned for audience in audiences):
+                raise RuntimeError(f"Missing audience after reconciliation: {client_id}")
+            print(f"service_client={client_id} audiences_verified={len(audiences)}")
+            continue
         secret = request(client, "GET", f"{root}/clients/{client_uuid}/client-secret").get("value")
         if not secret:
             raise RuntimeError(f"Missing service secret: {client_id}")
@@ -164,18 +177,26 @@ def main():
     destination.add_argument("--output-dir", help="Private directory outside the working directory or in secrets/clients")
     destination.add_argument("--local-overlays", action="store_true",
                              help="Write each service credential to its ignored local API overlay file")
+    destination.add_argument("--audiences-only", action="store_true",
+                             help="Reconcile declared audiences of existing service clients without exporting credentials")
+    parser.add_argument("--service-client", action="append", default=[],
+                        help="Restrict --audiences-only to a configured service client (repeatable)")
     parser.add_argument("--services-config", default="docs/security/s03-local-services.json",
                         help="Service inventory used to map clients to local overlays")
     parser.add_argument("--kind-local", action="store_true", help="Read local kind admin credentials from its Kubernetes Secret")
     args = parser.parse_args()
     root = Path.cwd().resolve()
+    if args.service_client and not args.audiences_only:
+        parser.error("--service-client requires --audiences-only")
     if args.local_overlays and not args.kind_local:
         raise SystemExit("--local-overlays is restricted to credentials read from the local Kind Keycloak")
     if args.kind_local:
         context = subprocess.check_output(["kubectl", "config", "current-context"], text=True).strip()
         if not context.startswith("kind-"):
             raise SystemExit(f"Refusing local Keycloak credentials outside a kind context: {context}")
-    if args.local_overlays:
+    if args.audiences_only:
+        credential_paths = None
+    elif args.local_overlays:
         services_path = Path(args.services_config)
         if not services_path.is_absolute():
             services_path = root / services_path
@@ -215,9 +236,19 @@ def main():
     base = os.environ.get("KC_ADMIN_URL", "http://127.0.0.1:18080/auth").rstrip("/")
     with open(args.config, encoding="utf-8") as handle:
         config = json.load(handle)
-    missing_paths = set(config["service_clients"]) - set(credential_paths)
-    if missing_paths:
-        raise SystemExit(f"No credential destination configured for clients: {', '.join(sorted(missing_paths))}")
+    if args.audiences_only:
+        selected = set(args.service_client) or set(config["service_clients"])
+        unknown = selected - set(config["service_clients"])
+        if unknown:
+            parser.error(f"Service clients not in config: {', '.join(sorted(unknown))}")
+        config = {
+            "realm": config["realm"], "user_clients": [], "user_audiences": [],
+            "service_clients": {name: audiences for name, audiences in config["service_clients"].items() if name in selected},
+        }
+    else:
+        missing_paths = set(config["service_clients"]) - set(credential_paths)
+        if missing_paths:
+            raise SystemExit(f"No credential destination configured for clients: {', '.join(sorted(missing_paths))}")
     with httpx.Client(base_url=base, timeout=15) as client:
         token = request(client, "POST", "/realms/master/protocol/openid-connect/token", data={
             "grant_type": "password", "client_id": "admin-cli", "username": username, "password": password,

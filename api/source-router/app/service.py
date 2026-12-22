@@ -10,7 +10,7 @@ from common.search import get_search_plan, search_with_provider
 from common.search.normalization import normalize_domain
 from common.routing_taxonomy import MatchLevel
 
-from .classifier import classify_candidates
+from .classifier import ClassificationTimeoutError, classify_candidates
 from .config import Settings
 from .eligibility import eligible_sources
 from .evaluation_trace import classification_score_components, ranking_rows, rejection_reasons
@@ -281,6 +281,7 @@ class SourceRouterService:
             )
 
         initial_state = "STALE" if previous else "MISSING"
+        execution_metrics = {"provider": self.llm_provider, "model": self.llm_model, "usage": []}
         try:
             primary_search_type = search_plan["primary_mode"]
             fallback_search_type = search_plan["fallback_mode"]
@@ -292,17 +293,24 @@ class SourceRouterService:
             if evaluation_trace is not None and candidates:
                 evaluation_trace["classification_provider"] = self.llm_provider
                 evaluation_trace["classification_model"] = self.llm_model
+            classification_timed_out = False
             try:
                 classified = await classify_candidates(signature, request, candidates, self.classifier_settings())
+                classification_timed_out = bool(getattr(classified, "timed_out", False))
+                if classification_timed_out:
+                    diagnostics.classification_error_code = "CLASSIFICATION_TIMEOUT"
                 diagnostics.failed_domains = list(getattr(classified, "failed_domains", []))
+                execution_metrics["usage"].extend(getattr(classified, "usage", []))
                 if evaluation_trace is not None and candidates:
                     evaluation_trace["classification_usage"] = getattr(classified, "usage", [])
-            except (LLMProviderError, LLMResponseError):
+            except (LLMProviderError, LLMResponseError) as exc:
                 logger.warning("Classification failed route_key=%s; checking prior profiles", key, exc_info=True)
+                classification_timed_out = isinstance(exc, ClassificationTimeoutError)
+                diagnostics.classification_error_code = "CLASSIFICATION_TIMEOUT" if classification_timed_out else "CLASSIFICATION_FAILED"
                 classified = []
                 diagnostics.failed_domains = diagnostics.discovered_domains.copy()
                 if evaluation_trace is not None:
-                    evaluation_trace["classification_error_type"] = "LLM_CLASSIFICATION_ERROR"
+                    evaluation_trace["classification_error_type"] = diagnostics.classification_error_code
             if (fallback_search_type and not eligible_sources(signature, classified)):
                 try:
                     tier_candidates = await self._discover(
@@ -315,6 +323,7 @@ class SourceRouterService:
                             signature, request, new_candidates, self.classifier_settings())
                         candidates.extend(new_candidates)
                         classified.extend(auto_classified)
+                        execution_metrics["usage"].extend(getattr(auto_classified, "usage", []))
                         diagnostics.failed_domains.extend(getattr(auto_classified, "failed_domains", []))
                         if evaluation_trace is not None:
                             evaluation_trace.setdefault("classification_usage", []).extend(
@@ -372,7 +381,8 @@ class SourceRouterService:
             diagnostic_code = None
             if diagnostics.failed_domains:
                 diagnostic_code = ("PROFILE_FALLBACK" if fallback else
-                                   "CLASSIFICATION_PARTIAL" if classified else "CLASSIFICATION_FAILED")
+                                   "CLASSIFICATION_PARTIAL" if classified else
+                                   "CLASSIFICATION_TIMEOUT" if classification_timed_out else "CLASSIFICATION_FAILED")
             elif not candidates:
                 diagnostic_code = "NO_DISCOVERY_CANDIDATES"
             elif not classifications:
@@ -383,12 +393,12 @@ class SourceRouterService:
                 if previous:
                     if evaluation_trace is not None:
                         evaluation_trace["diagnostics_origin"] = "current_resolution"
-                    return ResolveRouteResponse(
+                    return ResolveRouteResponse(execution_metrics=execution_metrics,
                         route_key=key, route_state="STALE", sources=await self._rank_route(previous, request, evaluation_trace),
                         router_version=previous.router_version, stale_route_used=True,
                         degraded=True, diagnostic_code=diagnostic_code, diagnostics=diagnostics,
                     )
-                return ResolveRouteResponse(
+                return ResolveRouteResponse(execution_metrics=execution_metrics,
                     route_key=key, route_state="MISSING", sources=[], router_version=self.settings.router_version,
                     degraded=bool(diagnostics.failed_domains), diagnostic_code=diagnostic_code, diagnostics=diagnostics,
                 )
@@ -418,7 +428,7 @@ class SourceRouterService:
                 diagnostics=diagnostics,
             )
             await self.repository.save(route)
-            return ResolveRouteResponse(
+            return ResolveRouteResponse(execution_metrics=execution_metrics,
                 route_key=key,
                 route_state=initial_state,
                 sources=await self._rank_route(route, request, evaluation_trace),
@@ -434,7 +444,7 @@ class SourceRouterService:
                 if evaluation_trace is not None:
                     evaluation_trace["diagnostics_origin"] = "stored_route"
                 logger.warning("Route refresh failed route_key=%s; reusing stale route", key, exc_info=True)
-                return ResolveRouteResponse(
+                return ResolveRouteResponse(execution_metrics=execution_metrics,
                     route_key=key,
                     route_state="STALE",
                     sources=await self._rank_route(previous, request, evaluation_trace),

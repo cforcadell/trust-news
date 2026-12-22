@@ -24,18 +24,18 @@ test('waiting for responses is pending; a terminal failure is still an error', (
     assert.equal(context.assertionOutcome({ status: 'VALIDATED_WITH_ERRORS', result }, '1'), 'error');
     assert.equal(context.assertionOutcome({ status: 'VALIDATION_PENDING', result: { verdict: 'TRUE' } }, '1'), 'confirmed');
 });
-test('switching tabs reads the latest evidence and global order state', () => {
+test('switching to Workbench reads the latest assertions and global order state', () => {
     let rendered;
     const context = contextFor(['renderCurrentOrderTab'], {
         currentOrderData: { assertions: [], validations: {} }, currentOrderEvents: [],
         collectOrderAssertions: assertions => assertions,
         renderTabContent: (...args) => { rendered = args; }
     });
-    context.renderCurrentOrderTab('evidence');
+    context.renderCurrentOrderTab('workbench');
     const latest = { assertions: ['new assertion'], validations: { 1: { worker: { approval: true } } } };
     context.currentOrderData = latest;
-    context.renderCurrentOrderTab('evidence');
-    assert.equal(rendered[1], latest.validations);
+    context.renderCurrentOrderTab('workbench');
+    assert.equal(rendered[1][0], 'new assertion');
     assert.equal(rendered[3], latest);
 });
 test('polling selects Process once, preserves navigation, and returns there at timeout', async () => {
@@ -61,7 +61,7 @@ test('polling selects Process once, preserves navigation, and returns there at t
     assert.deepEqual(activated, ['process']);
 });
 
-test('terminal polling awaits a clean final render before activating Summary', async () => {
+test('terminal polling refreshes without clearing and activates Summary while following Process', async () => {
     const calls = [];
     const activated = [];
     const session = { startedAt: Date.now(), followProcess: true, consecutiveErrors: 0, stopped: false };
@@ -84,7 +84,7 @@ test('terminal polling awaits a clean final render before activating Summary', a
 
     assert.deepEqual(calls, [
         { cleanup: false, preferredTabKey: 'process' },
-        { cleanup: true, preferredTabKey: 'summary' }
+        { cleanup: false, preferredTabKey: null }
     ]);
     assert.deepEqual(activated, ['summary']);
 });
@@ -107,4 +107,64 @@ test('polling uses the publish policy before the first order detail arrives', ()
     assert.equal(context.currentPollingDurationMs(session), 35 * 60 * 1000);
     context.currentOrderData = { validation_deadline_minutes: 30, validation_deadline_at: '2026-11-21T11:40:00Z' };
     assert.equal(context.currentPollingDurationMs(session), 41 * 60 * 1000);
+});
+
+test('automatic terminal refresh keeps the reader in Workbench without replacing the open evidence', async () => {
+    const session = { orderId: 'demo', processShown: true, startedAt: Date.now(), consecutiveErrors: 0 };
+    const loads = [];
+    const context = contextFor(['runOrderPollingCycle', 'isTerminalOrderStatus'], {
+        activeOrderPollingSession: session, currentOrderData: { order_id: 'demo' },
+        currentPollingDurationMs: () => 60000, AbortController, POLLING_REQUEST_TIMEOUT_MS: 10000,
+        window: { setTimeout: () => 1, clearTimeout() {} },
+        document: {
+            getElementById: () => ({ classList: { contains: () => true } }),
+            querySelector: () => ({ dataset: { tabKey: 'workbench' } })
+        },
+        loadOrderById: async (id, cleanup, options) => {
+            loads.push([id, cleanup, options.background, options.preferredTabKey]);
+            return { ok: true, data: { status: 'VALIDATED_AUTOMATICALLY' } };
+        },
+        renderOrderPollingState() {}, stopOrderPolling() {}, alertMessage() {}, t: key => key,
+        activateOrderTab: () => assert.fail('Unexpected tab switch')
+    });
+    await context.runOrderPollingCycle(session);
+    assert.deepEqual(loads, [['demo', false, true, null], ['demo', false, true, null]]);
+});
+
+test('a late response cannot replace a different order or restore an expired session', async () => {
+    let finish;
+    const context = contextFor(['loadOrderById'], {
+        document: { getElementById: () => ({}) }, orderViewRevision: 1, API: '/backend',
+        fetchWithAuth: () => new Promise(resolve => { finish = resolve; })
+    });
+    const load = context.loadOrderById('first', false, { background: true, signal: new AbortController().signal });
+    context.orderViewRevision++;
+    finish({ ok: true, json: () => assert.fail('Stale payload should not be read') });
+    assert.equal((await load).stale, true);
+});
+
+test('leaving Process during the final refresh preserves the newly selected tab', async () => {
+    const session = { orderId: 'demo', processShown: true, startedAt: Date.now(), consecutiveErrors: 0 };
+    let tab = 'process';
+    let calls = 0;
+    const context = contextFor(['runOrderPollingCycle', 'isTerminalOrderStatus'], {
+        activeOrderPollingSession: session, currentOrderData: { order_id: 'demo' },
+        currentPollingDurationMs: () => 60000, AbortController, POLLING_REQUEST_TIMEOUT_MS: 10000,
+        window: { setTimeout: () => 1, clearTimeout() {} },
+        document: {
+            getElementById: () => ({ classList: { contains: () => true } }),
+            querySelector: () => ({ dataset: { tabKey: tab } })
+        },
+        loadOrderById: async (id, cleanup, options) => {
+            if (++calls === 2) {
+                assert.equal(options.preferredTabKey, null);
+                tab = 'audit';
+            }
+            return { ok: true, data: { status: 'VALIDATED' } };
+        },
+        renderOrderPollingState() {}, stopOrderPolling() {}, alertMessage() {}, t: key => key,
+        activateOrderTab: () => assert.fail('Unexpected tab switch')
+    });
+    await context.runOrderPollingCycle(session);
+    assert.equal(tab, 'audit');
 });

@@ -1,6 +1,6 @@
 # Incidencias y estado del repositorio
 
-**Estado al 13-12-2026:** esta tabla conserva el inventario de v0.0.13 y añade el estado observable del checkout. «Incluido» significa implementación en código, no aceptación en Hetzner. [v0.0.13d](releases.md#v0013d--integraciones-oauth-y-cuotas-idempotentes) está marcada released con alcance acotado; los bloqueos siguen en [backlog.md](backlog.md). Las campañas SMART y DIRECT históricas usaron `da356fdf` con árbol sucio y no acreditan el código actual. La generación en dos etapas sigue sin implementar.
+**Inventario histórico revisado al 13-12-2026; actualización focalizada de 009, 010 y 020 al 19-12-2026.** «Incluido» significa implementación en código, no aceptación en Hetzner. [v0.0.13d](releases.md#v0013d--integraciones-oauth-y-cuotas-idempotentes) está marcada released con alcance acotado; los bloqueos siguen en [backlog.md](backlog.md). Las campañas SMART y DIRECT históricas usaron `da356fdf` con árbol sucio y no acreditan el código actual. La generación en dos etapas sigue sin implementar.
 
 ## Management
 
@@ -15,13 +15,13 @@ Gravity: **P0** Critical/loss commitment of datos/indisponibilidad; **P1** Safet
 | 003–004 | P1 | No: endurecimiento de CA K3s y SSH en CI | Implementación en checkout: CA/nombre TLS y `known_hosts` fijado; pendiente aceptación del preflight y SHA efectivo |
 | 005–006 | P1 | Sí: fechas UTC/ISO y presentación terminal | Pendiente matriz de navegador LIGHT/BLOCKCHAIN |
 | 007–008 | P1 | Sí: consensus-v2 y exclusión de errores del voto | Pendiente matriz de empate, timeout y reintento en destino |
-| 009–010 | P1 | No: revisión humana obligatoria e informe reutilizable | Abiertas; alcance del rediseño frontend v0.0.14 |
+| 009–010 | P1 | No: revisión humana obligatoria e informe reutilizable | Avance GUI: aserciones editables, Resumen y evidencias por afirmación; faltan revisión obligatoria, exportación reutilizable y aceptación real. Abiertas en v0.0.14 |
 | 011–012 | P1 | Sí: aislamiento por propietario y validación JWT | Pendiente evidencia con dos identidades y tokens negativos |
 | 013–014 | P1 | Sí: citas canónicas y resumen de orden parcial | Pendiente prueba completa de ruta y navegador en destino |
 | 015–016 | P1 | Sí: Source Router y regresión local estricta | Pendiente proveedores externos, despliegue y navegador |
 | 017 | P1 | Sí: runner, corpus, visor y trazas | Abierta: SMART 19/22 y DIRECT 12/22 e2e estrictos; gold sin homologar |
 | 018–019 | P1 | Sí: enlaces saneados y contadores/polling corregidos localmente | Pendiente enlace en navegador y matriz de llegadas/duplicados/errores |
-| 020 | P2 | Parcial: detección estricta de overflow | Abierta; corrección y prueba móvil/ES/EN en v0.0.14 |
+| 020 | P2 | Parcial: detección estricta de overflow | Correcciones y pruebas sintéticas locales a 320/390 px y ES/EN; pendiente móvil físico, lector de pantalla y entorno real. Abierta en v0.0.14 |
 | 021 | P1 | Parcial: origen, metadatos, filtro oficial y motor de adquisición | Abierta: primarias inaccesibles, copias y política documental |
 | 022 | P2 | Sí: taxonomía y route-v2 | Pendiente realineación y métricas de caché en Hetzner |
 | 023 | P1 | Sí: registro BLOCKCHAIN v2 por CID | Pendiente prueba en destino |
@@ -96,15 +96,13 @@ count, final status and absence of voto/evidencia; try individual retry without 
 
 ### ISSUE-009 - Extraction flow and unrevisable statement classification
 
-- **Advance:** `renderEditableAssertionsTable` allows editing texto/categoria,
-add and delete. It remains available to publish directly; the human revision path is not guaranteed or covered by regression.
+- **Avance en el checkout:** `renderEditableAssertionsTable` permite editar texto y categoría, añadir y eliminar aserciones; `publishWithAssertions` publica la versión revisada. La interfaz también conserva publicación automática. No obliga a revisar cada aserción ni hay aceptación integral del recorrido con identidad y servicios reales.
 - **Close at v0.0.14:** human path text → extraction → revision → confirmation
 → validation; explicit automatic API. Test units, dates, denial, composite statements and context; do not confuse category with truthfulness.
 
 ### ISSUE-010 - Result does not present main evidence or reusable report
 
-- **Advance:**There are Evidences, Fragments and Link-by-Validator tabs.
-The main summary by statement and the reusable report are missing.
+- **Avance en el checkout:** Resumen muestra las aserciones y sus resultados; Workbench presenta fuentes, fragmentos, validaciones y consenso por afirmación. No hay un informe exportable y reutilizable implementado ni aceptación documental con servicios reales.
 - **Close in v0.0.14:** original text, verdict, source, date, fragment and
 Visible and exportable limitations. Differentiate Blockchain traceability from factual evidence; use "Check Content" consistently.
 
@@ -149,7 +147,7 @@ must include a unique, citationable, and server-created `context_id`. URL, title
 - **New local validation:**27 grounding and Evidence Search tests pass;
 cover invented, ambiguous, non-quota context, injected URL/texto and original source. The cache incorporates `citation_contract=retrieved-context-id-v1` to prevent the reuse of incompatible responses.
 - **Formal closure:**E of the three types and routes
-Kafka/IPFS/MongoDB/navegador, especially BLOCKCHAIN and the target environment. The semantic implication check between affirmation and quote is maintained as scope of ISSUE-017.
+Kafka/IPFS/MongoDB/navegador, especially BLOCKCHAIN and the target environment. Validate at-least-once replay, offsets, quota idempotence and ambiguous blockchain submission against real services. The semantic implication check between affirmation and quote is maintained as scope of ISSUE-017.
 - **Limit discovered:** check that an appointment belongs to the corpus does not prove
 Independency and quality of the source. Self-confirmation and documentary eligibility are separated in ISSUE-021 so as not to reopen the scope already implemented.
 
@@ -216,6 +214,7 @@ Complete validation requests, calculates pending as the maximum between the pers
 
 - **Reproduced:** 847 px document with 390 px viewport in LIGHT and
 BLOCKCHAIN; navigation occupies much of the screen and the warning comes out of the visible width. In Spanish, "valid", "errors" and "Publish News" appear.
+- **Avance local de UX 2.x:** las pruebas de Chrome con datos sintéticos a 320 y 390 px no detectaron desbordamiento de página en las vistas muestreadas; se corrigieron textos ES/EN, navegación y foco. La observación histórica anterior no describe por sí sola el checkout actual. No sustituye móvil físico, lector de pantalla ni perímetro real.
 - **Objetivo v0.0.14:** without horizontal page scroll at 390 px, compact navigation,
 Content warnings and accessible result; ES/EN complete and consistent actions. Validate keyboard and focus, not just viewport size.
 

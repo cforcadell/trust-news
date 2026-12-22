@@ -7,6 +7,8 @@ resources:
   - ../../service.yaml
   - ../../deployment.yaml
 patches:
+  - path: evaluation-artifacts.patch.yaml
+  - path: patch-classification.yaml
   - path: ../../../../s03/runtime/patches/apis-generate-asertions-deployment.json
   - path: ../../../../s03/runtime/patches/apis-generate-asertions-service.json
 generatorOptions:

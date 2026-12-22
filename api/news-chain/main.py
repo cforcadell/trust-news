@@ -4,7 +4,6 @@ import uuid
 import hashlib
 import logging
 import asyncio
-import ast
 
 from typing import List, Optional, Dict, Any
 from fastapi import FastAPI, HTTPException, Query
@@ -13,10 +12,10 @@ from dotenv import load_dotenv
 from web3 import Web3
 from web3.middleware import geth_poa_middleware
 
-from aiokafka import AIOKafkaProducer
+from common.utils.kafka_delivery import BoundedKafkaProducer as AIOKafkaProducer, consumer_size_kwargs, consume_at_least_once
 
 from common.category_catalog import CATEGORY_IDS
-from common.utils.blockchain import send_signed_tx, wait_for_receipt_blocking
+from common.utils.blockchain import send_signed_tx, wait_for_receipt_blocking, require_no_pending_transaction, validation_response_from_document, find_contract_event
 from common.utils.hash_utils import (
     multihash_to_base58,
     multihash_to_base58_dict,
@@ -49,7 +48,7 @@ from common.models.protocol_models import (
 )
 
 
-from aiokafka import AIOKafkaConsumer
+from common.utils.kafka_delivery import supervise_consumer, ProcessingKafkaConsumer as AIOKafkaConsumer, publish_terminal_error
 
 
 
@@ -231,6 +230,11 @@ def submit_registration(
     data: RegisterBlockchainPayload,
     document: AssertionsDocumentV2,
 ) -> dict:
+    require_no_pending_transaction(w3, ACCOUNT_ADDRESS)
+    existing = contract.functions.getNewByCid(cid_to_multihash_tuple(data.cid)).call()
+    if existing:
+        event = find_contract_event(contract.events.RegisterNewResult(), postId=existing)
+        return {"tx_hash": safe_hex(event["transactionHash"]), "result": False}
     logger.info(f"registerNew() invoked by {data.publisher} for cid={data.cid}")
     cid_tuple = cid_to_multihash_tuple(data.cid)
     category_ids = tuple(assertion.categoryId for assertion in document.assertions)
@@ -543,234 +547,209 @@ async def blockchain_event_listener():
 
     try:
         while True:
-            latest = w3.eth.block_number
+            try:
+                latest = w3.eth.block_number
 
-            if latest > last_block:
-                for block in range(last_block + 1, latest + 1):
-                    logger.info(f"📦 Procesando bloque {block}")
-
-                    try:
-                        block_data = w3.eth.get_block(block, full_transactions=True)
-                    except Exception as e:
-                        logger.exception(f"❌ Error leyendo bloque {block}: {e}")
-                        continue
-
-                    for tx in block_data.transactions:
-
-                        # 🔥 FILTRO 1: solo tx hacia tu contrato
-                        if not tx.to or tx.to.lower() != CONTRACT_ADDRESS.lower():
-                            continue
-
-                        tx_hash = safe_hex(tx.hash)
+                if latest > last_block:
+                    for block in range(last_block + 1, latest + 1):
+                        logger.info(f"📦 Procesando bloque {block}")
 
                         try:
-                            receipt = w3.eth.get_transaction_receipt(tx.hash)
+                            block_data = w3.eth.get_block(block, full_transactions=True)
                         except Exception as e:
-                            logger.exception(f"❌ Error obteniendo receipt {tx_hash}: {e}")
-                            continue
+                            logger.exception(f"❌ Error leyendo bloque {block}: {e}")
+                            raise
 
-                        # =====================================================
-                        # Procesar logs individuales
-                        # =====================================================
-                        for log in receipt.logs:
+                        for tx in block_data.transactions:
 
-                            # 🔥 FILTRO 2: solo logs de tu contrato
-                            if log["address"].lower() != CONTRACT_ADDRESS.lower():
+                            # 🔥 FILTRO 1: solo tx hacia tu contrato
+                            if not tx.to or tx.to.lower() != CONTRACT_ADDRESS.lower():
                                 continue
 
-                            # =================================================
-                            # NewValidatorConfig
-                            # =================================================
-                            try:
-                                ev = new_validator_config_event.process_log(log)
-                                validator = str(ev["args"]["validator"])
-                                ipfs_hash = multihash_to_base58_dict(ev["args"]["ipfsConfig"])
-                                config = normalize_validator_config(ipfs_hash)
-                                logger.info(f"📨 NewValidatorConfig | validator={validator} ipfs_hash={ipfs_hash} tx={tx_hash}")
+                            tx_hash = safe_hex(tx.hash)
 
-                                msg = ValidatorConfigEvent(
-                                    payload=ValidatorConfigEventPayload(
-                                        validator=validator,
-                                        ipfs_hash=ipfs_hash,
-                                        config=config,
+                            try:
+                                receipt = w3.eth.get_transaction_receipt(tx.hash)
+                            except Exception as e:
+                                logger.exception(f"❌ Error obteniendo receipt {tx_hash}: {e}")
+                                raise
+
+                            # =====================================================
+                            # Procesar logs individuales
+                            # =====================================================
+                            for log in receipt.logs:
+
+                                # 🔥 FILTRO 2: solo logs de tu contrato
+                                if log["address"].lower() != CONTRACT_ADDRESS.lower():
+                                    continue
+
+                                # =================================================
+                                # NewValidatorConfig
+                                # =================================================
+                                try:
+                                    ev = new_validator_config_event.process_log(log)
+                                    validator = str(ev["args"]["validator"])
+                                    ipfs_hash = multihash_to_base58_dict(ev["args"]["ipfsConfig"])
+                                    config = normalize_validator_config(ipfs_hash)
+                                    logger.info(f"📨 NewValidatorConfig | validator={validator} ipfs_hash={ipfs_hash} tx={tx_hash}")
+
+                                    msg = ValidatorConfigEvent(
+                                        payload=ValidatorConfigEventPayload(
+                                            validator=validator,
+                                            ipfs_hash=ipfs_hash,
+                                            config=config,
+                                        )
                                     )
-                                )
-                                await producer.send_and_wait(
-                                    KAFKA_RESPONSE_TOPIC,
-                                    msg.model_dump_json(exclude_none=True).encode(),
-                                )
-                                continue
-                            except Exception as e:
-                                if "event signature did not match" in str(e):
-                                    pass
-                                else:
-                                    logger.error(f"❌ Error procesando NewValidatorConfig: {str(e)}")
-
-                            # =================================================
-                            # ValidationRequested
-                            # =================================================
-                            try:
-                                logger.info(f"🔎 Intentando procesar log como ValidationRequested | tx={tx_hash}")
-                                ev = validation_requested_event.process_log(log)
-                                logger.info(f"✅ Log decodificado correctamente como ValidationRequested | tx={tx_hash}")
-
-                                post_id = str(ev["args"]["postId"])
-                                validator = str(ev["args"]["validator"])
-                                assertion_index = int(ev["args"]["asertionIndex"])+1
-
-                                logger.info(
-                                    f"📨 ValidationRequested | "
-                                    f"post={post_id} "
-                                    f"assertion={assertion_index} "
-                                    f"validator={validator} "
-                                    f"tx={tx_hash}"
-                                )
-
-                                # ------------------------------------------------
-                                # Obtener CID del documento
-                                # ------------------------------------------------
-                                raw_multihash = ev["args"]["postDocument"]
-                                logger.info(f"🔗 Multihash recibido del contrato: {raw_multihash}")
-
-                                cid_post = multihash_to_base58_dict(raw_multihash)
-                                logger.info(f"🌍 CID convertido a base58: {cid_post}")
-
-                                # ------------------------------------------------
-                                # Descargar documento desde IPFS
-                                # ------------------------------------------------
-                                logger.info(f"📥 Descargando documento desde IPFS | cid={cid_post}")
-                                post_json = ipfs_get_json(cid_post)
-
-                                if not post_json:
-                                    logger.warning(f"⚠️ Documento IPFS vacío o no encontrado | cid={cid_post}")
+                                    await producer.send_and_wait(
+                                        KAFKA_RESPONSE_TOPIC,
+                                        msg.model_dump_json(exclude_none=True).encode(),
+                                    )
                                     continue
+                                except Exception as e:
+                                    if "event signature did not match" in str(e):
+                                        pass
+                                    else:
+                                        logger.error(f"❌ Error procesando NewValidatorConfig: {str(e)}")
+                                        raise
 
-                                logger.info("🧩 Documento JSON recuperado correctamente desde IPFS")
-                                assertions_document = AssertionsDocumentV2(**post_json)
-                                logger.info(f"[news-chain] loaded assertions-document-v2 from IPFS cid={cid_post}")
+                                # =================================================
+                                # ValidationRequested
+                                # =================================================
+                                try:
+                                    logger.info(f"🔎 Intentando procesar log como ValidationRequested | tx={tx_hash}")
+                                    ev = validation_requested_event.process_log(log)
+                                    logger.info(f"✅ Log decodificado correctamente como ValidationRequested | tx={tx_hash}")
 
-                                assertion = next((item for item in assertions_document.assertions if int(item.assertion_index) == int(assertion_index - 1)), None)
-                                if assertion is None:
-                                    logger.warning(f"⚠️ Assertion no encontrada en documento | post={post_id} assertion_index={assertion_index - 1}")
-                                    continue
+                                    post_id = str(ev["args"]["postId"])
+                                    validator = str(ev["args"]["validator"])
+                                    assertion_index = int(ev["args"]["asertionIndex"])+1
 
-                                payload_v2 = build_assertion_validation_payload_v2(
-                                    mode="BLOCKCHAIN",
-                                    assertion=assertion,
-                                    storage=SourceDocumentStorage.IPFS,
-                                    post_id=post_id,
-                                    cid=cid_post,
-                                    order_id=None,
-                                    origin_url=assertions_document.post.source_url,
-                                    origin_domain=assertions_document.post.source_domain,
-                                )
-                                logger.info(f"[news-chain] built assertion-validation-payload-v2 assertion_id={assertion.assertion_id}")
+                                    logger.info(
+                                        f"📨 ValidationRequested | "
+                                        f"post={post_id} "
+                                        f"assertion={assertion_index} "
+                                        f"validator={validator} "
+                                        f"tx={tx_hash}"
+                                    )
 
-                                msg = RequestValidationRequest(
-                                    order_id="",
-                                    payload=RequestValidationPayload(
-                                        postId=post_id,
-                                        idValidator=validator,
-                                        idAssertion=str(assertion.assertion_id),
-                                        text=assertion.text,
-                                        assertion_validation_payload=payload_v2,
-                                        source_document_cid=cid_post,
-                                    ),
-                                )
-                                
-                                logger.info(
-                                    f"📦 Mensaje Kafka construido | "
-                                    f"topic={KAFKA_RESPONSE_TOPIC} "
-                                    f"post={post_id} assertion={assertion_index}"
-                                )
-                                await producer.send_and_wait(
-                                    KAFKA_RESPONSE_TOPIC,
-                                    msg.model_dump_json().encode(),
-                                )
-                                
-                                logger.info(
-                                    f"[news-chain] forwarding blockchain event to Kafka post_id={post_id} assertion_index={assertion_index - 1}"
-                                )
-                                continue  # Si se procesó como ValidationRequested, no intentamos ValidationSubmitted
+                                    # ------------------------------------------------
+                                    # Obtener CID del documento
+                                    # ------------------------------------------------
+                                    raw_multihash = ev["args"]["postDocument"]
+                                    logger.info(f"🔗 Multihash recibido del contrato: {raw_multihash}")
 
-                            except Exception as e:
-                                if "event signature did not match" in str(e):
-                                    pass  # No es este evento, continuar
-                                else:
-                                    logger.error(f"❌ Error procesando ValidationRequested: {str(e)}")
+                                    cid_post = multihash_to_base58_dict(raw_multihash)
+                                    logger.info(f"🌍 CID convertido a base58: {cid_post}")
 
-                            # =================================================
-                            # ValidationSubmitted
-                            # =================================================
-                            try:
-                                ev = validation_submitted_event.process_log(log)
+                                    # ------------------------------------------------
+                                    # Descargar documento desde IPFS
+                                    # ------------------------------------------------
+                                    logger.info(f"📥 Descargando documento desde IPFS | cid={cid_post}")
+                                    post_json = ipfs_get_json(cid_post)
 
-                                post_id = str(ev["args"]["postId"])
-                                validator = str(ev["args"]["validator"])
-                                assertion_index = int(ev["args"]["asertionIndex"])+1
+                                    if not post_json:
+                                        logger.warning(f"⚠️ Documento IPFS vacío o no encontrado | cid={cid_post}")
+                                        continue
 
-                                logger.info(
-                                    f"📨 ValidationSubmitted | "
-                                    f"post={post_id} "
-                                    f"assertion={assertion_index} "
-                                    f"validator={validator} "
-                                    f"tx={tx_hash}"
-                                )
+                                    logger.info("🧩 Documento JSON recuperado correctamente desde IPFS")
+                                    assertions_document = AssertionsDocumentV2(**post_json)
+                                    logger.info(f"[news-chain] loaded assertions-document-v2 from IPFS cid={cid_post}")
 
-                                #cid_post = multihash_to_base58_dict(
-                                #    ev["args"]["postDocument"]
-                                #)
-                                cid_validation = multihash_to_base58_dict(
-                                    ev["args"]["validationDocument"]
-                                )
+                                    assertion = next((item for item in assertions_document.assertions if int(item.assertion_index) == int(assertion_index - 1)), None)
+                                    if assertion is None:
+                                        logger.warning(f"⚠️ Assertion no encontrada en documento | post={post_id} assertion_index={assertion_index - 1}")
+                                        continue
 
-                                #post_json = json.loads(ipfs_get_text(cid_post))
-                                raw_validation = json.loads(ipfs_get_text(cid_validation))
+                                    payload_v2 = build_assertion_validation_payload_v2(
+                                        mode="BLOCKCHAIN",
+                                        assertion=assertion,
+                                        storage=SourceDocumentStorage.IPFS,
+                                        post_id=post_id,
+                                        cid=cid_post,
+                                        order_id=None,
+                                        origin_url=assertions_document.post.source_url,
+                                        origin_domain=assertions_document.post.source_domain,
+                                    )
+                                    logger.info(f"[news-chain] built assertion-validation-payload-v2 assertion_id={assertion.assertion_id}")
 
-                                content_str = raw_validation.get("content", "")
-
-                                # Si viene como b'...'
-                                if content_str.startswith("b'") or content_str.startswith('b"'):
-                                    # Convertir string representando bytes → bytes reales
-                                    content_bytes = ast.literal_eval(content_str)
-                                    content_str = content_bytes.decode("utf-8")
-
-                                validation_json = json.loads(content_str)
-
-                                msg = ValidationCompletedResponse(
-                                    order_id="",
-                                    payload=ValidationCompletedPayload(
-                                        postId=post_id,
-                                        idValidator=validator,
-                                        idAssertion=str(assertion_index),
-                                        approval=validation_json.get("estado"),
-                                        text=validation_json.get("descripcion", ""),
-                                        tx_hash=tx_hash,
-                                        validator_alias=validation_json.get(
-                                            "validator_alias", ""
+                                    msg = RequestValidationRequest(
+                                        order_id="",
+                                        payload=RequestValidationPayload(
+                                            postId=post_id,
+                                            idValidator=validator,
+                                            idAssertion=str(assertion.assertion_id),
+                                            text=assertion.text,
+                                            assertion_validation_payload=payload_v2,
+                                            source_document_cid=cid_post,
                                         ),
-                                        sources=validation_json.get("sources") or [],
-                                        sources_declared=validation_json.get("sources_declared") or [],
-                                        evidence_used=validation_json.get("evidence_used") or [],
-                                        evidence_validation=validation_json.get("evidence_validation"),
-                                        llm_usage=validation_json.get("llm_usage"),
-                                        resolved_model=validation_json.get("resolved_model"),
-                                        evidence_search_response=validation_json.get("evidence_search_response"),
-                                        execution_status=ValidationExecutionStatus.COMPLETED,
-                                    ),
-                                )
+                                    )
+                                
+                                    logger.info(
+                                        f"📦 Mensaje Kafka construido | "
+                                        f"topic={KAFKA_RESPONSE_TOPIC} "
+                                        f"post={post_id} assertion={assertion_index}"
+                                    )
+                                    await producer.send_and_wait(
+                                        KAFKA_RESPONSE_TOPIC,
+                                        msg.model_dump_json().encode(),
+                                    )
+                                
+                                    logger.info(
+                                        f"[news-chain] forwarding blockchain event to Kafka post_id={post_id} assertion_index={assertion_index - 1}"
+                                    )
+                                    continue  # Si se procesó como ValidationRequested, no intentamos ValidationSubmitted
 
-                                await producer.send_and_wait(
-                                    KAFKA_RESPONSE_TOPIC,
-                                    msg.model_dump_json().encode(),
-                                )
+                                except Exception as e:
+                                    if "event signature did not match" in str(e):
+                                        pass  # No es este evento, continuar
+                                    else:
+                                        logger.error(f"❌ Error procesando ValidationRequested: {str(e)}")
+                                        raise
 
-                            except Exception as e:
-                                logger.error(f"❌ Error procesando ValidationSubmitted: {str(e)}")
-                                pass
+                                # =================================================
+                                # ValidationSubmitted
+                                # =================================================
+                                try:
+                                    ev = validation_submitted_event.process_log(log)
 
-                last_block = latest
+                                    post_id = str(ev["args"]["postId"])
+                                    validator = str(ev["args"]["validator"])
+                                    assertion_index = int(ev["args"]["asertionIndex"])+1
 
+                                    logger.info(
+                                        f"📨 ValidationSubmitted | "
+                                        f"post={post_id} "
+                                        f"assertion={assertion_index} "
+                                        f"validator={validator} "
+                                        f"tx={tx_hash}"
+                                    )
+
+                                    #cid_post = multihash_to_base58_dict(
+                                    #    ev["args"]["postDocument"]
+                                    #)
+                                    cid_validation = multihash_to_base58_dict(
+                                        ev["args"]["validationDocument"]
+                                    )
+
+                                    #post_json = json.loads(ipfs_get_text(cid_post))
+                                    validation_json = ipfs_get_json(cid_validation)
+                                    msg = validation_response_from_document(
+                                        validation_json, post_id, assertion_index, validator, tx_hash)
+
+                                    await producer.send_and_wait(
+                                        KAFKA_RESPONSE_TOPIC,
+                                        msg.model_dump_json().encode(),
+                                    )
+
+                                except Exception as e:
+                                    if "event signature did not match" not in str(e):
+                                        logger.error(f"❌ Error procesando ValidationSubmitted: {str(e)}")
+                                        raise
+
+                        last_block = block
+
+            except Exception:
+                logger.exception("Blockchain event publication pending; retrying block")
             await asyncio.sleep(2)
 
     finally:
@@ -788,6 +767,7 @@ async def consume_register_kafka():
         bootstrap_servers=KAFKA_BOOTSTRAP,
         group_id="trustnews-api-group",
         auto_offset_reset="earliest",
+        **consumer_size_kwargs(),
         **kafka_security_kwargs(),
     )
     producer = AIOKafkaProducer(bootstrap_servers=KAFKA_BOOTSTRAP, **kafka_security_kwargs())
@@ -797,7 +777,7 @@ async def consume_register_kafka():
         await producer.start()
         logger.info(f"✅ Conectado a Kafka. Escuchando: {KAFKA_REQUEST_TOPIC}")
 
-        async for msg in consumer:
+        async def process(value):
             payload_msg = {}
             start_time = asyncio.get_event_loop().time()
             stage = "PAYLOAD_VALIDATION"
@@ -805,7 +785,7 @@ async def consume_register_kafka():
             
             try:
                 # 1. Parsear el mensaje JSON
-                payload_msg = json.loads(msg.value.decode())
+                payload_msg = json.loads(value.decode())
                 order_id = payload_msg.get("order_id", str(uuid.uuid4()))
                 
                 logger.info(f"--- [START {order_id}] Mensaje recibido de Kafka ---")
@@ -860,11 +840,13 @@ async def consume_register_kafka():
                 response_model = BlockchainRegisteredResponse(
                     action="blockchain_registered",
                     order_id=order_id,
+                    evaluation=payload_msg.get("evaluation", {}),
                     payload=result
                 )
 
                 # 7. Paso 4: Publicar resultado en el tópico de respuesta
                 logger.info(f"[{order_id}] 📤 Publicando resultado en {KAFKA_RESPONSE_TOPIC}...")
+                stage = "RESPONSE_PUBLICATION"
                 await producer.send_and_wait(
                     KAFKA_RESPONSE_TOPIC, 
                     response_model.model_dump_json(exclude_none=True).encode("utf-8")
@@ -877,6 +859,7 @@ async def consume_register_kafka():
                 logger.error(f"[{payload_msg.get('order_id', 'N/A')}] ❌ Error de validación: {ve}")
                 failure = BlockchainRegistrationFailedResponse(
                     order_id=payload_msg.get("order_id", ""),
+                    evaluation=payload_msg.get("evaluation", {}),
                     payload={
                         "stage": stage,
                         "code": "BLOCKCHAIN_CONTRACT_VALIDATION_FAILED",
@@ -890,10 +873,13 @@ async def consume_register_kafka():
                     failure.model_dump_json(exclude_none=True).encode("utf-8"),
                 )
             except Exception as e:
+                if stage in {"IPFS_READ", "TX_SUBMIT", "TX_MINING", "EVENT_PARSE", "RESPONSE_PUBLICATION"}:
+                    raise
                 # logger.exception nos dará el traceback completo en Stern
                 logger.exception(f"[{payload_msg.get('order_id', 'N/A')}] 💥 Error inesperado: {e}")
                 failure = BlockchainRegistrationFailedResponse(
                     order_id=payload_msg.get("order_id", ""),
+                    evaluation=payload_msg.get("evaluation", {}),
                     payload={
                         "stage": stage,
                         "code": "BLOCKCHAIN_REGISTRATION_FAILED",
@@ -906,6 +892,18 @@ async def consume_register_kafka():
                     KAFKA_RESPONSE_TOPIC,
                     failure.model_dump_json(exclude_none=True).encode("utf-8"),
                 )
+
+        async def terminal(value, error):
+            data = json.loads(value)
+            cid = data.get("payload", {}).get("cid")
+            if cid:
+                await asyncio.to_thread(require_no_pending_transaction, w3, ACCOUNT_ADDRESS)
+                existing = await asyncio.to_thread(contract.functions.getNewByCid(cid_to_multihash_tuple(cid)).call)
+                if existing:
+                    raise RuntimeError("BLOCKCHAIN_RESULT_PUBLICATION_PENDING")
+            await publish_terminal_error(producer, value, error)
+
+        await consume_at_least_once(consumer, process, name="registration", on_terminal=terminal)
 
     except Exception as e:
         logger.error(f"Fallo crítico en el loop del consumidor: {e}")
@@ -923,5 +921,13 @@ async def startup_event():
     asyncio.create_task(blockchain_event_listener())
     logger.info("🚀 Agente de eventos blockchain iniciado")
         
-    asyncio.create_task(consume_register_kafka())
+    app.state.kafka_consumer_task = asyncio.create_task(supervise_consumer(consume_register_kafka))
     logger.info("Kafka consumer iniciado en background")
+
+
+@app.on_event("shutdown")
+async def shutdown_event():
+    task = getattr(app.state, "kafka_consumer_task", None)
+    if task:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)

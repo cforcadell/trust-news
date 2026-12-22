@@ -77,6 +77,22 @@ test('renders TRUE consensus and FALSE weighted majority as weight, never probab
     assert.doesNotMatch(html.toLowerCase(), /probabilidad|probability|confidence/);
 });
 
+test('workbench consensus shows decision, weights and validator votes without JSON', () => {
+    const context = createContext('es');
+    const html = context.renderConsensusDetail(result('TRUE', 'WEIGHTED_MAJORITY', 'TRUE_WEIGHT_EXCEEDS_FALSE_WEIGHT', {
+        details: [
+            { validator: 'validator-one', result: 'TRUE', effective_weight: 1 },
+            { validator: 'validator-two', result: 'FALSE', effective_weight: 0.5 }
+        ]
+    }));
+    assert.match(html, /Distribución del peso/);
+    assert.match(html, /Votos computados por validador/);
+    assert.match(html, /validator-one/);
+    assert.match(html, /validator-two/);
+    assert.match(html, /width:57\.14%/);
+    assert.doesNotMatch(html, /json-tree|<pre|<section|\"validator\"|\"distribution\"/);
+});
+
 test('explains every inconclusive decision in Spanish', () => {
     const context = createContext('es');
     const tie = context.decisionPresentation(result('UNKNOWN', 'NO_CONSENSUS', 'TRUE_FALSE_WEIGHT_TIE'));
@@ -102,6 +118,7 @@ test('decision translations are available in English', () => {
 });
 
 function installSummaryFunction(context) {
+    vm.runInContext(functionBlock('isTerminalOrderStatus', 'orderPollingDurationMs'), context);
     Object.assign(context, {
         getExpectedValidationCount: order => Object.values(order.validations || {}).reduce((n, values) => n + Object.keys(values || {}).length, 0),
         collectOrderAssertions: assertions => assertions || [],
@@ -176,7 +193,7 @@ test('automatic completion is terminal, shows unanswered validations, and transl
 test('terminal process presentation never labels the result provisional', () => {
     const context = createContext('es');
     context.isTerminalOrderStatus = status => ['VALIDATED', 'VALIDATED_WITH_ERRORS', 'ERROR'].includes(String(status));
-    vm.runInContext(functionBlock('buildProcessResultPresentation', 'renderOrderProcess'), context);
+    vm.runInContext(functionBlock('buildProcessResultPresentation', 'centerCurrentPhase'), context);
 
     const presentation = context.buildProcessResultPresentation(
         { status: 'VALIDATED_WITH_ERRORS' },
@@ -253,4 +270,58 @@ test('multi-assertion summary preserves no-consensus and insufficiency distribut
     );
     assert.match(summary.conclusionText, /1 without consensus/);
     assert.match(summary.conclusionText, /1 with insufficient evidence/);
+});
+
+test('summary distinguishes pending decisions, opens the chosen assertion despite old filters and escapes content', () => {
+    for (const language of ['es', 'en']) {
+        const context = createContext(language);
+        installSummaryFunction(context);
+        const state = { filter: 'confirmed', category: '3', subtab: 'consensus' };
+        let open;
+        let active;
+        Object.assign(context, {
+            workbenchState: state,
+            activateOrderTab: key => { active = key; },
+            orderValidationPending: order => order.status === 'VALIDATION_PENDING',
+            getAssertionResult: (order, id) => order.assertion_results[id],
+            extractAssertionText: assertion => assertion.text
+        });
+        vm.runInContext(functionBlock('assertionOutcome', 'activateOrderTab'), context);
+        const button = { dataset: { assertionId: '2' }, addEventListener: (_, fn) => { open = fn; } };
+        const target = { querySelector: () => null, querySelectorAll: () => [button] };
+        context.renderOrderSummary(target, {
+            order_id: 'sample', status: 'VALIDATION_PENDING', validators_pending: 1,
+            generation_execution_metrics: { discarded_assertion_count: 1, discarded_assertions: [{ assertion_index: 2, code: 'TOPIC_CATEGORY_MISMATCH' }] },
+            assertions: [{ idAssertion: '1', text: '<img>' }, { idAssertion: '2', text: 'Example' }],
+            assertion_results: {
+                1: { verdict: 'TRUE' },
+                2: { verdict: 'UNKNOWN', decision_status: 'NO_VALID_RESPONSES' }
+            }
+        });
+        assert.match(target.innerHTML, language === 'es' ? /1 de 2 con resultado/ : /1 of 2 assessed/);
+        assert.match(target.innerHTML, language === 'es' ? /Tema y categoría incompatibles/ : /Incompatible topic and category/);
+        assert.match(target.innerHTML, /outcome-badge pending/);
+        assert.doesNotMatch(target.innerHTML, /<img>|ui\.|summary\.|1 confirmadas/);
+        open();
+        assert.equal(active, 'workbench');
+        assert.equal(state.assertionId, '2');
+        assert.equal(state.filter, 'all');
+        assert.equal(state.category, 'all');
+        assert.equal(state.subtab, 'validators');
+        assert.ok(state.detailOpen && state.reveal);
+    }
+});
+
+test('phase 1 shows weighted tie, preselected discrepancy and provisional count', () => {
+    const context = createContext('es');
+    const data = result('UNKNOWN', 'NO_CONSENSUS', 'TRUE_FALSE_WEIGHT_TIE', {
+        distribution: { raw_weight: { TRUE: 2, FALSE: 2, UNKNOWN: 0 } },
+        indicators: { disagreement: true, preselected_disagreement: true, provisional: true, pending_count: 1 },
+        details: [{ validator: 'local', result: 'TRUE', effective_weight: 2, preselected_domains: true }]
+    });
+    const html = context.renderConsensusDetail(data);
+    assert.match(html, /mismo peso/);
+    assert.match(html, /Discrepancia con el validador de dominios preseleccionados/);
+    assert.match(html, /1 pendientes/);
+    assert.match(html, /Dominios preseleccionados/);
 });

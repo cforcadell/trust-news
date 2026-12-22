@@ -5,6 +5,7 @@ from typing import Any
 
 VERDICTS = {0: "UNKNOWN", 1: "TRUE", 2: "FALSE"}
 NUMBER = re.compile(r"\d+(?:(?:[.,]\d+)+)?")
+GROUPED_SPACES = re.compile(r"(?<!\d)\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?!\d)")
 NEGATION = {"no", "not", "never", "nunca", "jamás", "sin", "ningún", "ninguna"}
 LEGAL_IDENTIFIER = re.compile(r"\b\d{4}\s*/\s*\d{1,4}\b")
 PERCENTAGE = re.compile(r"(?<!\d)(\d+(?:[.,]\d+)?)\s*(?:%|por\s+ciento\b)", re.IGNORECASE)
@@ -82,9 +83,13 @@ def _number_value(value: str) -> float:
     return float(raw)
 
 
+def _normalize_grouped_spaces(text: str) -> str:
+    return GROUPED_SPACES.sub(lambda match: re.sub(r"\s", "", match.group()), text)
+
+
 def assertion_anchors(text: str) -> dict[str, Any]:
     """Extract comparable factual anchors; values remain typed by their role."""
-    value = str(text or "")
+    value = _normalize_grouped_spaces(str(text or ""))
     legal_ids = {re.sub(r"\s+", "", match.group(0)) for match in LEGAL_IDENTIFIER.finditer(value)}
     dates = {
         f"{int(year):04d}-{MONTHS[month.lower()]:02d}-{int(day):02d}"
@@ -156,7 +161,7 @@ def anchor_conflicts(expected: dict[str, Any], actual_text: str) -> tuple[list[s
 
 def numbers_in(text: str) -> list[float]:
     """Return locale-independent numbers observed in a piece of text."""
-    return [_number_value(value) for value in NUMBER.findall(str(text or ""))]
+    return [_number_value(value) for value in NUMBER.findall(_normalize_grouped_spaces(str(text or "")))]
 
 
 def approximate_value_matches_text(spec: dict[str, Any], text: str) -> bool:
@@ -174,7 +179,7 @@ def missing_expected_numbers(expected: dict[str, Any], actual_text: str) -> list
     actual_numbers = numbers_in(actual_text)
     equivalents = expected.get("approximate_values") or []
     missing = []
-    for literal in NUMBER.findall(str(expected.get("text") or "")):
+    for literal in NUMBER.findall(_normalize_grouped_spaces(str(expected.get("text") or ""))):
         value = _number_value(literal)
         if any(observed == value for observed in actual_numbers):
             continue
@@ -223,7 +228,7 @@ def assertion_identifier(assertion: dict[str, Any], index: int) -> str:
     )
 
 
-def match_assertions(case: dict[str, Any], generated: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def match_assertions(case: dict[str, Any], generated: list[dict[str, Any]], *, include_verdict: bool = True) -> list[dict[str, Any]]:
     threshold = float(case.get("match_threshold") or 0.5)
     candidates: list[tuple[float, int, int, list[str]]] = []
     for expected_index, expected in enumerate(case["assertions"]):
@@ -253,7 +258,7 @@ def match_assertions(case: dict[str, Any], generated: list[dict[str, Any]]) -> l
             actual_category = actual.get("category_id")
         matches.append({
             "expected_id": expected["id"],
-            "expected_verdict": normalize_verdict(expected["expected_verdict"]),
+            **({"expected_verdict": normalize_verdict(expected["expected_verdict"])} if include_verdict else {}),
             "expected_category_ids": sorted(expected_categories),
             "generated_index": generated_index,
             "generated_id": assertion_identifier(actual, generated_index),

@@ -28,8 +28,8 @@ def missing_pairs(order: dict, validations: dict | None = None) -> set[tuple[str
     return expected_pairs(order) - received
 
 
-def completed_status(validations: dict) -> str:
-    has_errors = any(
+def completed_status(validations: dict, generation_metrics: dict | None = None) -> str:
+    has_errors = (generation_metrics or {}).get("generation_outcome") == "PARTIAL" or any(
         result.get("execution_status") == "ERROR"
         for validator_results in validations.values()
         for result in validator_results.values()
@@ -54,3 +54,31 @@ def mongo_utc_datetime(value: datetime) -> datetime:
     if value.tzinfo is None:
         return value.replace(tzinfo=timezone.utc)
     return value.astimezone(timezone.utc)
+
+
+async def order_execution_allowed(order_id: str, *, assertion_id: str | None = None,
+                                  validator_id: str | None = None) -> bool:
+    """Ask the orchestrator whether a Kafka request still needs costly work."""
+    import os
+    from urllib.parse import quote
+
+    import httpx
+    from common.security.engine import internal_headers
+
+    enabled = os.getenv("S03_ENABLED", "false").lower() == "true"
+    url = os.getenv("NEWS_HANDLER_URL", "https://news-handler.apis.svc.cluster.local:9443" if enabled
+                    else "http://news-handler.apis.svc.cluster.local:8072")
+    if enabled and not url.startswith("https://"):
+        raise RuntimeError("Protected News Handler URL requires HTTPS")
+    params = {} if assertion_id is None else {"assertion_id": assertion_id, "validator_id": validator_id}
+    scope = "assermetry-news-handler"
+    endpoint = f"{url.rstrip('/')}/internal/orders/{quote(order_id, safe='')}/execution"
+    headers = await internal_headers(scope)
+    async with httpx.AsyncClient(timeout=10.0, verify=os.getenv("S03_CA_FILE") or True) as client:
+        response = await client.get(endpoint, params=params, headers=headers)
+        if response.status_code == 401 and enabled:
+            # An audience can change while the old service token is still cached.
+            refreshed = await internal_headers(scope, rejected_authorization=headers.get("Authorization"))
+            response = await client.get(endpoint, params=params, headers=refreshed)
+        response.raise_for_status()
+        return response.json()["allowed"] is True

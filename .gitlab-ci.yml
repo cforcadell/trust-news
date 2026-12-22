@@ -109,6 +109,18 @@ build:
 # ---------------------------------------------------------
 # PREFLIGHT
 # ---------------------------------------------------------
+check_prod_evaluation_code:
+  stage: preflight
+  image: python:3.12-slim
+  tags:
+    - hetzner-runner
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" && ($PIPELINE_ACTION == "deploy" || $PIPELINE_ACTION == "preflight") && $PROFILE == "apis-frontend-prod"'
+    - when: never
+  script:
+    - python -m pip install --quiet --disable-pip-version-check pytest==8.3.5 fastapi==0.101.1 pydantic==2.7.1 PyJWT==2.10.1 requests==2.32.3 urllib3==2.2.3
+    - PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=api python -m pytest -q tests/api/test_prod_evaluation_gate.py
+
 check_phase6_origin_tls:
   stage: preflight
   image: alpine:3.19
@@ -132,10 +144,18 @@ check_phase6_origin_tls:
 
   before_script:
     - !reference [.kube_access, before_script]
-    - apk add --no-cache python3
+    - apk add --no-cache python3 py3-yaml
 
   script:
     - echo "Comprobando TLSStore y certificado público servido antes de desplegar"
+    - |
+      if [ "$PROFILE" = "apis-frontend-prod" ]; then
+        python3 scripts/ci/check-evaluation-profile.py \
+          --runtime-overlay k8s/s03/runtime/overlays/prod \
+          --consumer-overlay k8s/apis/news-handler/overlays/prod \
+          --consumer-overlay k8s/apis/source-router/overlays/prod \
+          --consumer-overlay k8s/apis/evidence-search/overlays/prod
+      fi
     - |
       test "$(kubectl get tlsstore default -n "$ORIGIN_TLS_NAMESPACE" -o jsonpath='{.spec.defaultCertificate.secretName}')" = "$ORIGIN_TLS_SECRET_NAME" || {
         echo "ERROR: TLSStore/default no referencia el Secret configurado"
@@ -214,6 +234,8 @@ deploy:
     - job: build
     - job: check_phase6_origin_tls
       optional: true
+    - job: check_prod_evaluation_code
+      optional: true
 
   rules:
     - if: '$CI_PIPELINE_SOURCE == "web" && $PIPELINE_ACTION == "deploy"'
@@ -222,7 +244,7 @@ deploy:
 
   before_script:
     - !reference [.kube_access, before_script]
-    - apk add --no-cache python3
+    - apk add --no-cache python3 py3-yaml
     - curl -Lo skaffold "https://storage.googleapis.com/skaffold/releases/$SKAFFOLD_VERSION/skaffold-linux-amd64"
     - install skaffold /usr/local/bin/
     - curl -Lo /tmp/helm.tar.gz "https://get.helm.sh/helm-$HELM_VERSION-linux-amd64.tar.gz"
@@ -378,6 +400,10 @@ deploy:
         apis-frontend-prod)
           kubectl rollout status deployment -n apis --timeout=120s
           kubectl rollout status deployment/frontend-web -n frontend --timeout=120s
+          test "$(kubectl get configmap s03-runtime -n apis -o jsonpath='{.data.EVALUATION_POLICY_PROFILE}')" = "prod" || {
+            echo "ERROR: el perfil de evaluación desplegado no es prod"
+            exit 1
+          }
           test "$(kubectl get ingress frontend-ingress -n frontend -o jsonpath='{.spec.rules[0].http.paths[0].path}')" = "/gui" || {
             echo "ERROR: frontend-ingress no publica el frontend bajo /gui"
             exit 1

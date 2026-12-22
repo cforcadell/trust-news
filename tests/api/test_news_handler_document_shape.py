@@ -504,6 +504,66 @@ def test_http_publication_failure_closes_order_and_releases_quota(monkeypatch, w
     assert quota_steps == ["release"]
 
 
+def test_full_cold_publication_persists_bson_safe_event(monkeypatch, tmp_path):
+    from bson import BSON
+    from unittest.mock import AsyncMock
+
+    module = load_news_handler_module()
+    monkeypatch.setattr(module, "S03_ENABLED", False)
+    monkeypatch.setenv("EVALUATION_ALLOW_COLD", "true")
+    monkeypatch.setenv("EVALUATION_ARTIFACT_ROOT", str(tmp_path))
+    order = {}
+    events = []
+
+    async def save(document):
+        order.update(document)
+
+    async def insert_event(event):
+        BSON.encode(event)
+        events.append(event)
+
+    finish = AsyncMock()
+    monkeypatch.setattr(module, "reserve_order_integration_quota", AsyncMock(return_value=({"operation_id": "test-operation"}, None)))
+    monkeypatch.setattr(module, "finish_order_quota", finish)
+    monkeypatch.setattr(module, "save_order_doc", save)
+    monkeypatch.setattr(module, "get_order_doc", AsyncMock(return_value=order))
+    monkeypatch.setattr(module, "orders_collection", SimpleNamespace(update_one=AsyncMock()))
+    monkeypatch.setattr(module, "events_collection", SimpleNamespace(insert_one=insert_event))
+    monkeypatch.setattr(module, "producer", SimpleNamespace(send_and_wait=AsyncMock()))
+    request = SimpleNamespace(headers={}, state=SimpleNamespace(s03_call=SimpleNamespace(
+        actor_type="human", user_roles=("trust-admin",), user_username="evaluation-test")))
+    req = module.PublishRequest(text="Texto", evaluation={"level": "FULL", "cache_mode": "COLD"})
+    result = asyncio.run(module.publish_new(req, "client", request))
+
+    assert result["evaluation"]["run_id"] == result["order_id"]
+    assert events[0]["payload"]["evaluation"]["run_id"] == result["order_id"]
+    assert finish.await_args.args[-1] == "consume"
+
+
+def test_authorized_order_export_hydrates_generation_trace(monkeypatch, tmp_path):
+    from copy import deepcopy
+    from unittest.mock import AsyncMock
+
+    module = load_news_handler_module()
+    monkeypatch.setenv("EVALUATION_ARTIFACT_ROOT", str(tmp_path))
+    trace = {"model": "model", "structured_attempts": 1}
+    capture = module.project_evaluation({"evaluation_trace": trace}, {"level": "FULL"},
+        order_id="order", stage="assertions_generated")["evaluation_capture"]
+    document = {"order_id": "order", "client_id": "client", "status": "VALIDATED",
+                "created_at": "2026-01-01T00:00:00+00:00", "generation_evaluation_capture": capture}
+    monkeypatch.setattr(module, "orders_collection", SimpleNamespace(find_one=AsyncMock(side_effect=lambda *_: deepcopy(document))))
+    monkeypatch.setattr(module, "attach_validator_config_snapshots", lambda *_: None)
+    monkeypatch.setattr(module, "load_validator_type_weights", AsyncMock())
+    monkeypatch.setattr(module, "calculate_order_assertion_results", lambda *_: {})
+    request = SimpleNamespace(state=SimpleNamespace(s03_call=SimpleNamespace(actor_type="human", user_roles=("trust-admin",))))
+    authorized = asyncio.run(module.get_order("order", request, True, "client", False))
+    assert authorized["generation_evaluation_trace"] == trace
+    assert authorized["generation_evaluation_capture"]["artifact_availability"] == "AVAILABLE"
+    ordinary = asyncio.run(module.get_order("order", request, False, "client", False))
+    assert "generation_evaluation_trace" not in ordinary
+    assert "artifact_refs" not in ordinary["generation_evaluation_capture"]
+
+
 @pytest.mark.parametrize("status,operation,expected", [
     ("ASSERTIONS_REQUESTED", "generation", True),
     ("VALIDATED", "generation", False),

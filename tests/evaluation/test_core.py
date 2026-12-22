@@ -21,9 +21,10 @@ def test_active_and_historical_datasets_load_separately():
     assert len(active) == 11
     assert all("suite:official-gold-v0" in case.get("tags", []) for case in active)
 
-    historical = load_datasets([
-        str(ROOT / "tests/data/benchmark/resources/cases/historical/pre-gold-v0")
-    ])
+    historical_dir = ROOT / "tests/data/benchmark/resources/cases/historical/pre-gold-v0"
+    # The long synthetic generation-only fixture has no verdict annotations.
+    historical = load_datasets([str(path) for path in sorted(historical_dir.glob("*.json"))
+                                if path.name != "long-europe-2025-synthetic-v1.json"])
     assert {case["id"] for case in historical} >= {
         "eu-institutions-and-law-v1", "eu-renewable-energy-policy-v1",
         "eu-news-2025-v2", "eu-official-statistics-2025-v2",
@@ -54,9 +55,18 @@ def test_missing_expected_numbers_parses_grouped_spanish_number():
     expected = {"text": "La población de España fue de 49.128.297 habitantes."}
 
     assert missing_expected_numbers(expected, expected["text"]) == []
+    assert missing_expected_numbers(expected, "La población fue de 49\u202f128\u202f297 habitantes.") == []
     assert missing_expected_numbers(expected, "La población de España fue de 49.128.296 habitantes.") == [
         "49.128.297"
     ]
+
+
+def test_grouped_unicode_spaces_match_quantity_anchor():
+    expected = {"id": "population", "text": "España tenía 49.128.297 habitantes.",
+                "required_terms": ["España", "49.128.297", "habitantes"], "expected_verdict": "TRUE"}
+    case = {"assertions": [expected]}
+    actual = [{"text": "España tenía 49\u202f128\u202f297 habitantes."}]
+    assert match_assertions(case, actual)[0]["match_status"] != "INCOMPATIBLE"
 
 
 def test_numeric_conflict_is_linked_but_not_scored_as_same_assertion():

@@ -207,6 +207,8 @@ class ApiClient:
             },
             method=method,
         )
+        if method == "POST" and path.rstrip("/") in {"/orders/publishNew", "/orders/publishWithAssertions"}:
+            request.add_header("Idempotency-Key", uuid.uuid4().hex)
         context = ssl.create_default_context() if self.verify_tls else ssl._create_unverified_context()
         try:
             with urllib.request.urlopen(request, timeout=self.timeout, context=context) as response:
@@ -224,7 +226,18 @@ class ApiClient:
             raise BenchmarkError(f"Respuesta no JSON en {method} {path}") from exc
 
     def get(self, path: str) -> Any:
-        return self.request("GET", path)
+        # A rolling restart can interrupt a read even though the order remains
+        # active. Retry only safe reads; publication is never retried here.
+        for attempt in range(3):
+            try:
+                return self.request("GET", path)
+            except BenchmarkError as exc:
+                transient = (exc.status in {502, 503, 504} if isinstance(exc, ApiError)
+                             else isinstance(exc.__cause__, urllib.error.URLError))
+                if not transient or attempt == 2:
+                    raise
+                trace("http.get.retry", attempt=attempt + 1, status=getattr(exc, "status", None))
+                time.sleep(2 ** (attempt + 1))
 
     def post(self, path: str, body: Any) -> Any:
         return self.request("POST", path, body)

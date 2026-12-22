@@ -11,13 +11,14 @@ def publish_and_wait(client, dataset, wait_for_order, *, timeout_seconds=600, po
         raise EvaluationError("Required evaluation capture is not supported; no order created")
     policy = {"schema_version": "evaluation-context-v1", "level": evaluation_level, "cache_mode": cache_mode}
     published = client.post("/orders/publishNew", {"text": dataset["news"], "validation_mode": "LIGHT", "evaluation": policy})
-    if (published.get("evaluation") or {}).get("level") != evaluation_level:
-        raise EvaluationError("Server did not acknowledge the required evaluation policy")
     order_id = str(published.get("order_id") or "")
     if not order_id:
         raise EvaluationError("publishNew did not return order_id")
     if on_publish:
         on_publish(order_id)
+    acknowledged = published.get("evaluation") or {}
+    if acknowledged.get("level") != evaluation_level or acknowledged.get("cache_mode") != cache_mode:
+        raise EvaluationError("Server did not acknowledge the required evaluation policy")
     wait_for_order(client, order_id, timeout_seconds, poll_seconds, progress=progress)
     return client.get(f"/orders/{order_id}?include_evaluation=true")
 

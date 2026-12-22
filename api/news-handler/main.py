@@ -1226,7 +1226,7 @@ async def handle_blockchain_request(order_id: str, cid: str):
         req.model_dump_json().encode("utf-8"),
     )
     logger.info(f"[{order_id}] Mensaje enviado al topic {TOPIC_REQUESTS_BLOCKCHAIN}")
-    await log_event(order_id, req.action, TOPIC_REQUESTS_BLOCKCHAIN, req.payload.model_dump())
+    await log_event(order_id, req.action, TOPIC_REQUESTS_BLOCKCHAIN, req.payload.model_dump(mode="json"))
     return req
 
 
@@ -1316,7 +1316,7 @@ async def process_kafka_message(data: dict):
             return
 
         # Registrar evento de entrada
-        await log_event(order_id, action, TOPIC_RESPONSES, parsed.payload.model_dump())
+        await log_event(order_id, action, TOPIC_RESPONSES, parsed.payload.model_dump(mode="json"))
 
         logger.info(f"📨 [{order_id}] Procesando acción '{action}'...")
 
@@ -1419,7 +1419,7 @@ async def process_kafka_message(data: dict):
                 )
                 await producer.send_and_wait(TOPIC_REQUESTS_IPFS, upload_req.model_dump_json().encode("utf-8"))
                 logger.info(f"[{order_id}] 🌐 Documento enviado al servicio IPFS ({TOPIC_REQUESTS_IPFS}).")
-                await log_event(order_id, upload_req.action, TOPIC_REQUESTS_IPFS, upload_req.payload.model_dump())
+                await log_event(order_id, upload_req.action, TOPIC_REQUESTS_IPFS, upload_req.payload.model_dump(mode="json"))
             except ValidationError as e:
                 logger.exception(f"[{order_id}] Error validando upload_ipfs request: {e}")
 
@@ -2387,7 +2387,7 @@ async def publish_new(req: PublishRequest, client_id: str, request: Request):
         await producer.send_and_wait(TOPIC_REQUESTS_GENERATE, msg.model_dump_json().encode("utf-8"))
         sent = True
         logger.info(f"[{order_id}] Published generate_assertions to Kafka topic {TOPIC_REQUESTS_GENERATE}")
-        await log_event(order_id, msg.action, TOPIC_REQUESTS_GENERATE, msg.payload.model_dump())
+        await log_event(order_id, msg.action, TOPIC_REQUESTS_GENERATE, msg.payload.model_dump(mode="json"))
     except Exception as e:
         if not sent:
             closed = await orders_collection.update_one(
@@ -2565,6 +2565,12 @@ async def get_order(
     if include_evaluation:
         if not may_read_evaluation(request):
             raise HTTPException(403, "Evaluation export is not authorized")
+        if order.get("generation_evaluation_capture"):
+            generation = hydrate_evaluation({"evaluation_capture": order["generation_evaluation_capture"]},
+                                            order_id=order_id)
+            order["generation_evaluation_capture"] = generation["evaluation_capture"]
+            if "evaluation_trace" in generation:
+                order["generation_evaluation_trace"] = generation["evaluation_trace"]
         for validations in (order.get("validations") or {}).values():
             for validator_id, validation in validations.items():
                 validations[validator_id] = hydrate_evaluation(validation, order_id=order_id)

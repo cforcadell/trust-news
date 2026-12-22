@@ -12,4 +12,6 @@ configMapGenerator:
       - S03_TOKEN_URL=https://keycloak.infra.svc.cluster.local:9443/auth/realms/TrustNews/protocol/openid-connect/token
       - S03_USER_CLIENTS=TrustNewsWeb
       - S03_INTEGRATIONS_ENABLED=true
+      - EVALUATION_ALLOWED_INTEGRATIONS=e2e-evaluation-kind
+      - EVALUATION_ALLOW_COLD=true
       - S03_CA_FILE=/etc/s03-ca/ca.crt

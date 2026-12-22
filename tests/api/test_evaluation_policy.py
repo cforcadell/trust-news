@@ -105,6 +105,20 @@ def test_artifact_integrity_and_scope():
     assert public["evidence_validation"] == projected["evidence_validation"]
 
 
+def test_full_projection_preserves_prior_artifacts_when_adding_observations():
+    policy = EvaluationContext(level="FULL")
+    original = result()["evidence_search_response"]
+    projected = project_evaluation(original, policy, order_id="order", validation_id="validator")
+    projected["validator_input"] = {"context": "handoff"}
+    combined = project_evaluation(projected, policy, order_id="order", validation_id="validator")
+    assert len(combined["evaluation_capture"]["artifact_refs"]) == 2
+    hydrated = hydrate_evaluation(combined, order_id="order")
+    assert hydrated["provider_trace"] == original["provider_trace"]
+    assert hydrated["evidences"][0]["evaluation_chunks"] == original["evidences"][0]["evaluation_chunks"]
+    assert hydrated["validator_input"] == {"context": "handoff"}
+    assert hydrated["evaluation_capture"]["artifact_availability"] == "AVAILABLE"
+
+
 @pytest.mark.parametrize("level", ["OFF", "SUMMARY", "FULL"])
 def test_huge_trace_does_not_create_error(level):
     message = {"action": "light_validation_completed", "order_id": "order", "evaluation": {"level": level},

@@ -1034,19 +1034,20 @@ async def test_evaluation_http_route_exposes_actual_trace_only_with_run_id(monke
     from common.utils.evaluation_projection import hydrate_evaluation
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://internal") as client:
         result = await client.post("/routes/resolve", json=request().model_dump(mode="json"),
-                                   headers={"X-Evaluation-Run-ID": run_id})
+                                   headers={"X-Evaluation-Run-ID": run_id, "X-Evaluation-Level": "FULL"})
         assert result.status_code == 200
         trace = hydrate_evaluation(result.json(), order_id=run_id)["evaluation_trace"]
         assert trace["execution_detail"] == "CAPTURED"
         assert trace["planned_queries"][0]["executed"] is True
         assert trace["query_execution"][0]["returned_urls"] == ["https://idescat.cat/data"]
         warm = await client.post("/routes/resolve", json=request().model_dump(mode="json"),
-                                 headers={"X-Evaluation-Run-ID": run_id})
+                                 headers={"X-Evaluation-Run-ID": run_id, "X-Evaluation-Level": "FULL"})
         assert warm.status_code == 200
         warm_trace = hydrate_evaluation(warm.json(), order_id=run_id)["evaluation_trace"]
         assert warm_trace["execution_detail"] == "NOT_EXECUTED_CACHE"
         assert warm_trace["planned_queries"][0]["executed"] is False
-        plain = await client.post("/routes/resolve", json=request().model_dump(mode="json"))
+        plain = await client.post("/routes/resolve", json=request().model_dump(mode="json"),
+                                  headers={"X-Evaluation-Run-ID": run_id})
         assert plain.status_code == 200
         assert "evaluation_trace" not in plain.json()
 

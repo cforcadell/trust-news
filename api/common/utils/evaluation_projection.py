@@ -73,6 +73,12 @@ def project_evaluation(value, context=None, *, stage="validation", order_id=None
                         reason=None if observations else "NOT_RECORDED")
         if observations:
             summary = _summary(observations)
+            if previous and previous.get("requested_level") == policy.level.value:
+                summary = {**(previous.get("summary") or {}), **summary}
+                if previous.get("capture_status") == "TRUNCATED":
+                    manifest.update(capture_status="TRUNCATED", reason=previous.get("reason"))
+                if previous.get("artifact_refs"):
+                    manifest["artifact_refs"] = list(previous["artifact_refs"])
             if len(canonical_bytes(summary)) > SUMMARY_BYTES:
                 summary = {"observation_groups_count": len(observations)}
                 manifest.update(capture_status="TRUNCATED", reason="SUMMARY_BYTE_BUDGET")
@@ -81,7 +87,9 @@ def project_evaluation(value, context=None, *, stage="validation", order_id=None
                 try:
                     reference = save_artifact(observations, order_id=order_id or policy.run_id,
                                               validation_id=validation_id or stage, stage=stage)
-                    manifest["artifact_refs"] = [reference]
+                    references = manifest.setdefault("artifact_refs", [])
+                    if not any(item["artifact_id"] == reference["artifact_id"] for item in references):
+                        references.append(reference)
                     detail = (observations.get("evaluation_trace") or {}).get("chunk_detail")
                     if detail and detail.startswith("NOT_RECORDED"):
                         manifest.update(capture_status="TRUNCATED", reason=detail)
@@ -125,11 +133,12 @@ def hydrate_evaluation(value, *, order_id):
     from common.utils.evaluation_artifacts import load_artifact
     result = deepcopy(value)
     capture = result.get("evaluation_capture") or {}
+    unavailable = False
     for reference in capture.get("artifact_refs", []):
         try:
             detail = load_artifact(reference, order_id=order_id)
         except (OSError, ValueError, KeyError):
-            capture["artifact_availability"] = "UNAVAILABLE"
+            unavailable = True
             continue
         sources = detail.pop("sources", [])
         for source in sources:
@@ -139,7 +148,8 @@ def hydrate_evaluation(value, *, order_id):
             if index < len(evidences) and evidences[index].get("source_id") == sid:
                 evidences[index].update(source)
         result.update(detail)
-        capture["artifact_availability"] = "AVAILABLE"
+    if capture.get("artifact_refs"):
+        capture["artifact_availability"] = "UNAVAILABLE" if unavailable else "AVAILABLE"
     for key in ("route", "evidence_search_response"):
         if isinstance(result.get(key), dict):
             result[key] = hydrate_evaluation(result[key], order_id=order_id)

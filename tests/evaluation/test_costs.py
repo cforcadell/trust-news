@@ -181,6 +181,7 @@ def test_campaign_costs_match_order_and_keep_rate_snapshot(tmp_path):
 
 def test_order_totals_reconcile_generation_validators_and_search():
     diagnostic = _diagnostic()
+    diagnostic["validations"] = diagnostic["validations"][:1]
     diagnostic["order"]["generation"]["observations"].update(
         provider="openrouter", model="model-a", structured_attempts=1,
         usage=[{"prompt_tokens": 200, "completion_tokens": 100}])

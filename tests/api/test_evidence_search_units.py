@@ -18,7 +18,8 @@ CAPTURE_ORDER_ID = "123e4567-e89b-12d3-a456-426614174000"
 
 def capture_request(monkeypatch, tmp_path):
     monkeypatch.setenv("EVALUATION_ARTIFACT_ROOT", str(tmp_path))
-    return Request({"type": "http", "headers": [(b"x-evaluation-run-id", CAPTURE_ORDER_ID.encode())]})
+    return Request({"type": "http", "headers": [(b"x-evaluation-run-id", CAPTURE_ORDER_ID.encode()),
+                                               (b"x-evaluation-level", b"FULL")]})
 
 
 def captured_detail(response):

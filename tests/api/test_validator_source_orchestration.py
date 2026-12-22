@@ -58,14 +58,16 @@ def minimal_payload():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("limit", [1, 3, 5])
 async def test_light_consumer_bounds_parallel_validations(validator, monkeypatch, limit):
+    from test_evaluation_policy import BatchConsumer
+    from unittest.mock import AsyncMock
     monkeypatch.setenv("LIGHT_VALIDATION_MAX_IN_FLIGHT", str(limit))
     active = 0
     peak = 0
     completed = []
 
-    class Consumer:
+    class Consumer(BatchConsumer):
         def __init__(self, *args, **kwargs):
-            self.index = 0
+            super().__init__(*(json.dumps({"index": index}).encode() for index in range(3)))
             self.stopped = False
 
         async def start(self):
@@ -73,19 +75,6 @@ async def test_light_consumer_bounds_parallel_validations(validator, monkeypatch
 
         async def stop(self):
             self.stopped = True
-
-        async def commit(self, offsets):
-            pass
-
-        def __aiter__(self):
-            return self
-
-        async def __anext__(self):
-            if self.index == 3:
-                raise StopAsyncIteration
-            value = json.dumps({"index": self.index}).encode()
-            self.index += 1
-            return SimpleNamespace(value=value, topic="requests", partition=0, offset=self.index - 1)
 
     class Producer:
         def __init__(self, *args, **kwargs):
@@ -109,14 +98,18 @@ async def test_light_consumer_bounds_parallel_validations(validator, monkeypatch
     monkeypatch.setattr(validator, "AIOKafkaProducer", Producer)
     monkeypatch.setattr(validator, "kafka_security_kwargs", lambda: {})
     monkeypatch.setattr(validator, "LightValidationRequest", lambda **data: SimpleNamespace(
-        index=data["index"], order_id="order", payload=SimpleNamespace(idAssertion=str(data["index"]), validation_mode=validator.ValidationMode.LIGHT)))
+        index=data["index"], order_id="order", payload=SimpleNamespace(idAssertion=str(data["index"]),
+            validator_id=validator.ACCOUNT_ADDRESS, validation_mode=validator.ValidationMode.LIGHT)))
+    monkeypatch.setattr(validator, "order_execution_allowed", AsyncMock(return_value=True))
     monkeypatch.setattr(validator, "handle_light_validation_request", handle)
 
-    await validator.consume_light_validation_requests()
+    with pytest.raises(StopAsyncIteration):
+        await validator.consume_light_validation_requests()
 
     assert peak == min(limit, 3)
     assert sorted(completed) == [0, 1, 2]
     assert validator.light_consumer.stopped
+    assert validator.light_consumer.committed[-1] == 3
     assert validator.light_producer.stopped
 
 

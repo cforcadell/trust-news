@@ -79,4 +79,4 @@ working.md
 *.crt
 *.key
 tests/llm-benchmark/results/*
-docs/security/*
+/docs/security/

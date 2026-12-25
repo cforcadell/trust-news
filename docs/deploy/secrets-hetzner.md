@@ -33,7 +33,7 @@ The operating profile of GitLab `PIPELINE_ACTION=sync-scripts`, `PROFILE=scripts
 | `scripts/security/` | `check_s03_configured_secrets.sh`, `migrate_s03_owners.py`, `provision_s03_gui_user.py`, `provision_s03_integration.py`, `provision_s03_organization.py`, `manage_s03.py`, `inspect_s03.py`, `reconcile_s03_keycloak.py` | Check S03, migrate owners' associations, manage GUI users and OAuth / organizations integration with quotas and check their inventories from the TUI ASCII |
 | `scripts/k8s/` | `backup-mongodb.sh`, `restore-mongodb.sh`, `backup-postgresql.sh`, `restore-postgresql.sh`, its common modules `backup-artifact.sh` and `postgresql-archive.sh`, `set-blockchain-mode.sh`, `start-k3s-cluster.sh`, `stop-k3s-cluster.sh`, `scale_env.sh` | K3s operation; backup / restore also run from an operator with access to Kubernetes, preferably off-server to keep back off-node |
 | `scripts/k8s/infra/` | `reconcile-keycloak-web-prod.sh` | Reconciliation of the web client and maintenance of the shared audience scope; `sync-scripts` just install the file and don't run it |
-| `docs/security/` | `s03-local-services.json`, `s03-keycloak-clients.json`, `s03-owner-migration.json`, `s03-gui-user-provisioning.md`, `s03-api-integrations.md` | Inventory and non-secret S03 configuration, more web user management instructions and API integrations |
+| `scripts/security/config/` | `s03-local-services.json`, `s03-keycloak-clients.json`, `s03-owner-migration.json` | Versioned non-secret S03 inventories consumed by operational scripts |
 | `k8s/infra/kafka/` | `kafdrop.properties` | Configuration without credentials included in `infra/s07a-kafka-broker` |
 | `secrets/`, `secrets/pkis/` and `secrets/clients/` | No file | Private `0700` directories created if missing; `pkis/` hosts CA, certificates, keys and PKCS12, and `clients/` `.env` S03 of **host** |
 
@@ -48,7 +48,7 @@ bash scripts/ci/sync-operations-scripts.sh \
   --target-root /home/sysadmin/trust-news
 ```
 
-In Hetzner, run from `~/trust-news`; both vouchers and the creator search for `docs/security/s03-local-services.json` from the installed route. `scripts/check_configured_secrets.sh --phase infra|apis` also serves in kind from the repo, always after the Secrets exist. `create-secrets.sh` consumes private host files and points to the active Kubernetes context: check `kubectl config current-context` before invoking it. Start, stop and scale are reserved for K3s; copy the scripts does not run them.
+In Hetzner, run from `~/trust-news`; both vouchers and the creator search for `scripts/security/config/s03-local-services.json` from the installed route. `scripts/check_configured_secrets.sh --phase infra|apis` also serves in kind from the repo, always after the Secrets exist. `create-secrets.sh` consumes private host files and points to the active Kubernetes context: check `kubectl config current-context` before invoking it. Start, stop and scale are reserved for K3s; copy the scripts does not run them.
 
 <a id="1-preparar-una-pki-interna-nueva"></a>
 ## 1. Prepare a new internal PKI
@@ -101,7 +101,7 @@ EOF
 issue_server_cert infra keycloak '' tls-keycloak
 while IFS=$'\t' read -r namespace service; do
   [[ "$namespace" == apis ]] && issue_server_cert "$namespace" "$service"
-done < <(python3 - docs/security/s03-local-services.json <<'PY'
+done < <(python3 - scripts/security/config/s03-local-services.json <<'PY'
 import json, sys
 with open(sys.argv[1], encoding='utf-8') as source:
     for row in json.load(source):

@@ -94,6 +94,23 @@ def test_route_without_policy_cannot_start(monkeypatch, tmp_path):
         guard.install()
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("algorithm", ["HS256", "HS384", "HS512"])
+async def test_verifier_rejects_non_rs256_before_fetching_keys(algorithm):
+    verifier = engine.KeycloakVerifier(issuer="https://issuer", jwks_url="https://issuer/certs")
+
+    async def forbidden_key(kid):
+        raise AssertionError("Non-RS256 tokens must be rejected before JWKS access")
+
+    verifier._key = forbidden_key
+    token = jwt.encode({"sub": "user"}, "local-test-secret", algorithm=algorithm, headers={"kid": "local"})
+
+    with pytest.raises(engine.HTTPException) as exc:
+        await verifier.verify(token, audience="resource", clients=frozenset({"web"}))
+
+    assert exc.value.status_code == 401
+
+
 def test_real_signature_issuer_audience_and_client():
     public, private = rsa.newkeys(1024)
     def b64(value):

@@ -92,17 +92,10 @@ sync_group scripts/k8s 0750 \
   scripts/k8s/scale_env.sh
 sync_group scripts/k8s/infra 0750 \
   scripts/k8s/infra/reconcile-keycloak-web-prod.sh
-sync_group docs/security 0640 \
-  docs/security/s03-owner-migration.json \
-  docs/security/s03-local-services.json \
-  docs/security/s03-keycloak-clients.json \
-  docs/security/s03-gui-user-provisioning.md \
-  docs/security/s03-api-integrations.md \
-  docs/security/run-s03-campaign.md \
-  docs/security/s03-campaign-json-contracts.md \
-  docs/security/s03-campaign-example.json \
-  docs/security/s03-campaign-oauth-only.json \
-  docs/security/identity-oauth-quota-test-plan-2026-11-29.md
+sync_group scripts/security/config 0640 \
+  scripts/security/config/s03-owner-migration.json \
+  scripts/security/config/s03-local-services.json \
+  scripts/security/config/s03-keycloak-clients.json
 sync_group tests/frontend/e2e 0750 \
   tests/frontend/e2e/ui-smoke-test.js
 sync_group tests/data/frontend-e2e/resources/cases 0640 \

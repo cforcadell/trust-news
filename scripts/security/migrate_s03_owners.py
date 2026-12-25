@@ -22,7 +22,7 @@ import uuid
 from contextlib import ExitStack
 from urllib.parse import quote_plus
 
-CONFIG_DEFAULT = "docs/security/s03-owner-migration.json"
+CONFIG_DEFAULT = "scripts/security/config/s03-owner-migration.json"
 PLAN_SCHEMA_VERSION = 1
 
 

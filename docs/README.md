@@ -32,9 +32,9 @@ The latest consolidated software scope is [v0.0.14](releases/v0.0.14.md), with G
   [validators](architecture/validator-summary.md), and
   [LLM configuration](architecture/llm-runtime-configuration.md).
 
-The JSON inventories in `security/` are also script inputs and must not be
-treated as archivable documentation: `s03-local-services.json`,
-`s03-keycloak-clients.json`, and `s03-owner-migration.json`.
+The non-secret S03 JSON inventories used by scripts live in
+[`../scripts/security/config/`](../scripts/security/config/). Local-only reports
+and procedures under `security/` are not distributed with the repository.
 
 <a id="evidencia-y-documentos-históricos"></a>
 ## Evidence and Historical Documents

@@ -2,6 +2,7 @@ import importlib.util
 import gzip
 import sys
 import zlib
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -425,6 +426,50 @@ def test_provider_trace_summary_and_url_lineage_preserve_many_to_many_relationsh
         "urls_returned": 3,
         "unique_urls_returned": 2,
     }
+
+
+@pytest.fixture
+def pdf_document_bytes():
+    """Build real, compressed PDF pages for parser compatibility checks."""
+    from pypdf import PdfWriter
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+    def build(*page_texts):
+        writer = PdfWriter()
+        font = DictionaryObject({
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject("/Helvetica"),
+            NameObject("/Encoding"): NameObject("/WinAnsiEncoding"),
+        })
+        for text in page_texts:
+            page = writer.add_blank_page(width=612, height=792)
+            page[NameObject("/Resources")] = DictionaryObject({
+                NameObject("/Font"): DictionaryObject({NameObject("/F1"): font}),
+            })
+            encoded = text.encode("cp1252").replace(b"\\", b"\\\\").replace(b"(", b"\\(").replace(b")", b"\\)")
+            contents = DecodedStreamObject()
+            contents.set_data(b"BT /F1 12 Tf 72 720 Td (" + encoded + b") Tj ET")
+            page.replace_contents(contents)
+            page.compress_content_streams()
+        output = BytesIO()
+        writer.write(output)
+        return output.getvalue()
+
+    return build
+
+
+@pytest.mark.parametrize("page_limit, expected", [
+    (1, "Primera página (informe)"),
+    (2, "Primera página (informe) Segunda página"),
+])
+def test_real_pdf_text_extraction_preserves_text_and_page_budget(monkeypatch, pdf_document_bytes, page_limit, expected):
+    from app import document_fetcher
+
+    monkeypatch.setattr(document_fetcher, "PDF_MAX_PAGES", page_limit)
+    content = pdf_document_bytes("  Primera   página (informe) ", "Segunda página")
+
+    assert document_fetcher.extract_pdf_text(content) == expected
 
 
 def test_pdf_text_extraction_uses_each_page_and_normalizes_whitespace(monkeypatch):

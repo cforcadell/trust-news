@@ -140,7 +140,7 @@ require_secret_keys() {
 run_s03_preflight() {
   S03_PREFLIGHT_PHASE="$phase" bash \
     "$script_dir/security/check_s03_configured_secrets.sh" \
-    "$repo_root/docs/security/s03-local-services.json"
+    "$repo_root/scripts/security/config/s03-local-services.json"
 }
 
 check_s07a_secrets() {

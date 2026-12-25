@@ -172,7 +172,7 @@ def main():
     import httpx
 
     parser = argparse.ArgumentParser()
-    parser.add_argument("--config", default="docs/security/s03-keycloak-clients.json")
+    parser.add_argument("--config", default="scripts/security/config/s03-keycloak-clients.json")
     destination = parser.add_mutually_exclusive_group(required=True)
     destination.add_argument("--output-dir", help="Private directory outside the working directory or in secrets/clients")
     destination.add_argument("--local-overlays", action="store_true",
@@ -181,7 +181,7 @@ def main():
                              help="Reconcile declared audiences of existing service clients without exporting credentials")
     parser.add_argument("--service-client", action="append", default=[],
                         help="Restrict --audiences-only to a configured service client (repeatable)")
-    parser.add_argument("--services-config", default="docs/security/s03-local-services.json",
+    parser.add_argument("--services-config", default="scripts/security/config/s03-local-services.json",
                         help="Service inventory used to map clients to local overlays")
     parser.add_argument("--kind-local", action="store_true", help="Read local kind admin credentials from its Kubernetes Secret")
     args = parser.parse_args()

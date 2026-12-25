@@ -56,7 +56,7 @@ s03_pki_dir="${S03_PKI_DIR:-$secrets_dir/pkis}"
 s03_clients_dir="${S03_CLIENTS_DIR:-$secrets_dir/clients}"
 origin_cert="${ORIGIN_TLS_CERT:-$HOME/trustnews-origin-ca/assermetry-origin.pem}"
 origin_key="${ORIGIN_TLS_KEY:-$HOME/trustnews-origin-ca/assermetry-origin.key}"
-inventory="$repo_root/docs/security/s03-local-services.json"
+inventory="$repo_root/scripts/security/config/s03-local-services.json"
 
 require_file() {
   [[ -r "$1" ]] || { echo "ERROR: falta el fichero requerido: $1" >&2; exit 1; }

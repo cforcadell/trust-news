@@ -4,7 +4,15 @@
 set +x
 set -euo pipefail
 
-config="${1:-docs/security/s03-local-services.json}"
+config="${1:-scripts/security/config/s03-local-services.json}"
+if [[ ! -r "$config" ]]; then
+  echo "ERROR: falta el inventario S03: $config" >&2
+  exit 2
+fi
+if ! python3 -m json.tool "$config" >/dev/null 2>&1; then
+  echo "ERROR: inventario S03 inválido: $config" >&2
+  exit 2
+fi
 phase="${S03_PREFLIGHT_PHASE:-all}"
 case "$phase" in
   infra|apis|all) ;;

@@ -640,7 +640,7 @@ def main() -> int:
 
     repo_root = Path(__file__).resolve().parents[2]
     issuer, realm = issuer_and_realm(args.context)
-    with (repo_root / "docs/security/s03-keycloak-clients.json").open(encoding="utf-8") as handle:
+    with (repo_root / "scripts/security/config/s03-keycloak-clients.json").open(encoding="utf-8") as handle:
         client_config = json.load(handle)
     if client_config.get("realm") != realm or GUI_CLIENT not in client_config.get("user_clients", []):
         raise RuntimeError("Local client inventory differs from the target realm")

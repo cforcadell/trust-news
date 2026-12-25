@@ -13,7 +13,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-INVENTORY = ROOT / "docs/security/s03-local-services.json"
+INVENTORY = ROOT / "scripts/security/config/s03-local-services.json"
 OUTPUT = ROOT / "k8s/s03/runtime/patches"
 
 

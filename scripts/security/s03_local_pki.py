@@ -55,7 +55,7 @@ def create_service_cert(folder, ca_cert, ca_key, namespace, service, extra_dns=(
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--config", default="docs/security/s03-local-services.json")
+    parser.add_argument("--config", default="scripts/security/config/s03-local-services.json")
     parser.add_argument("--output-dir", required=True)
     args = parser.parse_args()
     folder = Path(args.output_dir).resolve()

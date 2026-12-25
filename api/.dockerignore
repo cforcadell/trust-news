@@ -1,0 +1,13 @@
+# Keep private configuration and local environments out of every API image.
+**/.env*
+**/*venv*/
+**/site-packages/
+**/__pycache__/
+**/*.py[cod]
+**/.pytest_cache/
+**/.git/
+**/secrets/
+**/credentials/
+**/*.key
+**/*.pem
+**/*.crt

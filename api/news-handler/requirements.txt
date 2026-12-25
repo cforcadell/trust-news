@@ -5,16 +5,16 @@ uvicorn[standard]==0.23.2
 # Cliente HTTP Asíncrono y Síncrono (Web Scraping/Peticiones)
 requests==2.32.3
 httpx==0.27.2
-python-jose
-aiohttp==3.10.5
+python-jose[cryptography]==3.5.0
+aiohttp==3.14.4
 
 # Extracción y Procesamiento de Texto (Web Scraping)
 beautifulsoup4==4.12.2
-readability-lxml
+readability-lxml==0.9
 
 # Base de Datos MongoDB (Asíncrono)
 motor==3.5.1
-pymongo<4.9
+pymongo==4.8.0
 
 # Sistemas de Mensajería (Kafka)
 aiokafka==0.12.0

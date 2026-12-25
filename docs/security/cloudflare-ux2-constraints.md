@@ -1,10 +1,12 @@
-# Invariantes Cloudflare para la GUI de Assermetry
+<a id="invariantes-cloudflare-para-la-gui-de-assermetry"></a>
+# Cloudflare Invariants for the Assermetry GUI
 
-Fuente: cuatro expresiones proporcionadas por el propietario para el encargo UX 2.0 el 13-12-2026. Son la referencia canónica del proyecto para este rediseño. Su presencia y vigencia en el perímetro real deben verificarse aparte; este archivo no demuestra la configuración desplegada.
+Source: four expressions provided by the owner for the UX 2.0 order the 13-12-2026. They are the canonical reference of the project for this redesign. Its presence and validity in the actual perimeter must be verified separately; this file does not demonstrate the set-up.
 
-La GUI se sirve bajo `/gui/`; las APIs bajo `/backend`; Keycloak bajo `/auth`. No crear rutas públicas ni métodos HTTP adicionales. No modificar, desactivar ni consolidar estas reglas durante el rediseño. BLOCK 1 debe permanecer independiente aunque BLOCK 2 cubra actualmente sus paths.
+The GUI is served under `/gui/`; the APIs under `/backend`; Keycloak under `/auth`. Do not create public routs or additional HTTP methods. Do not modify, deactivate or consolidate these rules during redesign. BLOCK 1 must remain independent even though BLOCK 2 currently covers your skates.
 
-## BLOCK 1 — Protección mTLS de administración Keycloak
+<a id="block-1--protección-mtls-de-administración-keycloak"></a>
+## BLOCK 1 - mTLS administration protection Keycloak
 
 ```text
 (http.host eq "assermetry.com" and
@@ -18,7 +20,8 @@ La GUI se sirve bajo `/gui/`; las APIs bajo `/backend`; Keycloak bajo `/auth`. N
   cf.tls_client_auth.cert_revoked))
 ```
 
-## BLOCK 2 — mTLS general y default deny de namespaces públicos
+<a id="block-2--mtls-general-y-default-deny-de-namespaces-públicos"></a>
+## BLOCK 2 - mTLS general and default deny of public namespaces
 
 ```text
 (
@@ -37,7 +40,8 @@ La GUI se sirve bajo `/gui/`; las APIs bajo `/backend`; Keycloak bajo `/auth`. N
 )
 ```
 
-## BLOCK 3 — Bloqueo de documentación API y repositorios Git
+<a id="block-3--bloqueo-de-documentación-api-y-repositorios-git"></a>
+## BLOCK 3 - API documentation blocking and Git repositories
 
 ```text
 (http.host eq "assermetry.com" and
@@ -56,7 +60,8 @@ La GUI se sirve bajo `/gui/`; las APIs bajo `/backend`; Keycloak bajo `/auth`. N
  ))
 ```
 
-## BLOCK 4 — Restricción de métodos HTTP del backend
+<a id="block-4--restricción-de-métodos-http-del-backend"></a>
+## BLOCK 4 - HTTP backend method restriction
 
 ```text
 (http.host eq "assermetry.com" and
@@ -65,10 +70,11 @@ La GUI se sirve bajo `/gui/`; las APIs bajo `/backend`; Keycloak bajo `/auth`. N
  not (http.request.method in {"GET" "HEAD" "POST" "OPTIONS" "PUT"}))
 ```
 
-## Comprobaciones de compatibilidad
+<a id="comprobaciones-de-compatibilidad"></a>
+## Compatibility checks
 
-- Recursos HTML/CSS/JS/imágenes/fuentes sólo bajo `/gui/` y artefacto distribuido sin archivos internos.
-- Login, callback y logout Keycloak sólo bajo `/auth` y `/gui/` según los contratos actuales.
-- Llamadas API públicas sólo a `/backend`; métodos limitados a GET, HEAD, POST, OPTIONS y PUT.
-- Sin dependencias del frontend respecto a `/backend/docs`, `/backend/redoc`, `/backend/openapi.json` o paths Git.
-- La compatibilidad local no acredita mTLS, revocación ni respuesta real de Cloudflare. Probar con certificados de ensayo autorizados antes de un GO de despliegue.
+- HTML / CSS / JS / images / sources resources only under `/gui/` and distributed device without internal files.
+- Login, callback and Keycloak loout only under `/auth` and `/gui/` according to current contracts.
+- Public API calls to `/backend` only; methods limited to GET, HEAD, POST, OPTIONS and PUT.
+- No front dependencies for `/backend/docs`, `/backend/redoc`, `/backend/openapi.json` or Git path.
+- Local compatibility does not credit mTLS, revocation or actual response of Cloudflare. Test with approved test certificates before a GO of deployment.

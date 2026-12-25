@@ -1,16 +1,18 @@
 ---
 name: assermetry-oauth-client
-description: Diseñar, implementar o probar clientes de integración OAuth S03 de Assermetry con client_credentials, permisos, aislamiento, cuotas e idempotencia; redactar prompts de aceptación OAuth separados del login GUI.
+description: "Design, implement, or test Assermetry S03 OAuth integration clients using client_credentials, permissions, isolation, quotas, and idempotency; write OAuth acceptance prompts separately from GUI login."
 ---
 
-# Cliente OAuth de integración
+<a id="cliente-oauth-de-integración"></a>
+# OAuth Integration Client
 
-Consulta `docs/security/s03-api-integrations.md`, `api/common/security/integration-routes.json`, `api/common/security/engine.py` y los endpoints de Gateway, News Handler y Admin. Comprueba el estado efectivo del checkout y del entorno antes de usar afirmaciones de los documentos. `TrustNewsWeb` es el cliente OIDC humano; una prueba GUI no acredita una integración `client_credentials`. `TrustNewsApi` compartido está en retirada: las integraciones nuevas necesitan identidad propia y asociación activa.
+Consult `docs/security/s03-api-integrations.md`, `api/common/security/integration-routes.json`, `api/common/security/engine.py`, and the Gateway, News Handler, and Admin endpoints. Check the effective checkout and environment state before relying on documentation claims. `TrustNewsWeb` is the human OIDC client; a GUI test does not establish a `client_credentials` integration. Shared `TrustNewsApi` is being retired: new integrations need their own identity and active association.
 
-## Contrato del consumidor
+<a id="contrato-del-consumidor"></a>
+## Consumer Contract
 
-- La identidad se resuelve en servidor con firma, emisor, audiencia, `azp` y `sub`, más asociación activa a `integration_id` y `org_id`. Un cliente no obtiene roles humanos ni acceso a órdenes de otra organización. Usa sólo acciones declaradas en el catálogo de rutas y verifica también al destinatario interno.
-- Para operaciones con coste, envía `Idempotency-Key` válido. Un mismo identificador con cuerpo distinto debe fallar; reserva, consumo o liberación afectan juntos al límite de organización e integración. HTTP 202 exige seguimiento por `order_id` hasta estado terminal; un timeout de creación es ambiguo y no habilita reenvío ciego.
-- Preserva el rechazo actual de BLOCKCHAIN para integraciones hasta su aceptación específica. No migres automáticamente credenciales, cuotas u órdenes del cliente compartido.
+- Identity is resolved on the server using signature, issuer, audience, `azp`, and `sub`, plus an active association with `integration_id` and `org_id`. A client does not gain human roles or access to another organization's orders. Use only actions declared in the route catalog and also verify the internal recipient.
+- For operations that incur costs, send a valid `Idempotency-Key`. Reusing an identifier with a different body must fail; reservation, consumption, or release affects both organization and integration limits. HTTP 202 requires following `order_id` to a terminal state; a creation timeout is ambiguous and does not authorize blind resubmission.
+- Preserve the current rejection of BLOCKCHAIN for integrations until its specific acceptance. Do not automatically migrate credentials, quotas, or orders from the shared client.
 
-Para alta/rotación/suspensión/baja, usa el motor existente `scripts/security/provision_s03_integration.py`: primero vista previa, contexto Kubernetes explícito y plan revisado; secretos sólo en archivos privados fuera de Git. Para E2E consulta `docs/security/run-s03-campaign.md` y `scripts/security/run_s03_campaign.py`; separa PREPARE, VERIFY ON, TEST, CLEANUP y VERIFY OFF, con presupuesto y limpieza exactos. Un prompt OAuth debe identificar entorno, integración, acciones, cuotas, casos propios/cruzados, idempotencia, respuesta ambigua, evidencias de despliegue y criterio GO/NO-GO. No confundas una orden aceptada con la campaña completa.
+For provisioning/rotation/suspension/deletion, use the existing `scripts/security/provision_s03_integration.py` engine: preview first, explicit Kubernetes context, and a reviewed plan; secrets belong only in private files outside Git. For E2E, consult `docs/security/run-s03-campaign.md` and `scripts/security/run_s03_campaign.py`; separate PREPARE, VERIFY ON, TEST, CLEANUP, and VERIFY OFF, with exact budget and cleanup. An OAuth prompt must identify environment, integration, actions, quotas, own/cross-organization cases, idempotency, ambiguous responses, deployment evidence, and GO/NO-GO criteria. Do not confuse an accepted order with completion of the full campaign.

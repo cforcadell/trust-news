@@ -1,71 +1,81 @@
-# Estabilización E2E FULL/COLD en KIND — 22/12/2026
+<a id="estabilización-e2e-fullcold-en-kind--22122026"></a>
+# E2E FULL / COLD stabilization in KIND - 22/12/2026
 
-## Estado de la aceptación
+<a id="estado-de-la-aceptación"></a>
+## Status of acceptance
 
-**GO — estabilización superada.** Cuatro intentos computados de un máximo de cinco, de los que tres crearon órdenes y consumieron cuota. Las tres órdenes creadas terminaron `VALIDATED`. El cuarto intento es la aceptación integral del runner, FULL/COLD y viewer. Ninguna orden de la campaña independiente de veinte documentos ha sido publicada.
+**GO - Superada.** Four computed attempts of up to five, of which three created orders and consumed coupia. The three orders created ended `VALIDATED`. The fourth attempt is the integral acceptance of the runner, FULL / COLD and viewer. No separate campaign orders of 20 documents have been published.
 
-## Repositorio y entorno
+<a id="repositorio-y-entorno"></a>
+## Repository and environment
 
-- Rama `feature/assermetry-ux-v2`, commit `774f672f64144bdc1a2b46b0d8eca44db8dbfa87`. Working tree inicialmente limpio. La comparación `git diff --stat postTFM...HEAD` abarca 149 archivos, 10.294 inserciones y 2.816 eliminaciones. El último commit comprende entrega Kafka al menos una vez, concurrencia de validadores, autenticación S03 y consenso v3. Working tree final con cambios locales de estabilización y este informe, sin commit ni push. Se revisaron generación parcial, clasificación, errores, cierre, runner y viewer desde sus contratos vigentes.
-- Contexto exclusivo `kind-trust-news`, tres nodos Ready Kubernetes 1.29.2. Traefik y Keycloak responden en `https://localhost:7443`, ruta OIDC `/auth`, API `/backend`. Perfil `apis-frontend` actualizado mediante Skaffold. `BLOCKCHAIN_ENABLED=false`, News Chain a cero réplicas. PVC `evaluation-artifacts` Bound 5 Gi, conservado. S03 y S07a conservados mediante los overlays existentes. Al final, `scripts/check_configured_secrets.sh --phase infra` y `--phase apis` pasaron S03 (1 y 9 servicios respectivamente), presencia de Secrets y verificación de CA Kafka, PKCS12, vigencia, SAN y cadena. Todos los deployments del perfil local estaban Ready después de reanudar Skaffold, con el PVC conservando el UID original.
-- Autenticación mediante cliente OAuth `tnapi-e2e-evaluation-kind`, integración `e2e-evaluation-kind`, organización `76aa5651-f1a2-4516-b2f4-4a43c2727ec3`. Alta verificada con los motores `provision_s03_organization` y `provision_s03_integration`, acciones `orders:create`, `orders:read`, `orders:list`, límites de organización e integración de 25 `news_generation` y 0 `blockchain_validation`. Expiración 22/12/2027. El cargo LIGHT es una generación por publicación aceptada, sin unidades de blockchain. La identidad tiene autorización específica de captura. Fichero privado ignorado por Git `secrets/clients/api-e2e-evaluation-kind.json`, modo 0600. No se ha asignado rol humano administrador.
-- El despliegue inicial estaba listo. Se verificaron los hashes de las imágenes con una reconstrucción Skaffold. El reinicio de los servicios provocó un HTTP 502 transitorio en el preflight y reinicios durante las sondas iniciales. Después de estabilizar todos los pods, `/capabilities` devolvió FULL, LIGHT y `/orders/list` devolvió cero órdenes de la integración.
+- Rama `feature/assermetry-ux-v2`, commit `774f672f64144bdc1a2b46b0d8eca44db8dbfa87`. Working tree initially clean. The `git diff --stat postTFM...HEAD` comparison covers 149 files, 10.294 insertions and 2.816 deletion. The last commit includes Kafka delivery at least once, validator concurrence, S03 authentication and v3 consensus. Working tree end with local stabilization changes and this report, without commit or push. Partial generation, classification, errors, closure, runner and viewer were reviewed from their existing contracts.
+- Exclusive context `kind-trust-news`, three nodes Ready Kubernetes 1.29.2. Traefik and Keycloak respond in `https://localhost:7443`, route OIDC `/auth`, API `/backend`. `apis-frontend` profile updated by Skaffold. `BLOCKCHAIN_ENABLED=false`, News Chain to zero replicas. PVC `evaluation-artifacts` Bound 5 Gi, preserved. S03 and S07a preserved by existing overlay. In the end, `scripts/check_configured_secrets.sh --phase infra` and `--phase apis` passed S03 (1 and 9 services respectively), presence of Secrets and CA Kafka, PKCS12, validity, SAN and chain verification. All the deploys of the local profile were Ready after the resumption of Skaffold, with the PVC retaining the original UID.
+- Authentication by OAuth `tnapi-e2e-evaluation-kind` client, `e2e-evaluation-kind` integration, `76aa5651-f1a2-4516-b2f4-4a43c2727ec3` organization. High verified with the `provision_s03_organization` and `provision_s03_integration` fogs, `orders:create`, `orders:read`, `orders:list` actions, 25 `news_generation` and 0 `blockchain_validation` organizational and integration limits. 22/12/2027 expiration. The LIGHT charge is a generation by accepted publication, without block chain units. Identity is specifically authorized to capture. Private record ignored by Git `secrets/clients/api-e2e-evaluation-kind.json`, 0600 mode. No human role has been assigned administrator.
+- The initial deployment was ready. The image hashes were verified with a Skaffold reconstruction. The restart of the services caused a transitory HTTP 502 in the preflight and restart during the initial probes. After stabilizing all the pods, `/capabilities` returned FULL, LIGHT and `/orders/list` returned zero orders of integration.
 
-## Intento 1 (contabilizado)
+<a id="intento-1-contabilizado"></a>
+## 1 attempt (recorded)
 
-- Caso `gold-v0-es-population-final-true-v1`, `--validate-only` confirmó un documento y una aserción. El caso GOLD es atómico y exige cifra oficial, fecha, contextualización geográfica y fuentes INE. Los 11 GOLD disponibles son casos atómicos.
-- Publicación el 22/12/2026, HTTP 500 tras un ACK de Kafka y reserva/consumo de cuota correctos. La identidad confirmó que la orden `d258efcb-836f-4e15-b7dd-6e3d71e88e6b` existía. Se recuperó su snapshot autorizado cuando alcanzó `VALIDATED` con una aserción y tres validaciones completadas y consenso TRUE unánime, pesos 1/1/2 y cobertura decisiva 1.0. El modelo efectivo de los tres validadores fue `qwen/qwen3-30b-a3b-instruct-2507`, proveedor OpenRouter, estrategias `EXT_ONLY_OFFICIAL`, `EXT_OFFICIAL_FIRST` y `LOCAL`; se conservan las configuraciones efectivas. Generación `openai/gpt-oss-120b` mediante OpenRouter, 5.317 tokens de entrada, 338 de salida, un intento; clasificación DEMOGRAPHY/STATISTICAL_DATA y jurisdicción ES. Router usa Exa y OpenRouter (`google/gemini-2.5-flash-lite` según ConfigMap), Evidence Search usa Exa.
-- Artefactos originales `tests/data/evaluation/artifacts/kind-stabilization-20261222-attempt-01/`; snapshot recuperado `recovered-order.json` dentro de esa carpeta. Importación offline independiente `tests/data/evaluation/artifacts/kind-stabilization-20261222-attempt-01-recovered/`.
-- La publicación falló al serializar un UUID nativo de la política de evaluación en MongoDB durante `log_event`, tras el ACK. Además, el generador carecía de PVC FULL, la hidratación autorizada no recuperaba el artefacto de generación, y la proyección posterior de `validator_input` reemplazaba las referencias de artefactos de búsqueda ya registradas; los validadores conservaron citas y veredictos pero las trazas de consulta y chunks se perdían del snapshot. La cifra con espacio estrecho no separable produjo un falso conflicto numérico del evaluador aun siendo equivalente al GOLD con puntos de millares.
+- `gold-v0-es-population-final-true-v1` case, `--validate-only` confirmed a document and an assertion. The GOLD case is atomic and requires official figures, date, geographical contextualization and INE sources. The available 11 GOLD are atomic cases.
+- publication of the 22/12/2026, HTTP 500 after ACK of Kafka and correct booking / consumption of the quotas. Identity confirmed that the `d258efcb-836f-4e15-b7dd-6e3d71e88e6b` order existed. His authorized snapshot was recovered when he reached `VALIDATED` with an assertion and three completed validations and unanimous TRUE consensus, 1/1/2 weights and 1.0 decisive coverage. The effective model of the three validators was `qwen/qwen3-30b-a3b-instruct-2507`, provide OpenRouter, `EXT_ONLY_OFFICIAL`, `EXT_OFFICIAL_FIRST` and `LOCAL` strategies; effective configurations are maintained. `openai/gpt-oss-120b` generation using OpenRouter, 5.317 entry tokens, 338 output, an attempt; DEMOGRAPHY / STATISTICAL_DATA classification and ES jurisdiction. Router uses Exa and OpenRouter (`google/gemini-2.5-flash-lite` according to ConfigMap), Evidence Search uses Exa.
+- Original `tests/data/evaluation/artifacts/kind-stabilization-20261222-attempt-01/` artifacts; recovered snapshot `recovered-order.json` inside that folder. Independent offline import `tests/data/evaluation/artifacts/kind-stabilization-20261222-attempt-01-recovered/`.
+- The publication failed to serialize a native UUID of the MongoDB evaluation policy during `log_event`, after ACK. In addition, the generator lacked PVC FULL, the authorized hydration did not recover the generation device, and the subsequent projection of `validator_input` replaced the references of already registered search artifacts; the validators retained citations and verdicts but the consultation and chunks were lost from the snapshot. The figure with narrow space not separable produced a false numerical conflict of the evaluator even though it was equivalent to the GOLD with points of thousands.
 
-## Intentos 2, 3 y 4
+<a id="intentos-2-3-y-4"></a>
+## 2, 3 and 4 attempts
 
-| Intento | Resultado de publicación y seguimiento | Orden | Estado recuperado |
+| I try. | Publication and follow-up results | Orden | Recovered State |
 |---|---|---|---|
-| 2 | HTTP 502 `Server disconnected`; consulta propia confirmó que no se creó otra orden. Contabilizado conservadoramente. | Sin ID | Sin orden |
-| 3 | Publicación aceptada, polling/export inicial HTTP 502 durante un nuevo rollout iniciado por un `skaffold dev -p apis-frontend` preexistente. | `eb1e8273-7a37-4755-a345-0a4623f7da33` | `VALIDATED`, tres validaciones completadas y consenso TRUE |
-| 4 | Publicación aceptada, seguimiento terminal, export FULL y runner `COMPLETED`, código 0. | `fc27684d-ee65-4165-ad02-2d0adb5ec4bc` | `VALIDATED`, tres validaciones completadas |
+| 2 | HTTP 502 `Server disconnected`; own consultation confirmed that no other order was created. Conservatively counted. | No ID | No order |
+| 3 | accepted publication, polling / export initial HTTP 502 during a new roll-out initiated by a pre-existing `skaffold dev -p apis-frontend`. | `eb1e8273-7a37-4755-a345-0a4623f7da33` | `VALIDATED`, three completed validations and TRUE consensus |
+| 4 | accepted publication, terminal tracking, export FULL and run `COMPLETED`, code 0. | `fc27684d-ee65-4165-ad02-2d0adb5ec4bc` | `VALIDATED`, three completed validations |
 
-- Intento 2: `tests/data/evaluation/artifacts/kind-stabilization-20261222-attempt-02/`, manifest `COMPLETED_WITH_ERRORS`. Tras esperar readiness, la consulta `/orders/list` confirmó sólo la orden del intento 1.
-- Intento 3: `tests/data/evaluation/artifacts/kind-stabilization-20261222-attempt-03/`, manifest `COMPLETED_WITH_ERRORS`, snapshots recuperados `recovered-order.json` y `recovered-terminal-order.json`. Importación offline independiente `tests/data/evaluation/artifacts/kind-stabilization-20261222-attempt-03-recovered/`. El rollout de Skaffold interrumpió el seguimiento y aplazó el consumo Kafka aproximadamente 116 segundos. Las tres respuestas fueron recuperadas por los consumidores después del despliegue. Generación FULL `COMPLETE/AVAILABLE`; trazas de proveedor y recuperación presentes, 656, 656 y 652 chunks de los tres validadores respectivamente, dos referencias de recuperación por validador.
-- Intento 4: `tests/data/evaluation/artifacts/kind-stabilization-20261222-attempt-04/`, snapshot `815a8d4c-23fe-49b1-b43a-1fdeee5bb8c0-order.json`, viewer `815a8d4c-23fe-49b1-b43a-1fdeee5bb8c0-viewer.json`. El runner produjo tres resultados, cero errores y final `COMPLETED`. Creación 18:49:51.845 UTC y cierre 18:50:24.408 UTC (32,56 s). El seguimiento por estado funciona con la identidad exclusiva: `last_event=unavailable:ApiError` es la denegación 403 esperada del endpoint opcional `events:read`, fuera de los permisos mínimos elegidos. El snapshot FULL autorizado contiene las observaciones necesarias. El retry GET inicial también reintentaba ese 403 debido a la herencia de HTTPError; se ajustó el filtro para que sólo reintente HTTP 502/503/504 y errores de red, y se verificó con tests. No se repitió la E2E tras el éxito.
-- Durante la cuarta orden se pausó reversiblemente la vigilancia Skaffold (PID 2051881 en ese momento) con SIGSTOP, sin borrar recursos. Se reanudó con SIGCONT una vez completadas las órdenes. Para evitar rollouts durante la campaña manual, procurar que la vigilancia esté inactiva temporalmente y que todos los deployments estén Ready antes de lanzar el runner. No modificar código ni configuración hasta que termine.
+- 2: `tests/data/evaluation/artifacts/kind-stabilization-20261222-attempt-02/`, Manifest `COMPLETED_WITH_ERRORS`. After waiting for readiness, the `/orders/list` query confirmed only the order of the 1 attempt.
+- 3: `tests/data/evaluation/artifacts/kind-stabilization-20261222-attempt-03/`, `COMPLETED_WITH_ERRORS` manifest, recovered snapshots `recovered-order.json` and `recovered-terminal-order.json`. Independent offline import `tests/data/evaluation/artifacts/kind-stabilization-20261222-attempt-03-recovered/`. Skaffold's rollout interrupted the follow-up and postponed Kafka consumption approximately 116 seconds. The three responses were recovered by consumers after the deployment. FULL `COMPLETE/AVAILABLE` generation; present supply and recovery traces, 656, 656 and 652 chunks of the three validators respectively, two validator recovery references.
+- 4: `tests/data/evaluation/artifacts/kind-stabilization-20261222-attempt-04/`, snapshot `815a8d4c-23fe-49b1-b43a-1fdeee5bb8c0-order.json`, viewer `815a8d4c-23fe-49b1-b43a-1fdeee5bb8c0-viewer.json`. The runner produced three results, zero errors and `COMPLETED` final. 18:49:51.845 UTC creation and 18:50:24.408 UTC closure (32,56 s). The state-by-state tracking works with the exclusive identity: `last_event=unavailable:ApiError` is the expected 403 denial of the optional endpoint `events:read`, outside the minimum chosen permits. The approved FULL snapshot contains the necessary comments. The initial retry GET also retried that 403 due to the legacy of HTTPError; the filter was adjusted to only retry HTTP 502/503/504 and network errors, and was verified with tests. E2E was not repeated after success.
+- During the fourth order, Skaffold (PID 2051881 at that time) surveillance was reversibly paused with SIGSTOP, without deleting resources. It resumed with SIGCONT after the orders were completed. To avoid rollouts during the manual campaign, ensure that surveillance is temporarily inactive and that all deployments are Ready before launching the runner. Do not modify code or configuration until you are finished.
 
-## Evidencia de aceptación del intento 4
+<a id="evidencia-de-aceptación-del-intento-4"></a>
+## evidence of acceptance of the 4 attempt
 
-- Política `evaluation-context-v1`, FULL/COLD y `run_id` igual al order_id. Aserción de población correctamente generada y clasificada `DEMOGRAPHY`, `STATISTICAL_DATA`, contexto ES y fecha 2025-01-01. Generación OpenRouter `openai/gpt-oss-120b`; un intento sin reparación. Los tres validadores conservan su modelo efectivo OpenRouter `qwen/qwen3-30b-a3b-instruct-2507`, versiones de configuración 22/14/15 según estrategias EXT_ONLY_OFFICIAL/EXT_OFFICIAL_FIRST/LOCAL; no se modificaron las configuraciones activas de modelos ni política. Router usa Exa y el clasificador OpenRouter `google/gemini-2.5-flash-lite`.
-- Consenso persistido `consensus-v3`, `TRUE`, `ALL_DECISIVE_AGREE_TRUE`, peso bruto 4, cobertura decisiva 1.0, tres votos decisivos y cero errores. Los pesos 1, 1, 2 de las estrategias EXT_ONLY_OFFICIAL, EXT_OFFICIAL_FIRST y LOCAL aparecen en el detalle del viewer y no se recalculan con pesos históricos. No apareció baja cobertura decisiva.
-- Todos los ocho manifiestos de captura `COMPLETE/AVAILABLE`; once referencias únicas de 7.471.253 bytes. Se leyó cada referencia en el pod News Handler mediante `load_artifact`, que verificó alcance de la orden, tamaño y SHA256 reales. Resultado `artifact_hash_and_size_verification=PASS count=11`.
-- PVC UID `99f9ad17-4b1d-4365-9bc8-ce4426e9ffab` continuo, Bound 5 Gi, todos los siete tipos de escritor/lector comprobados `uid=1000`, `cold=true`, `storage=rw`. Evidencias y artefactos conservados. El espacio libre observado después de los builds fue aproximadamente 4,5 Gi en el filesystem compartido (uso alto, 96%); el presupuesto por orden es 128 MiB, 20 órdenes tienen un techo teórico de 2,5 GiB. La captura del control usó 7,13 MiB de referencias únicas, y la extrapolación lineal de 40 aserciones es del orden de 285 MiB más metadatos/artefactos no referenciados. Verificar disco y PVC antes y durante el lote; no limpiar cachés ni datos globales.
-- Evidencia real obtenida del INE: 2 URLs por validador, 42/40/559 chunks capturados, 4 seleccionados por cada validador, consultas y descartes accesibles. Router sólo se ejecuta en LOCAL, `SKIPPED` para las estrategias externas. Handoff y citas PASS para los tres. En la generación existe un aviso de benchmark `CONTEXT_ENTITIES_MISSING` porque España figura como ubicación en lugar de entidad; el contexto geográfico es correcto. El analizador offline indica `LOW_LEXICAL_COVERAGE` en recuperación, una métrica léxica parcial, pese a veredictos y citas PASS. Sin incidencias técnicas relevantes.
-- Contrato `order-diagnostic-v1` validado con `validate_order_diagnostic`. Servidor real `127.0.0.1:8765`: HTML, JavaScript, índice de campañas, índice de orden, diagnóstico y los tres artefactos de resultados y snapshot bruto accesibles mediante HTTP. Verificados además los índices de las importaciones de intentos 1 y 3. `node --check` de la interfaz PASS. Analizador offline ejecutado, `analysis/analysis.json` y `analysis/analysis.md` disponibles dentro de la carpeta del cuarto intento. No se verificó la sesión gráfica Windows desde esta VM; se ofrece el túnel SSH operativo para el operador. `NOT_RECORDED` indica falta de observación, `NOT_EVALUATED` ausencia de juicio de benchmark, `SKIPPED` etapa legítimamente omitida, `ERROR` fallo técnico y `UNKNOWN` abstención funcional. En el caso aceptado las etapas ejecutadas tienen captura completa, Router externo omitido y tres votos TRUE.
-- Quota leída con `inspect_s03`: organización e integración activas, cliente Keycloak habilitado, `news_generation` 3 consumidas, 0 reservadas, 22 disponibles de 25; `blockchain_validation` 0/0. Suficiente para las veinte publicaciones siguientes. Credenciales permanecen privadas.
-- Código efectivo verificado con SHA256 en los contenedores: `api/common/utils/evaluation_projection.py` `9be42baafa5a8bd4e33afc9c7dbb5ae2bc5c462e2e68d56f04c1d53b01218901` coincide en generador, News Handler, Router, Evidence Search y los tres workers. `api/news-handler/main.py` `4efe126f1899b3c7e035669c1c37bf6d1cc229e5e455a21bd09199684d302551` coincide en News Handler. El perfil Skaffold concurrente recompiló imágenes al detectar los cambios compartidos; las correcciones y el UID efectivo fueron corroborados en los contenedores utilizados por la orden aceptada.
+- `evaluation-context-v1`, FULL / COLD and `run_id` policy equal to order_id. Population assertion correctly generated and classified `DEMOGRAPHY`, `STATISTICAL_DATA`, context ES and date 2025-01-01. OpenRouter `openai/gpt-oss-120b` generation; an attempt without repair. The three validators retain their effective OpenRouter `qwen/qwen3-30b-a3b-instruct-2507` model, 22/14/15 configuration versions according to EXT_ONLY_OFFICIAL / EXT_OFFICIAL_FIRST / LOCAL strategies; active model and policy configurations were not modified. Router uses Exa and the OpenRouter `google/gemini-2.5-flash-lite` classifier.
+- Consensus persisted `consensus-v3`, `TRUE`, `ALL_DECISIVE_AGREE_TRUE`, gross weight 4, decisive coverage 1.0, three decisive votes and zero errors. The 1, 1, 2 weights of the EXT_ONLY_OFFICIAL, EXT_OFFICIAL_FIRST and LOCAL strategies appear in the detail of the Viewer and are not recalculated with historical weights. No decisive coverage appeared.
+- All eight `COMPLETE/AVAILABLE` capture manifests; eleven unique 7.471.253 bytes references. Each reference was read in the Handler pod News using `load_artifact`, which verified order scope, size and real SHA256. Result `artifact_hash_and_size_verification=PASS count=11`.
+- PVC UID `99f9ad17-4b1d-4365-9bc8-ce4426e9ffab` continuous, Bound 5 Gi, all seven types of writer / reader tested `uid=1000`, `cold=true`, `storage=rw`. evidence and preserved artifacts. The free space observed after the built was approximately 4,5 Gi in the shared filesystem (high use, 96%); the order budget is 128 MiB, 20 orders have a theoretical ceiling of 2,5 GiB. The capture of control used 7,13 MiB of unique references, and the linear extrapolation of 40 assertions is of the order of 285 MiB plus metadata / non-referenced artifacts. Check disk and PVC before and during the batch; do not clean cache or global data.
+- real evidence obtained from the INE: 2 URLs by validator, 42/40/559 chunks captured, 4 selected for each validator, queries and accessible discards. Router is only run in LOCAL, `SKIPPED` for external strategies. Handoff and PASS citations for all three. In the generation there is a notice of `CONTEXT_ENTITIES_MISSING`'s benchmark because Spain is listed as location rather than entity; the geographical context is correct. The offline analyzer indicates `LOW_LEXICAL_COVERAGE` in recovery, a partial lexic metric, despite verdicts and citations PASS. No relevant technical incidents.
+- `order-diagnostic-v1` contract validated with `validate_order_diagnostic`. `127.0.0.1:8765` real server: HTML, JavaScript, campaign index, order index, diagnosis and the three results devices and gross snapshot accessible by HTTP. In addition, the import rates of 1 and 3 attempts were checked. `node --check` of the PASS interface. Ofline analyzer executed, `analysis/analysis.json` and `analysis/analysis.md` available within the fourth attempt folder. Windows graphic session was not verified from this VM; the SSH operating tunnel is offered for the operator. `NOT_RECORDED` indicates lack of observation, `NOT_EVALUATED` absence of judgement of Benchmark, `SKIPPED` stage legitimately omitted, `ERROR` technical failure and `UNKNOWN` functional abstention. In the accepted case the stages executed have complete capture, external router omitted and three TRUE votes.
+- Quota read with `inspect_s03`: active organization and integration, enabled Keycloak client, consumed `news_generation` 3, reserved 0, available 22 from 25; `blockchain_validation` 0/0. Enough for the next 20 publications. Credentials remain closed.
+- Effective code verified with SHA256 in the containers: `api/common/utils/evaluation_projection.py` `9be42baafa5a8bd4e33afc9c7dbb5ae2bc5c462e2e68d56f04c1d53b01218901` matches in generator, News Handler, Router, Evidence Search and the three workers. `api/news-handler/main.py` `4efe126f1899b3c7e035669c1c37bf6d1cc229e5e455a21bd09199684d302551` matches News Handler. The concurrent Skaffold profile reclaimed images by detecting shared changes; corrections and effective UID were corroborated in the containers used by the accepted order.
 
-## Consumo y estimación de la campaña
+<a id="consumo-y-estimación-de-la-campaña"></a>
+## Consumption and marketing estimate
 
-La cuarta orden registró 82.330 tokens de entrada, 1.913 de salida, cinco llamadas LLM con uso disponible (una generación, tres validadores, una clasificación del router), cuatro llamadas de Evidence Search y una de descubrimiento Router. Tiempo backend 32,56 s. Precios del archivo histórico `tests/evaluation/rates/local-2026-10-25.json`: coste conocido de 0,02735747 USD, incluido 0,02000000 USD de búsqueda y 0,00735747 USD de LLM de validación y clasificación. Falta la tarifa de `openai/gpt-oss-120b`, por ello el total del viewer es desconocido (`RATE_MISSING`).
+The fourth order recorded 82.330 tokens input, 1.913 output, five LLM calls available (one generation, three validators, a router classification), four calls from Evidence Search and one from Router discovery. Time backend 32,56 s. Historical `tests/evaluation/rates/local-2026-10-25.json` file prices: known cost of 0,02735747 USD, including 0,02000000 USD search and 0,00735747 USD LLM validation and classification. The `openai/gpt-oss-120b` rate is missing, so the total Viewer is unknown (`RATE_MISSING`).
 
-- Si las 20 órdenes fueran similares al caso atómico: aproximadamente 1,65 millones de tokens de entrada, 38.260 de salida, 100 llamadas de búsqueda/descubrimiento y 0,547 USD de coste conocido, más las 20 generaciones sin tarifa.
-- Para los 40 enunciados anotados y suponiendo el consumo de validación por aserción del control, con 20 generaciones similares: unos 3,19 millones de tokens de entrada, 62.980 de salida, 200 llamadas de búsqueda/descubrimiento y 1,094 USD de coste conocido, más coste de generación. La estimación no es una cotización ni un máximo. El número real generado, tamaño de evidencias, clasificación, latencia, reparaciones, reintentos y tarifas vigentes pueden variar. Los tres intentos creados consumieron una generación cada uno; la contabilización funcional de cuota no mide tokens ni llamadas de búsqueda.
+- If the 20 orders were similar to the atomic case: approximately 1,65 million tokens input, 38.260 output, 100 search / discovery calls and 0,547 USD cost known, plus the 20 generations without fee.
+- For the 40 stated annotated and assuming the consumption of validation by assertion of control, with 20 similar generations: about 3,19 million tokens input, 62.980 output, 200 search / discovery calls and 1,094 USD cost known, plus generation cost. The estimate is not a quotas or a maximum. The actual number generated, evidence size, classification, latency, repairs, redeals and rates may vary. The three attempts created consumed one generation each; the functional accounting of the quota does not measure tokens or search calls.
 
-## Correcciones
+<a id="correcciones"></a>
+## Corrections
 
-- `tests/llm-benchmark/llm-benchmark.py` añade `Idempotency-Key` por petición de publicación al cliente HTTP compartido y retries acotados de lecturas GET ante errores transitorios. No reintenta POST ni 403. `tests/evaluation/core/order_execution.py` registra el order_id tan pronto como se recibe y valida nivel y caché confirmados.
-- `k8s/s03/runtime/overlays/local/kustomization.yaml` habilita COLD y autorización FULL para la integración exacta. `k8s/apis/generate-asertions/overlays/local/` monta el mismo PVC RWO, con el nodeSelector, fsGroup y UID 1000 de los demás escritores.
-- `api/news-handler/main.py` serializa los modelos de eventos en modo JSON para evitar UUID nativos en BSON y recupera las observaciones de generación en el export autorizado.
-- `api/common/utils/evaluation_projection.py` preserva las referencias anteriores al añadir nuevas observaciones, deduplicando por artifact_id y reflejando cualquier fallo de hidratación.
-- `tests/evaluation/core/common_metrics.py` reconoce separadores de miles Unicode al comparar anclas y cifras.
-- Pruebas actualizadas o añadidas en `tests/evaluation/test_reporting.py`, `test_core.py`, `test_costs.py` y `tests/api/test_validator_source_orchestration.py`, `test_source_router.py`, `test_evidence_search_units.py`, `test_evaluation_policy.py`, `test_news_handler_document_shape.py`. Se mantienen las anotaciones originales.
-- Última suite previa a la revalidación real: **432 passed**, 3 advertencias de deprecación. La prueba HTTP del viewer necesita socket loopback y se ejecutó junto con el conjunto completo de contratos. En fases anteriores se corrigieron fixtures obsoletas de FULL explícito, Kafka `getmany`, política de publicación y coste. Los primeros intentos de tests en sandbox quedaron bloqueados por sockets/hilos locales y se interrumpieron antes de la ejecución final. Tras la corrección del retry GET se ejecutaron además `tests/evaluation/test_reporting.py tests/llm-benchmark/test_llm_benchmark.py`: 40 passed.
+- `tests/llm-benchmark/llm-benchmark.py` adds `Idempotency-Key` on request of publication to shared HTTP client and stranded parts of GET readings against transient errors. He's not retrying POST or 403. `tests/evaluation/core/order_execution.py` records the order_id as soon as it is received and validated level and confirmed cache.
+- `k8s/s03/runtime/overlays/local/kustomization.yaml` enables COLD and FULL authorisation for accurate integration. `k8s/apis/generate-asertions/overlays/local/` rides the same PVC RWO, with the NodeSelector, fsGroup and UID 1000 of the other writers.
+- `api/news-handler/main.py` serializes the event models in JSON mode to avoid native UUID in BSON and recovers the generation observations in the authorized export.
+- `api/common/utils/evaluation_projection.py` preserves the above references by adding new observations, by deduplicating artifact_id and reflecting any hydration failure.
+- `tests/evaluation/core/common_metrics.py` recognizes thousands of Unicode separators when comparing anchors and figures.
+- Updated or added tests in `tests/evaluation/test_reporting.py`, `test_core.py`, `test_costs.py` and `tests/api/test_validator_source_orchestration.py`, `test_source_router.py`, `test_evidence_search_units.py`, `test_evaluation_policy.py`, `test_news_handler_document_shape.py`. The original annotations are maintained.
+- Last suite before actual revalidation: **432 passed**, 3 deprecation warnings. The view's HTTP test needs socket loopback and was run along with the complete set of contracts. In previous phases, the FULL explicit, Kafka `getmany`, publication and cost-policy were corrected obsolete fixtures. The first sandbox test attempts were blocked by local sockets / threads and were interrupted before the final execution. After the retry GET correction, `tests/evaluation/test_reporting.py tests/llm-benchmark/test_llm_benchmark.py`: 40 passed was also executed.
 
-## Selección independiente de veinte documentos
+<a id="selección-independiente-de-veinte-documentos"></a>
+## Independent selection of 20 documents
 
-El directorio GOLD contiene 11 documentos. Para llegar a 20 sin editar ground truth se añaden los seis casos históricos con veredicto, dos recursos de compatibilidad v1 y el sintético v2 con UNKNOWN. Los dos recursos de compatibilidad comparten textos con sus versiones v2 y representan controles de compatibilidad, por lo que la diversidad de noticias únicas es menor que veinte. El caso histórico largo es una fixture exclusiva de generación sin veredictos y se excluye. `--validate-only` verificó **20 datasets / 40 aserciones anotadas**; `--repetitions 1` recorre exactamente 20 publicaciones secuenciales. Las aserciones realmente generadas pueden variar.
+The GOLD directory contains 11 documents. To reach 20 without editing ground truth, the six historical cases with verdict, two v1 compatibility resources and the v2 synthetic with UNKNOWN are added. The two compatibility resources share texts with their v2 versions and represent compatibility controls, so the unique news diversity is less than twenty. The long historical case is an exclusive generation fixture without verdicts and is excluded. `--validate-only` verified **20 datasets / 40 assertions annotated**; `--repetitions 1` runs exactly 20 sequential publications. The actually generated assertions may vary.
 
-## Comandos de la campaña manual
+<a id="comandos-de-la-campaña-manual"></a>
+## Manual campaign commands
 
-Ejecutar desde la raíz del repositorio en la VM. Usar estos comandos cuando el resultado global del informe sea GO. Comprobar el contexto y el despliegue:
+Run from the root of the repository in the VM. Use these commands when the overall result of the report is GO. Check the context and deployment:
 
 ```bash
 cd /home/adminu/blockchain/tfm
@@ -77,15 +87,15 @@ pgrep -af 'skaffold dev -p apis-frontend' || true
 df -h .
 ```
 
-Si existe una sesión `skaffold dev -p apis-frontend`, esperar su estabilización antes del lote. Para evitar los rollouts concurrentes observados, pausar esa sesión con `kill -STOP <PID>` (usar el PID real que muestra `pgrep`) y verificar readiness; una vez terminado el lote reanudarla con `kill -CONT <PID>`. La pausa es reversible y no elimina los recursos. Se recomienda una terminal independiente para la campaña.
+If there is a `skaffold dev -p apis-frontend` session, wait for it to be stabilized before the batch. To avoid the observed concurrent rolls, pause that session with `kill -STOP <PID>` (use the real PID that shows `pgrep`) and verify readiness; once the batch is finished resume with `kill -CONT <PID>`. The pause is reversible and does not eliminate resources. An independent terminal is recommended for the campaign.
 
-Si el acceso anterior falla por ausencia de port-forward, abrir otra terminal en la VM y mantenerla activa:
+If the above access fails due to the absence of a port-forward, open another terminal in the VM and keep it active:
 
 ```bash
 kubectl --context kind-trust-news -n kube-system port-forward --address 127.0.0.1 svc/traefik 7443:443
 ```
 
-Cargar las credenciales privadas en la terminal de ejecución, desactivando el trazado de shell:
+Load private credentials into the execution terminal, deactivating the shell layout:
 
 ```bash
 set +x
@@ -96,7 +106,7 @@ unset credentials
 export PYTHONPATH=tests:api
 ```
 
-Verificar la autenticación efectiva y las capacidades sin consumir cuota:
+Verify effective authentication and unconsumed capabilities, quota:
 
 ```bash
 .venv/bin/python - <<'PY_PREFLIGHT'
@@ -110,7 +120,7 @@ print('FULL habilitado; órdenes propias:', len(orders))
 PY_PREFLIGHT
 ```
 
-Preparar la selección y revalidar el total:
+Prepare the selection and revalidate the total:
 
 ```bash
 args=(--dataset tests/data/benchmark/resources/cases/official-gold-v0)
@@ -121,7 +131,7 @@ args+=(--dataset tests/data/benchmark/resources/cases/v_comptability --dataset t
 .venv/bin/python -m evaluation.pipeline "${args[@]}" --mode full --publish --trace-level FULL --cache COLD --repetitions 1 --validate-only
 ```
 
-Esperar `{"datasets": 20, "assertions": 40}`. Para la ejecución independiente, reservar un directorio nuevo y conservar la salida en un fichero hermano, ya que el runner exige que el directorio de salida todavía no exista:
+Wait for `{"datasets": 20, "assertions": 40}`. For independent execution, reserve a new directory and keep the output in a brother file, as the runner requires that the output directory still does not exist:
 
 ```bash
 campaign="tests/data/evaluation/artifacts/kind-manual-20-$(date -u +%Y%m%dT%H%M%SZ)"
@@ -131,7 +141,7 @@ runner_rc=$?
 printf 'runner_exit=%s\ncampaign=%s\n' "$runner_rc" "$campaign"
 ```
 
-En otra terminal, `tail -f <directorio-de-campaña>.log` permite consultar las fases `order.publish.complete`, `order.poll`, `order.terminal`, `run.persisted` y `campaign.complete`. El `manifest.json` enumera runs de aserción/validador, no órdenes. El resultado correcto requiere código de salida 0, `manifest.status=COMPLETED`, veinte snapshots `*-order.json` con veinte order_id distintos y ausencia de errores técnicos en las validaciones. Revisar los estados terminales, pues algunos estados parciales también son aceptados por el runner. Para verificar los resultados y ejecutar el analizador:
+In another terminal, `tail -f <directorio-de-campaña>.log` allows to consult the `order.publish.complete`, `order.poll`, `order.terminal`, `run.persisted` and `campaign.complete` phases. The `manifest.json` lists the allocation / validator runs, not orders. The correct result requires 0, `manifest.status=COMPLETED`, 20 `*-order.json` snapshots with 20 different order_id and no technical errors in the validations. Review the terminal states, as some partial states are also accepted by the runner. To check the results and run the analyser:
 
 ```bash
 .venv/bin/python - "$campaign" <<'PY'
@@ -148,21 +158,21 @@ PY
 .venv/bin/python -m evaluation.pipeline --analyze "$campaign"
 ```
 
-Después iniciar el viewer (terminal separada en la VM):
+After starting the viewer (separate terminal in the VM):
 
 ```bash
 PYTHONPATH=tests:api .venv/bin/python -m evaluation.viewer.server --artifacts-root tests/data/evaluation/artifacts --host 127.0.0.1 --port 8765
 ```
 
-Desde Windows abrir un túnel SSH a la VM (sustituir `VM_PRIVADA` por el nombre o dirección de la VM que usa habitualmente el operador):
+From Windows open an SSH tunnel to the VM (replace `VM_PRIVADA` with the name or address of the VM that the operator usually uses):
 
 ```powershell
 ssh -N -L 8765:127.0.0.1:8765 adminu@VM_PRIVADA
 ```
 
-Abrir `http://127.0.0.1:8765/` en el navegador Windows y seleccionar la campaña por nombre. Si ya hay un viewer activo en ese puerto, reutilizarlo.
+Open `http://127.0.0.1:8765/` in the Windows browser and select the campaign by name. If there's already an active viewer in that port, reuse it.
 
-El runner actual no permite reanudar una campaña con un output ya existente. Si se interrumpe, conservar el log, manifest y todos los snapshots. Una publicación puede haber creado una orden aun si no devolvió ID; autenticar y consultar `/orders/list` con el cliente reutilizado para reconciliarla antes de publicar cualquier caso restante. Para importar una orden ya descargada de `/orders/{order_id}?include_evaluation=true`, ejecutar `evaluation.pipeline --dataset <fichero-original> --mode full --order <snapshot.json> --output <directorio-nuevo>` sin `--publish`. No lanzar de nuevo la selección completa si se desconoce cuántas órdenes creó. El balance restante de cuota debe ser al menos veinte al comenzar una campaña nueva. Para recuperar un snapshot terminal concreto, con las variables de autenticación ya cargadas, sustituir el ID y el archivo de salida por los reales:
+The current run does not allow a campaign to resume with an existing outcome. If you stop, keep the log, manifest and all snapshots. A publication may have created a order even if it did not return ID; authenticate and consult `/orders/list` with the reused client to reconcile it before publishing any remaining cases. To import an already downloaded order from `/orders/{order_id}?include_evaluation=true`, run `evaluation.pipeline --dataset <fichero-original> --mode full --order <snapshot.json> --output <directorio-nuevo>` without `--publish`. Do not launch the full selection again if you are not aware how many orders you created. The remaining balance of the quota must be at least twenty at the start of a new campaign. To recover a specific terminal snapshot, with the authentication variables already loaded, replace the ID and the output file with the reals:
 
 ```bash
 order_id='UUID-DE-LA-ORDEN-EXISTENTE'
@@ -179,4 +189,4 @@ print('orden:', order['order_id'], 'estado:', order['status'])
 PY_RECOVER
 ```
 
-Sólo después de confirmar el estado terminal, importar con `--order`. Si la campaña quedó interrumpida, crear una nueva campaña que incluya únicamente ficheros de los casos aún no publicados, a partir de los IDs de dataset y order_id que constan en el log. La selección de los veinte original debe quedar archivada. 
+Only after confirming the terminal state, import with `--order`. If the campaign was interrupted, create a new campaign that includes only files of the cases not yet published, from the data IDs and order_id that are recorded in the log. The original twenty-document selection must remain archived.

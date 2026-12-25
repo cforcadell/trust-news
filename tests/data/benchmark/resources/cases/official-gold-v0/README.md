@@ -1,7 +1,7 @@
 # Official Gold v0
 
-Este directorio contiene once casos atómicos: seis `TRUE` y cinco `FALSE`. Cada noticia contiene exactamente la afirmación que Generate Assertions debe extraer. Las falsedades están contradichas directamente por una fuente primaria documentada en el expediente de procedencia.
+This directory contains 11 atomic cases: six `TRUE` and five `FALSE`. Each news contains exactly the statement that Generate Assertions must draw. The falsehoods are directly contradicted by a primary source documented in the source file.
 
-Los casos tienen estado `status:candidate` hasta que una persona complete y firme la revisión indicada en `tests/data/benchmark/resources/provenance/official-gold-v0.json`. Son utilizables para depuración, pero no deben presentarse como evidencia de aceptación independiente mientras quede una fuente sin aprobar.
+The cases have `status:candidate` status until a person completes and signs the `tests/data/benchmark/resources/provenance/official-gold-v0.json` review. They are used for debugging, but should not be presented as evidence of independent acceptance while a source is left unapproved.
 
-Los antiguos recursos se conservan en `../historical/pre-gold-v0/` y no se cargan al pasar este directorio al runner.
+The old resources are kept in `../historical/pre-gold-v0/` and are not charged when passing this directory to the runner.

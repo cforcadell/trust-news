@@ -1,39 +1,44 @@
-# Validación de fases S03 en kind — 05-12-2026
+<a id="validación-de-fases-s03-en-kind--05-12-2026"></a>
+# S03 phase validation in kind - 05-12-2026
 
-**Checkout:** `97e1816`, árbol de trabajo modificado. **Entorno:** `kind-trust-news`. **Hetzner:** ninguna campaña ejecutada. Los JSON privados, contraseñas y capturas no se incorporan a Git. El resumen siguiente omite IDs técnicos y datos de acceso.
+**Checkout:**`97e1816`, modified work tree.**Environment:**`kind-trust-news`.**Hetzner:** no campaign run. Private JSON, passwords and catches are not incorporated into Git. The following summary omits technical IDs and access data.
 
-## Presupuesto global de esta refactorización
+<a id="presupuesto-global-de-esta-refactorización"></a>
+## Overall budget for this refactorization
 
-El usuario autorizó un presupuesto **nuevo** de como máximo 15 solicitudes E2E reales para todo este ciclo, separado de campañas anteriores. En esta validación se reservaron **9/15**: cero en la campaña distribuida sin órdenes, cero en `all`, y nueve en la campaña distribuida real. Quedan seis plazas sin usar. Cada solicitud real enviada o de resultado incierto conserva su reserva. No se verificó la facturación de LLM o búsqueda; el límite de solicitudes no es un límite monetario.
+The user authorized a **nuevo**budget of up to 15 real E2E requests for this entire cycle, separate from previous campaigns. In this validation**9/15**: zero was reserved in the campaign distributed without orders, zero in `all`, and nine in the actual campaign distributed. Six places remain unused. Each actual request sent or of uncertain result retains your reservation. The billing of LLM or search was not verified; the limit of applications is not a monetary limit.
 
-## Resultados reproducibles
+<a id="resultados-reproducibles"></a>
+## Reproductive results
 
-| ID | Escenario y proceso | Entrada/salida privada | Esperado | Observado | Estado | E2E |
+| ID | Scenario and process | Private entry / output | Expected | Observed | Status | E2E |
 | --- | --- | --- | --- | --- | --- | ---: |
-| PHASE-01 | PREPARE separado, `s03-refactor-zero-20261205` | `admin-state.json`, `manifest.json`, `accounts.json` | Tres GUI, tres OAuth, dos organizaciones | Alta verificada; flags kind `S03_INTEGRATIONS_ENABLED=true`, Blockchain OFF | PASS | 0 |
-| PHASE-02 | Copia mínima a otro directorio y TEST independiente | `manifest.json` + `accounts.json` → `test-results.json` | Ejecutar sin contexto Kubernetes y sin órdenes | 25 controles: 6 PASS, 12 SKIPPED, 7 BLOCKED; cero órdenes. No se pasó `--context` | PASS para separación; NO-GO para seguridad | 0 |
-| PHASE-03 | CLEANUP separado y repetido | `admin-state.json` + `test-results.json` → `cleanup-results.json` | Borrar y verificar ausencia por ID | `CLEAN-EXACT PASS` dos veces; estado `clean` | PASS | 0 |
-| ALL-01 | `--phase all`, `s03-refactor-all0-20261205` | Mismos contratos en un directorio | Ejecutar tres fases y limpiar | PREPARE y CLEANUP PASS; TEST NO-GO por presupuesto 0 y controles pendientes; 15 PASS, 15 SKIPPED, 4 BLOCKED | PASS para orquestación y limpieza | 0 |
-| E2E-01 | PREPARE/TEST/CLEANUP separados, `s03-refactor-real-20261205` | Copia mínima a TEST y devolución de resultados | Seis órdenes propias y pruebas de cuota dentro de nueve envíos | 3 OAuth HTTP 202; 2 GUI con orden identificada; un GUI sin ID tras timeout; replay, conflicto y agotamiento HTTP 401. TEST: 15 PASS, 27 FAIL, 4 BLOCKED | NO-GO | 9 |
-| CLEAN-REAL | CLEANUP y segunda ejecución de la campaña real | Inventario incremental y resultados | Eliminar solo identidades y órdenes de campaña | 3 usuarios, 3 clientes OAuth y 2 organizaciones presentes en el inventario; `CLEAN-EXACT PASS` en dos ejecuciones; estado `clean` | PASS | 0 |
-| LIMIT-01 | `--max-e2e-tests 30` y `all` en Hetzner | CLI | Rechazo antes de acceder al clúster | Ambos comandos terminaron con error de validación | PASS | 0 |
-| UNIT-01 | Presupuesto, contratos JSON, provisión GUI/OAuth y compilación | Tests locales | Límites, recuperación y motores existentes | 19 pruebas PASS; `py_compile`, `bash -n` y `git diff --check` PASS | PASS | 0 |
+| PHASE-01 | Separate PREPARE, `s03-refactor-zero-20261205` | `admin-state.json`, `manifest.json`, `accounts.json` | Three GUI, three OAuth, two organizations | High verified; kind `S03_INTEGRATIONS_ENABLED=true`, Blockchain OFF | PASS | 0 |
+| PHASE-02 | Minimum copy to another directory and independent TEST | `manifest.json` + `accounts.json` → `test-results.json` | Run without Kubernetes context and without orders | 25 controls: 6 PASS, 12 SKIPPED, 7 BLOCKED; zero orders. He didn't pass `--context`. | PASS for separation; NO-GO for safety | 0 |
+| PHASE-03 | CLEANUP separated and repeated | `admin-state.json` + `test-results.json` → `cleanup-results.json` | Delete and verify absence by ID | `CLEAN-EXACT PASS` twice; `clean` status | PASS | 0 |
+| ALL-01 | `--phase all`, `s03-refactor-all0-20261205` | Same contracts in a directory | Run three phases and clean | PREPARE and CLEANUP PASS; TEST NO-GO by 0 budget and outstanding controls; 15 PASS, 15 SKIPPED, 4 BLOCKED | PASS for orchestration and cleaning | 0 |
+| E2E-01 | PREPARE / TEST / CLEANUP separated, `s03-refactor-real-20261205` | Minimum copy to TEST and return of results | Six own orders and quota tests within nine shipments | 3 OAuth HTTP 202; 2 GUI with identified order; a GUI without ID after timeout; replay, conflict and exhaustion HTTP 401. TEST: 15 PASS, 27 FAIL, 4 BLOCKED | NO-GO | 9 |
+| CLEAN-REAL | CLEANUP and the second implementation of the actual campaign | Additional inventory and results | Remove only identities and campaign orders | 3 users, 3 customers OAuth and 2 organizations present in the inventory; `CLEAN-EXACT PASS` in two executions; `clean` status | PASS | 0 |
+| LIMIT-01 | `--max-e2e-tests 30` and `all` in Hetzner | CLI | Rejection before the cluster | Both commands ended with validation error | PASS | 0 |
+| UNIT-01 | Budget, JSON contracts, GUI / OAuth provision and compilation | Tests locales | Existing limits, recovery and fogines | 19 PASS tests; `py_compile`, `bash -n` and `git diff --check` PASS | PASS | 0 |
 
-**Comandos usados, sin datos de acceso:** `python -m scripts.security.run_s03_campaign --phase prepare|test|cleanup|all --environment kind --campaign-id <id> --work-dir <privado> --max-e2e-tests 0|9`; TEST incluyó `--ca-file` con el certificado público servido por el ingress local. El ingreso a kind se abrió fuera del proceso TEST mediante un port-forward temporal y se cerró al terminar. Las rutas privadas estaban bajo `/tmp/s03-refactor-*/` y no se publican como artefactos versionados.
+**Used commands, without access data:** `python -m scripts.security.run_s03_campaign --phase prepare|test|cleanup|all --environment kind --campaign-id <id> --work-dir <privado> --max-e2e-tests 0|9`; TEST included `--ca-file` with the public certificate served by the local entrance. The entry to kind was opened outside the TEST process by a temporary forward port and closed at the end. The private routs were under `/tmp/s03-refactor-*/` and are not published as versioned artifacts.
 
-## Incidencias y cobertura pendiente
+<a id="incidencias-y-cobertura-pendiente"></a>
+## Incidences and coverage pending
 
-- El runner de navegador pudo autenticar GUI-A1/A2 y crear sus órdenes, pero su comprobación responsive falló. GUI-B1 terminó por timeout sin ID de orden. Los controles de aislamiento GUI recibieron 401 en vez de la denegación esperada; no se consideran PASS.
-- Las tres solicitudes de replay, conflicto y agotamiento recibieron 401. Cada una consumió una plaza. No se reintentaron.
-- Rotación, suspensión de JWT ya emitido y comprobación administrativa de cuotas quedan `BLOCKED`: requieren una transición administrativa entre observaciones públicas o una comprobación interna en CLEANUP. No se trasladó acceso administrativo a TEST ni se marcó como superada esa cobertura.
-- Esta versión aún no demuestra todos los preflights de backups, digest/despliegue, ni la revocación del certificado Cloudflare. Hetzner sigue pendiente. Los restos de Kafka, logs, backups o facturación se rigen por retención y no se borraron de sistemas compartidos.
-- La validación de TEST sin `kubectl` se basó en ejecutar el proceso sin `--context` y en verificar que sus módulos no importan acceso administrativo. Falta repetir con un aislamiento de sistema que imposibilite cualquier acceso a Kubernetes.
+- The browser runner was able to authenticate GUI-A1 / A2 and create its orders, but its responsivity check failed. GUI-B1 ended up with a timeout without order ID. The GUI isolation controls received 401 instead of the expected refusal; they are not considered PASS.
+- The three requests for compliance, conflict and exhaustion received 401. Each one consumed a square. They didn't get back on their feet.
+- Rotation, suspension of JWT already issued and administrative verification of quotas remain `BLOCKED`: they require an administrative transition between public observations or an internal check in CLEANUP. No administrative access to TEST was transferred or marked as exceeding that coverage.
+- This version does not yet demonstrate all the backups, digest / deployment preflashes, or the revocation of the Cloudflare certificate. Hetzner is still pending. The remains of Kafka, logs, backups or billing are governed by retention and were not erased from shared systems.
+- The validation of TEST without `kubectl` was based on running the process without `--context` and on verifying that its modules do not matter administrative access. It is not possible to repeat with a system isolation that makes any access to Kubernetes impossible.
 
-### Análisis de los 401 de aislamiento (lectura posterior, sin nuevos E2E)
+<a id="análisis-de-los-401-de-aislamiento-lectura-posterior-sin-nuevos-e2e"></a>
+### Analysis of isolation 401 (later reading, without new E2E)
 
-- La campaña kind anterior `s03-kind-20261205g` obtuvo 403 para las lecturas cruzadas GUI con el mismo runner. En la nueva campaña, las tres sesiones GUI completaron el login, pero las 26 lecturas directas de detalle/eventos devolvieron 401. El `KeycloakVerifier` responde 401 antes de comprobar propiedad cuando falla la autenticación; la comprobación de propiedad responde 403. Por tanto, estos 401 **no demuestran aislamiento** ni una fuga de datos.
-- El caso GUI-B1 de escritura empezó a las 20:18:22 UTC y terminó a las 21:18:00 UTC, aunque el error del navegador fue un timeout de 30 s. El diario del host registró `Clock change detected` a las 21:17:59 UTC. Entre dos eventos del mismo arranque cercanos al salto transcurrieron 3.567,7 s de reloj real y 14,1 s de reloj monotónico. Los replays dieron 401 a las 21:18:00 UTC y las lecturas GUI inmediatamente después.
-- El realm kind declara 300 s de vida para access tokens y `TrustNewsWeb` no tiene override; cada sesión GUI de lectura duró 31–32 s. La expiración normal de esos tokens nuevos no basta para explicar los 401. Una causa probable es la caché compartida de tokens internos en `api/common/security/engine.py`: conserva un JWT hasta un límite calculado con `time.monotonic()`, mientras que el verificador usa la expiración real del JWT. Si el host suspendió o adelantó el reloj, Gateway pudo seguir enviando un token interno caducado al destinatario, que respondería 401. Los logs de Gateway/News Handler de esa ventana no estaban disponibles para confirmar el punto exacto del rechazo.
-- El runner de navegador consulta órdenes ajenas con `keycloak.token` directamente, sin llamar a `keycloak.updateToken(30)`, a diferencia de `fetchWithAuth` de la GUI. Conviene corregirlo y verificar primero una lectura propia HTTP 200 en la misma sesión: así un 401 no puede confundirse con una denegación de propiedad. No se repitió ninguna creación ni se consumió presupuesto E2E adicional para este análisis.
+- The campaign kind previous `s03-kind-20261205g` got 403 for the GUI cross-reading with the same runner. In the new campaign, the three GUI sessions completed the login, but the 26 direct reading of detail / events returned 401He. `KeycloakVerifier` respond 401 before checking property when authentication fails; the property check responds 403. So, these 401 **do not demonstrate isolation** Not a data leak.
+- The GUI-B1 writing case started at 20:18:22 UTC and ended at 21:18:00 UTC, although the browser error was a 30 timeout. The host's diary recorded `Clock change detected` to the 21:17:59 UTC. Between two events of the same start near the jump, 3.567,7 s of real watch and 14,1 s of monotonic watch were passed. The replays gave 401 to the 21:18:00 UTC and the GUI readings immediately after.
+- The kind realm declares 300 s of life for access tokens and `TrustNewsWeb` has no override; each GUI reading session lasted 31–32. The normal expiry of these new tokens is not enough to explain the 401. One likely cause is the cache shared of internal tokens in `api/common/security/engine.py`: it retains a JWT up to a limit calculated with `time.monotonic()`, while the verifier uses the actual JWT expiry. If the host suspended or advanced the clock, Gateway could continue to send an expired internal token to the recipient, who would respond 401. The Gateway / News Handler looms from that window were not available to confirm the exact point of rejection.
+- The browser runner consults foreign orders with `keycloak.token` directly, without calling `keycloak.updateToken(30)`, unlike GUI `fetchWithAuth`. It is appropriate to correct it and to verify first a HTTP 200 own reading in the same session: so a 401 cannot be confused with a denial of ownership. No additional E2E budget was repeated or used for this analysis.
 
-**Cierre:** el intercambio de ficheros, el presupuesto persistente y el borrado en kind tienen evidencia positiva. La seguridad E2E y la cobertura completa permanecen en **NO-GO**. No usar la campaña en Hetzner hasta resolver los fallos y volver a revisar el alcance pendiente sin superar el presupuesto global.
+**Close:**file exchange, persistent budget and deleted in kind have positive evidence. The E2E security and full coverage remain in**NO-GO**. Do not use the campaign on Hetzner until you solve the failures and recheck the pending scope without exceeding the global budget.

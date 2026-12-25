@@ -1,32 +1,36 @@
-# Estudio histórico de prompts de Generate Assertions
+<a id="estudio-histórico-de-prompts-de-generate-assertions"></a>
+# Historical study of Generate Assertions' prompts
 
-**Fecha:** 17 de noviembre de 2026. **Estado:** 15 llamadas reales aisladas a OpenRouter; sin cambios de código, configuración ni despliegue.
+**Date:**17 November 2026.**Status:** 15 real calls isolated to OpenRouter; no code, configuration or deployment changes.
 
-## Alcance y método
+<a id="alcance-y-método"></a>
+## scope and method
 
-Se compararon los tags `v0.0.13` hacia atrás. Los prompts versionados se agrupan en cinco variantes: `v0.0.13`, `v0.0.12`, `v0.0.9.1`–`v0.0.11`, `v0.0.8`–`v0.0.9` y `v0.0.2`–`v0.0.7`. `v0.0.1` carece de ConfigMap versionado y no permite reconstruir su prompt efectivo. Dentro de cada grupo, el texto del prompt del ConfigMap es idéntico. Se probó el tag más reciente de cada grupo. Para `v0.0.12` y `v0.0.13` también se ejecutó desde un archivo temporal la función histórica `build_assertions_prompt`, con su catálogo y configuración del tag; los tags anteriores componen `PROMPT + Texto a analizar` directamente.
+`v0.0.13` tags were compared back. The versioned prompts are grouped into five variants: `v0.0.13`, `v0.0.12`, `v0.0.9.1`-`v0.0.11`, `v0.0.8`-`v0.0.9` and `v0.0.2`-`v0.0.7`. `v0.0.1` lacks a versioned ConfigMap and does not allow to rebuild its effective prompt. Within each group, the text of the ConfigMap's prompt is identical. The most recent tag of each group was tested. For `v0.0.12` and `v0.0.13`, the historical `build_assertions_prompt` function was also run from a temporary file, with its catalog and tag configuration; the above tags make up `PROMPT + Texto a analizar` directly.
 
-Las dos entradas son **sintéticas y versionadas**: [caso corto de 78 caracteres](../../tests/data/benchmark/resources/cases/official-gold-v0/01-es-population-final-true-v1.json) y [caso mediano de 449 caracteres con cuatro afirmaciones](../../tests/data/benchmark/resources/cases/v_comptability/eu-news-2025-v1.json). El segundo caso se ejecutó dos veces. No se enviaron noticias de artefactos locales no versionados. La revisión automática rechazó ese primer origen por posible contenido privado; la alternativa versionada permitió completar la prueba sin ese riesgo.
+The two entries are **synthetic and versions**: [short case of 78 characters](../../tests/data/benchmark/resources/cases/official-gold-v0/01-es-population-final-true-v1.json) and [medium case of 449 characters with four claims](../../tests/data/benchmark/resources/cases/v_comptability/eu-news-2025-v1.json). The second case was executed twice. No news was sent of non-versioned local artifacts. The automatic review rejected this first origin for possible private content; the versioned alternative allowed the completion of the test without that risk.
 
-Se usó `openai/gpt-5-nano` en las 15 solicitudes, a través de OpenRouter, para reducir el efecto del cambio de modelo. En `v0.0.7`–`v0.0.12` se envió el prompt histórico como texto y sin esquema impuesto por la API, siguiendo la ruta OpenRouter de esos tags. Se fijó la temperatura en 0,1 para todas esas variantes; algunas versiones antiguas usaban 0,3 en su configuración histórica. En `v0.0.13` se envió su `json_schema` estricto y `provider.require_parameters`, como hace el cliente común. No hubo reintentos ni reparaciones: una petición HTTP por medición. El tiempo es de solicitud a respuesta completa; no incluye Kafka, administración, validación posterior ni interfaz. Las duraciones proceden de reloj monotónico y los tokens y costes de `usage` del proveedor.
+`openai/gpt-5-nano` was used in 15 applications, through OpenRouter, to reduce the effect of model change. In `v0.0.7`-`v0.0.12`, the historical prompt was sent as text and without scheme imposed by the API, following the OpenRouter route of those tags. The temperature was set at 0,1 for all these variants; some old versions used 0,3 in their historical configuration. In `v0.0.13`, his strict `json_schema` and `provider.require_parameters` were sent, as the common customer does. There were no retracts or repairs: one HTTP request for measurement. The time is from request to full response; it does not include Kafka, administration, subsequent validation or interface. The duration comes from the monotonic watch and the tokens and costs of `usage` of the provider.
 
-## Evolución del trabajo solicitado
+<a id="evolución-del-trabajo-solicitado"></a>
+## The work requested
 
-| Tags | Prompt base en ConfigMap | Petición real con caso mediano | Salida y taxonomía exigidas | Proveedor/modelo versionados |
+| Tags | Prompt base in ConfigMap | Real request with medium case | required output and taxonomy | provide / model versioned |
 | --- | ---: | ---: | --- | --- |
-| `v0.0.2`–`v0.0.7` | 577 caracteres | 1.046 caracteres; 256 tokens de entrada | Array JSON de `idAssertion`, `text`, `categoryId`; diez categorías generales. | OpenRouter / `arcee-ai/trinity-large-preview:free` |
-| `v0.0.8`–`v0.0.9` | 593 | 1.062; 259 tokens | Igual, con un pequeño ajuste de redacción sobre el contexto mínimo. | Gemini / `gemini-2.5-flash`; el ConfigMap también contiene Qwen para OpenRouter, inactivo. |
-| `v0.0.9.1`–`v0.0.11` | 594 | 1.063; 259 tokens | Igual, con otro pequeño ajuste de redacción. | Gemini / `gemini-2.5-flash`; Qwen sigue configurado para OpenRouter, inactivo. |
-| `v0.0.12` | 8.694 | 10.425; 2.364 tokens | Objeto JSON enriquecido: categoría canónica 1–10, `subcategory` libre, contexto de lugares, entidades, tiempo y jurisdicción, `search_hints` y confianza. Todavía no exige `topic_code`, `evidence_kind` ni versión de taxonomía. | OpenRouter / `google/gemini-2.5-flash-lite` |
-| `v0.0.13` | 3.841 | 8.967 caracteres de prompt más esquema de 6.590 caracteres; 3.724 tokens de entrada | Objeto JSON con categoría canónica, 32 `topic_code`, 14 `evidence_kind`, `taxonomy_version=routing-taxonomy-v2`, compatibilidad tema/categoría, contexto canónico, jurisdicción y `search_hints`. | OpenRouter / `openai/gpt-5-nano` |
+| `v0.0.2`–`v0.0.7` | 577 caracteres | 1.046 characters; 256 tokens input | Array JSON of `idAssertion`, `text`, `categoryId`; 10 general categories. | OpenRouter / `arcee-ai/trinity-large-preview:free` |
+| `v0.0.8`–`v0.0.9` | 593 | 1.062; 259 tokens | Similarly, with a small drafting adjustment on the minimum context. | Gemini / `gemini-2.5-flash`; ConfigMap also contains Qwen for OpenRouter, inactive. |
+| `v0.0.9.1`–`v0.0.11` | 594 | 1.063; 259 tokens | Same, with another small drafting adjustment. | Gemini / `gemini-2.5-flash`; Qwen is still set for OpenRouter, inactive. |
+| `v0.0.12` | 8.694 | 10.425; 2.364 tokens | JSON object enriched: canonical category 1–10, free `subcategory`, place, entity, time and jurisdiction context, `search_hints` and trust. It does not yet require `topic_code`, `evidence_kind` or taxonomy. | OpenRouter / `google/gemini-2.5-flash-lite` |
+| `v0.0.13` | 3.841 | 8.967 prompt characters plus 6.590 characters scheme; 3.724 tokens input | JSON object with canon category, 32 `topic_code`, 14 `evidence_kind`, `taxonomy_version=routing-taxonomy-v2`, theme / category compatibility, canon context, jurisdiction and `search_hints`. | OpenRouter / `openai/gpt-5-nano` |
 
-La diferencia importante aparece entre `v0.0.11` y `v0.0.12`: se pasa de extraer y clasificar frases a construir el contexto y las consultas de búsqueda por aserción. `v0.0.13` reduce el texto base respecto a `v0.0.12`, pero añade catálogos de enrutamiento y un esquema estricto que eleva la entrada facturada. Los cambios pequeños entre `v0.0.7`, `v0.0.9` y `v0.0.11` no equivalen a ese salto de contrato.
+The important difference appears between `v0.0.11` and `v0.0.12`: it is moved from extracting and classifying phrases to building the context and search queries by assertion. `v0.0.13` reduces the base text to `v0.0.12`, but adds routing catalogues and a strict scheme that increases the invoiced input. The small changes between `v0.0.7`, `v0.0.9` and `v0.0.11` do not amount to that contract jump.
 
-## Tiempos de cada respuesta
+<a id="tiempos-de-cada-respuesta"></a>
+## Time of each response
 
-Cada celda incluye segundos, tokens de salida totales (incluido razonamiento) y número de aserciones. `C` es el caso corto; `M1` y `M2` son repeticiones del caso mediano.
+Each cell includes seconds, total output tokens (including reasoning) and number of assertions. `C` is the short case; `M1` and `M2` are medium-case repetitions.
 
-| Prompt | C | M1 | M2 | Mediana M1/M2 | Coste de las tres llamadas |
+| Prompt | C | M1 | M2 | Median M1 / M2 | Cost of the three calls |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `v0.0.7` | 13,393 s · 785 tok · 1 | 27,924 s · 3.300 tok · 4 | 29,955 s · 3.721 tok · 4 | 28,940 s | USD 0,00315805 |
 | `v0.0.9` | 7,821 s · 641 tok · 1 | 14,725 s · 1.748 tok · 1 | 25,384 s · 2.778 tok · 4 | 20,055 s | USD 0,00210290 |
@@ -34,18 +38,20 @@ Cada celda incluye segundos, tokens de salida totales (incluido razonamiento) y 
 | `v0.0.12` | 22,012 s · 2.325 tok · 1 | 51,625 s · 7.258 tok · 4 | 38,762 s · 5.495 tok · 4 | 45,194 s | USD 0,00618145 |
 | `v0.0.13` | 28,189 s · 4.148 tok · 1 | 37,267 s · 5.512 tok · 4 | 51,108 s · 8.168 tok · 4 | 44,188 s | USD 0,00736449 |
 
-**Total:** 15 llamadas completadas, 15 respuestas JSON parseables, ninguna llamada de reparación; coste reportado por el proveedor: **USD 0,02111819**. Las seis respuestas enriquecidas de `v0.0.12` y `v0.0.13` pasan sus modelos Pydantic históricos. La mediana de solo dos respuestas medianas es descriptiva; no se calcula p95 ni se presenta como estimación de producción.
+**Total:**15 completed calls, 15 parseable JSON responses, no repair call; cost reported by the provider:**USD 0,02111819**. The six enriched responses of `v0.0.12` and `v0.0.13` pass their historical Pydantic models. The median of only two medium responses is descriptive; it is not calculated p95 nor presented as a production estimate.
 
-En el caso mediano, los tokens de razonamiento fueron 4.224–5.952 en `v0.0.12` y 4.352–7.040 en `v0.0.13`, una parte mayoritaria de la salida facturada. Esto acompaña el aumento de tiempo y coste, aunque no permite separar cuánto proviene del texto del prompt, del esquema, del número de campos o del comportamiento interno del modelo.
+In the medium case, the reasoning tokens were 4.224–5.952 in `v0.0.12` and 4.352–7.040 in `v0.0.13`, a majority of the billed output. This accompanies the increase in time and cost, although it does not allow to separate how much comes from the text of the prompt, the scheme, the number of fields or the internal behavior of the model.
 
-## Campos y taxonomía observados
+<a id="campos-y-taxonomía-observados"></a>
+## Fields and taxonomy observed
 
-- `v0.0.7`, `v0.0.9` y `v0.0.11` devolvieron solo `idAssertion`, `text` y `categoryId`: ningún `topic_code`, `evidence_kind`, contexto o búsqueda. La primera repetición mediana de `v0.0.9` devolvió una sola aserción de cuatro esperadas; por tanto, una respuesta rápida también puede omitir hechos.
-- `v0.0.12` devolvió contexto, `search_hints`, `context_confidence` y `subcategory`, sin taxonomía de enrutamiento. En las dos repeticiones medianas produjo cuatro aserciones.
-- `v0.0.13` devolvió cuatro aserciones medianas con categorías `[5, 9, 8, 3]` y temas `[HEALTH_PUBLIC_HEALTH, ENVIRONMENT, CULTURE, EDUCATION]`, compatibles con su catálogo. `evidence_kind` cambió entre las dos repeticiones, aunque los temas y categorías coincidieron. Su respuesta corta usó `categoryId=10`, `topic_code=DEMOGRAPHY` y `evidence_kind=STATISTICAL_DATA`.
+- `v0.0.7`, `v0.0.9` and `v0.0.11` returned only `idAssertion`, `text` and `categoryId`: no `topic_code`, `evidence_kind`, context or search. The first medium repetition of `v0.0.9` returned a single statement of four expected; therefore, a rapid response can also omit facts.
+- `v0.0.12` returned context, `search_hints`, `context_confidence` and `subcategory`, without routing taxonomy. In the two medium repetitions it produced four assertions.
+- `v0.0.13` returned four medium assertions with `[5, 9, 8, 3]` categories and `[HEALTH_PUBLIC_HEALTH, ENVIRONMENT, CULTURE, EDUCATION]` themes, compatible with its catalog. `evidence_kind` changed between the two repetitions, although the themes and categories coincided. His short response used `categoryId=10`, `topic_code=DEMOGRAPHY` and `evidence_kind=STATISTICAL_DATA`.
 
-## Interpretación y siguiente medición
+<a id="interpretación-y-siguiente-medición"></a>
+## Interpretation and next measurement
 
-La muestra respalda que **el salto de extracción simple a salida enriquecida coincide con más entrada, más salida y mayor latencia** bajo un modelo fijo. Sitúa el cambio principal en `v0.0.12`; `v0.0.13` añade taxonomía y formato estricto, con un coste mayor, pero no una mediana mediana superior a `v0.0.12` en estas dos repeticiones. No demuestra que el prompt por sí solo cause las latencias actuales: entre tags también cambió el proveedor/modelo histórico y aquí el formato de salida cambia con el contrato. Tampoco se ha medido una noticia larga ni una orden real que tarde 90 s.
+The sample supports that **the simple to enriched output jump matches more input, output and latencia** under a fixed model. It places the main change in `v0.0.12`; `v0.0.13` adds taxonomy and strict format, at a higher cost, but not a median of more than `v0.0.12` in these two repetitions. It does not show that the prompt alone causes the current latences: between tags also changed the provider / historical model and here the output format changes with the contract. No long news or real order has been measured that takes 90 s.
 
-Para atribuir el problema de artículos largos, la siguiente prueba debería usar un artículo **explícitamente autorizado para su envío al proveedor** o un caso sintético largo versionado, con igual modelo, formatos de salida controlados y trazas de cada intento, reparación y validación. Este estudio no justifica por sí solo activar una arquitectura en dos fases; primero habría que comparar el tiempo y la calidad del resultado completo.
+To attribute the problem of long items, the following test should use an explicitly authorized **article for sending to the** provider or a versioned long synthetic case, with equal model, controlled and traces output formats for each attempt, repair and validation. This study does not in itself justify activating a two-phase architecture; first, the time and quality of the complete result should be compared.

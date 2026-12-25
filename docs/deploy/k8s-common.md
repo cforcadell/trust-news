@@ -1,4 +1,5 @@
-# Assermetry Kubernetes - Procedimientos comunes
+<a id="assermetry-kubernetes---procedimientos-comunes"></a>
+# Assermetry Kubernetes - Common procedures
 
 This document concentrates shared parts for local deployment and server deployment. Specific runbooks should only keep what changes by environment:
 
@@ -26,24 +27,26 @@ kubectl get ns blockchain infra apis frontend
 
 ---
 
-## 2. Perfiles Skaffold
+<a id="2-perfiles-skaffold"></a>
+## 2. Profiles Skaffold
 
-| Capa | Local | Server/produccion |
+| Capa | Local | Server / production |
 |---|---|---|
 | Namespaces/setup | script local | `setup` |
-| Infraestructura | `infra`, `infra-basic` | `infra-prod` |
-| Recursos Geth | `blockchain` | `blockchain-prod` |
-| Integración de cadena | `news-chain` | `news-chain-prod` |
+| Infrastructure | `infra`, `infra-basic` | `infra-prod` |
+| Geth resources | `blockchain` | `blockchain-prod` |
+| Chain integration | `news-chain` | `news-chain-prod` |
 | APIs and frontend | `apis-frontend` | `apis-frontend-prod` |
 
 `infra` and `infra-basic` are local alternatives. `infra-basic` omits monitoring for a lightweight deployment and has no productive equivalent.
 
-Los perfiles de APIs no incluyen `news-chain`. Los manifiestos de Geth tienen
-`replicas: 0`; por tanto, aplicar sus perfiles por sí solo no activa la cadena.
+APIs profiles do not include `news-chain`. The Geth manifests have
+`replicas: 0`; therefore, apply your profiles by itself does not activate the chain.
 
 ---
 
-## 3. Verificaciones Kubernetes
+<a id="3-verificaciones-kubernetes"></a>
+## 3. Kubernetes verifications
 
 General status:
 
@@ -62,7 +65,7 @@ kubectl get svc -n apis
 kubectl get svc -n frontend
 ```
 
-Rollouts principales:
+Main rollouts:
 
 ```bash
 kubectl rollout status deployment/gateway -n apis --timeout=180s
@@ -71,7 +74,7 @@ kubectl rollout status deployment/evidence-search -n apis --timeout=180s
 kubectl rollout status deployment/frontend-web -n frontend --timeout=180s
 ```
 
-Logs habituales:
+Common logs:
 
 ```bash
 kubectl logs deployment/gateway -n apis --tail=80
@@ -82,15 +85,16 @@ kubectl logs -n infra -f kafka-0
 
 ---
 
-## 4. Modo blockchain bajo demanda
+<a id="4-modo-blockchain-bajo-demanda"></a>
+## 4. Block chain mode on demand
 
-`BLOCKCHAIN_ENABLED=OFF` es el estado inicial y operativo normal. Mantiene
-Kafka, MongoDB, IPFS, `news-handler`, Gateway y los workers de validación. Las
-órdenes LIGHT siguen funcionando y el catálogo de validadores se recupera de
-MongoDB a partir de los eventos de registro en Kafka.
+`BLOCKCHAIN_ENABLED=OFF` is the normal initial and operational state. It keeps
+Kafka, MongoDB, IPFS, `news-handler`, Gateway and validation workers. The
+LIGHT orders are still working and the validators catalogue is recovered from
+MongoDB from the Kafka registration events.
 
-El único procedimiento para cambiar el modo es el script desde la raíz del
-repositorio, una vez desplegadas la infraestructura y las APIs:
+The only procedure to change the mode is the script from the root of the
+repository, after the infrastructure and APIs have been deployed:
 
 ```bash
 # Mantener LIGHT y detener news-chain y los tres nodos Geth.
@@ -100,23 +104,23 @@ BLOCKCHAIN_ENABLED=OFF bash scripts/k8s/set-blockchain-mode.sh
 BLOCKCHAIN_ENABLED=ON bash scripts/k8s/set-blockchain-mode.sh
 ```
 
-En local, el script usa `./skaffold` del repositorio cuando Skaffold no está
-instalado en el `PATH`. Puede forzarse otro binario con `SKAFFOLD_BIN=/ruta/a/skaffold`.
+In local, the script uses `./skaffold` of the repository when Skaffold is not in the
+installed in the `PATH`. Another binary can be forced with `SKAFFOLD_BIN=/ruta/a/skaffold`.
 
-Para producción se conserva el mismo comando, con el perfil de la aplicación:
+For production the same command is retained, with the application profile:
 
 ```bash
 PROFILE=apis-frontend-prod BLOCKCHAIN_ENABLED=ON \
   bash scripts/k8s/set-blockchain-mode.sh
 ```
 
-Al apagar, el script primero bloquea nuevas órdenes auditables y comprueba que
-MongoDB no tenga órdenes BLOCKCHAIN en curso. Si las encuentra, termina con
-error y deja la cadena activa. Espera a que esas órdenes concluyan antes de
-reintentar. No escales manualmente Geth o `news-chain` para sustituir este
-procedimiento.
+When you turn off, the script first blocks new audible orders and checks that
+MongoDB has no ongoing BLOCKCHAIN orders. If you find them, you end up with
+And then he's off the chain. Wait till those orders are over before
+retry. Do not manually scroll Geth or `news-chain` to replace this
+procedure.
 
-Comprobación del modo y de los pods:
+Check the mode and the pods:
 
 ```bash
 kubectl get configmap blockchain-mode -n apis \
@@ -125,14 +129,15 @@ kubectl get deployment/news-chain -n apis
 kubectl get statefulset -n blockchain
 ```
 
-Con OFF, `news-chain` y `geth-bootnode`, `geth-miner` y
-`geth-rpc-endpoint` deben tener cero réplicas. Las rutas y el selector de GUI
-de blockchain se deshabilitan mediante `/backend/capabilities`; no se aceptan
-nuevas órdenes BLOCKCHAIN.
+With OFF, `news-chain` and `geth-bootnode`, `geth-miner` and
+`geth-rpc-endpoint` must have zero replicas. The routs and the GUI selector
+of blockchain are disable by `/backend/capabilities`; not accepted
+new BLOCKCHAIN orders.
 
 ---
 
-## 5. Operación de blockchain habilitada
+<a id="5-operación-de-blockchain-habilitada"></a>
+## 5. Blockchain operation enabled
 
 ### 5.1 Node State
 
@@ -162,7 +167,7 @@ kubectl exec -it geth-rpc-endpoint-0 -n blockchain -- geth attach --exec 'admin.
 kubectl exec -it geth-miner-0 -n blockchain -- geth attach --exec 'admin.peers.map(function(p){ return p.name + " " + p.network.remoteAddress })'
 ```
 
-Obtener enodes:
+Get enodes:
 
 ```bash
 kubectl exec -it geth-miner-0 -n blockchain -- geth attach --exec 'admin.nodeInfo.enode'
@@ -178,7 +183,8 @@ kubectl exec -it geth-miner-0 -n blockchain -- geth attach --exec 'admin.addPeer
 
 `admin.addPeer()` is temporary. If blockchain pods are restarted, you may miss it.
 
-### 5.3 Reinicio conservando volumenes
+<a id="53-reinicio-conservando-volumenes"></a>
+### 5.3 Reboot by preserving volumes
 
 ```bash
 BLOCKCHAIN_ENABLED=OFF bash scripts/k8s/set-blockchain-mode.sh
@@ -197,7 +203,7 @@ db.news.deleteMany({})
 db.validations.deleteMany({})
 ```
 
-Comprobar bytecode:
+Check bytecode:
 
 ```bash
 export CONTRACT_ADDRESS=0x<direccion-trust-news>
@@ -249,7 +255,7 @@ scripts/k8s/realign-source-routing-mongodb.sh --check
 
 ## 8. Keycloak and assessed contributions
 
-Minima configuration:
+Minimum configuration:
 
 - Realm: `TrustNews`.
 - Cliente frontend: `TrustNewsWeb`.
@@ -259,19 +265,19 @@ Minima configuration:
   - Valid post logout redirect URIs: `<origen>/gui/*`.
   - Web Origins: only source (`scheme://host[:port]`), no path; use `*`
 only in disposable tests.
-  - En Hetzner/K3s de preproducción no conservar entradas `localhost` ni usar un comodín global.
+  - In Hetzner / K3s preproduction do not store `localhost` inputs or use a global covert.
 - Cliente backend: `TrustNewsApi`.
   - Client authentication: ON.
   - Service accounts roles: ON.
-  - Guardar el client secret para clientes externos.
+  - Save the secret client for external customers.
   - Do not modify or rotate this client when changing `TrustNewsWeb` URLs.
 
-El Gateway protege su API con la audiencia `TrustNewsGateway`. Configurar en
-Keycloak un client scope OIDC, por ejemplo `trustnews-gateway-audience`, con un
-mapper de tipo **Audience** que emita `TrustNewsGateway` en el access token.
-Asignar ese scope como **Default** a `TrustNewsWeb` y `TrustNewsApi`. La
-audiencia identifica al recurso protegido; los clientes presentadores siguen
-siendo `TrustNewsWeb` y `TrustNewsApi`.
+The Gateway protects your API with the `TrustNewsGateway` audience. Configure in
+Keycloak a client scope OIDC, for example `trustnews-gateway-audience`, with a
+**Audience** type mapper emits `TrustNewsGateway` in the access token.
+Assign that scope as **Default** to `TrustNewsWeb` and `TrustNewsApi`. The
+audience identifies the protected resource; the host customers continue
+`TrustNewsWeb` and `TrustNewsApi`.
 
 The mapper must have:
 
@@ -281,11 +287,11 @@ The mapper must have:
 
 The Gateway accepts tokens only with `aud` containing `TrustNewsGateway` and with `azp` or `client_id` equal to one of the permitted customers. After changing Keycloak you must request new tokens; existing tokens are not updated.
 
-En Hetzner/K3s de preproducción, el pipeline `infra-prod` aplica y valida estas URLs con el script idempotente documentado en [`skaffold-server.md`](skaffold-server.md#65-keycloak-idepotent-alignment). Usar ese mismo script para una recuperación manual.
+In Hetzner / K3s preproduction, the `infra-prod` pipeline applies and validates these URLs with the idempotent script documented in [`skaffold-server.md`](skaffold-server.md#65-keycloak-idepotent-alignment). Use that same script for manual recovery.
 
-Para obtener un token local sin recurrir a TLS inseguro, abrir temporalmente el
-puerto HTTP interno de Keycloak solo en loopback dentro de la VM y ejecutar la
-peticion desde ella. Este salto no sale de la VM:
+To get a local token without resorting to unsafe TLS, temporarily open the
+Keycloak internal port HTTP only in loopback inside the VM and run the
+petition from her. This jump does not leave the VM:
 
 ```bash
 kubectl port-forward --address 127.0.0.1 -n infra svc/keycloak 18080:8080
@@ -305,7 +311,7 @@ In production, the canonical endpoint is used with the TLS chain verified by `cu
 
 ### Quotas for frontend users
 
-Business cuotas/clientes is created using the `admin` API; they must not be part of the fixed bootstrap or inserted directly into MongoDB. In local, the API and its Swagger interface are available at:
+Business quotas/clients is created using the `admin` API; they must not be part of the fixed bootstrap or inserted directly into MongoDB. In local, the API and its Swagger interface are available at:
 
 ```text
 http://localhost:8400/docs
@@ -351,12 +357,12 @@ Keycloak uses this value on the authentication screen (e.g. `Sign in to Assermet
 
 ## 9. Source Router and Evidence Search
 
-`source-router` mantiene rutas dinámicas en `source_routes_v2` y propiedades
-estables en `domain_profiles_v1`. En MISS/STALE usa el proveedor de búsqueda y
-el LLM configurados; en FRESH solo consulta Mongo.
-Crear fuera del repositorio `search-secret`, `source-router-llm-secret` y
-`mongodb-app-secret`. Evidence Search recibe `preferred_sources` para `LOCAL` y
-solo recupera/rankea evidencia. No existen seeds ni allowlists.
+`source-router` maintains dynamic routs in `source_routes_v2` and properties
+stable in `domain_profiles_v1`. In MISS / STALE uses the search provider and
+the LLM configured; in FRESH only Mongo query.
+Create outside the `search-secret`, `source-router-llm-secret` and repository
+`mongodb-app-secret`. Evidence Search receives `preferred_sources` for `LOCAL` and
+just recover / rank evidence. There are no seeds or allowlists.
 
 ```bash
 kubectl create secret generic source-router-llm-secret -n apis \
@@ -378,7 +384,7 @@ kubectl logs deployment/source-router -n apis
 
 ## 10. MongoDB: consultations and cleaning
 
-Entrar a MongoDB:
+Enter MongoDB:
 
 ```bash
 kubectl exec -it mongodb-0 -n infra -- mongo -u <root-user> -p <root-password> --authenticationDatabase admin
@@ -391,7 +397,7 @@ use newsdb
 show collections
 ```
 
-Clear Runtime Data Without Erasing cuotas/clientes:
+Clear Runtime Data Without Erasing quotas/clients:
 
 ```javascript
 db.news.deleteMany({})
@@ -400,11 +406,11 @@ db.events.deleteMany({})
 db.clients_quotas.countDocuments()
 ```
 
-Colecciones principales:
+Main collections:
 
-| Coleccion | Main Service | Uso |
+| Collection | Main Service | Uso |
 |---|---|---|
-| `news` | `news-handler`, `admin` | Ordenes/noticias, flow status, `postId`, hashes, CIDs and quota query. |
+| `news` | `news-handler`, `admin` | Orders / news, flow status, `postId`, hashes, CID and quota query. |
 | `events` | `news-handler` | Flow events by `order_id`. |
 | `validations` | `news-handler` | Validations by orden/asercion/validador. |
 | `clients_quotas` | `admin` | disponibles/consumidas. Customers and Quotas |
@@ -414,16 +420,17 @@ Colecciones principales:
 
 ---
 
-## 11. Operacion comun
+<a id="11-operacion-comun"></a>
+## 11. Common operation
 
-Reiniciar APIs:
+Reset APIs:
 
 ```bash
 kubectl scale deployment --all --replicas=0 -n apis
 kubectl scale deployment --all --replicas=1 -n apis
 ```
 
-Reiniciar infra conservando PVCs:
+Restart below by preserving PVCs:
 
 ```bash
 kubectl scale statefulset --all --replicas=0 -n infra

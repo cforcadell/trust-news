@@ -2,10 +2,10 @@
 
 This document orders currently checks from those that travel through more layers of the system to the most local ones. A test above provides more integration coverage, but is usually slow, more variable and dependent on the environment. Local tests better isolate a cause and must be executed before regression is deployed.
 
-Para v0.0.13b, el alcance es LIGHT/SMART con Blockchain OFF; las pruebas
-locales no sustituyen las puertas de Hetzner de [la ficha v0.0.13b](../releases/v0.0.13b.md).
-Las pruebas que crean órdenes o llaman a proveedores consumen cuota y deben
-ejecutarse dentro de una ventana y presupuesto autorizados.
+For v0.0.13b, the scope is LIGHT / SMART with Blockchain OFF; the tests
+local ones do not replace the Hetzner of [the tab v0.0.13b](../releases/v0.0.13b.md).
+The tests that create orders or call providers consume quota and should
+be implemented within an approved window and budget.
 
 ## Organization
 
@@ -32,16 +32,16 @@ Artifact directories are ignored in Git. Each executor uses its default subfolde
 
 ## Test matrix
 
-| Nivel | Suite | Current scope | Dependencias | Main entrance | Implementation |
+| Nivel | Suite | Current scope | Units | Main entry | Implementation |
 | --- | --- | --- | --- | --- | --- |
 | 1 | GUI LIGHT + BLOCKCHAIN regression | Chrome, Keycloak, frontend, Gateway, APIs, Kafka, MongoDB, validators and, in BLOCKCHAIN, IPFS/Ethereum | Full local/Kind deployment, Chrome and two identities | Multi-affirming synthetic news about Sweden, Germany, Italy and Spain | `node tests/frontend/e2e/run-regression.js` |
 | 2 | Order backend flow | News Handler and Units deployed to `VALIDATED` | Keycloak, fees and full backend | Synthetic news of the population of Catalonia | `PYTHONPATH=api pytest tests/api/test_news-handler.py` |
 | 3 | HTTP integrations per service | Real generation APIs, quotas, IPFS, news-chain and validator | Selected services deployed | Specific synthetic Payloads | See “Integrations HTTP” |
-| 4 | Integration in progress | Several Python layers connected by ASGI, repositories or simulated dependencies | No deployment; Python units | Fixtures controladas | `pytest` local suite |
+| 4 | Integration in progress | Several Python layers connected by ASGI, repositories or simulated dependencies | No deployment; Python units | Controlled fixtures | `pytest` local suite |
 | 5 | Contracts and units backend | Models, routing, evidence, consensus, security, LLM, URLs and logging | Python process only | Fixtures and simulated suppliers | `pytest` local suite |
-| 6 | Unidades frontend | Presentation and navigation functions extracted from `app.js` | Node.js | Objetos JavaScript controlados | `node --test tests/frontend/unit/*.test.js` |
-| 7 | Static consistency | Backend catalog versus Blockchain seeds and shared layer usage | Repository only | Archivos versionados | Included in the local suite |
-| Operation | Loki Persistence | Ingest, consult and persist after restarting Loki | Kubernetes local configurado | Sonda HTTP identificable | `tests/operations/verify-loki-persistence.sh --execute` |
+| 6 | Front units | Presentation and navigation functions extracted from `app.js` | Node.js | JavaScript objects controlled | `node --test tests/frontend/unit/*.test.js` |
+| 7 | Static consistency | Backend catalog versus Blockchain seeds and shared layer usage | Repository only | Versioned files | Included in the local suite |
+| Operation | Loki Persistence | Ingest, consult and persist after restarting Loki | Kubernetes local set up | HTTP Sonda identifiable | `tests/operations/verify-loki-persistence.sh --execute` |
 
 The E2E suite checks the route and operational invariants. It does not use a stable factual oracle: getting to `VALIDATED` means that the prosecution is over, not that the verdict of the news is correct.
 
@@ -83,16 +83,16 @@ Validate only case definitions, without opening Chrome:
 node tests/frontend/e2e/run-regression.js --validate
 ```
 
-Para ejecutar únicamente LIGHT con Blockchain OFF, una vez configuradas las
-credenciales descritas en el README:
+To run only LIGHT with Blockchain OFF, once configured the
+credentials described in the README:
 
 ```bash
 ASSERMETRY_CASES=tests/data/frontend-e2e/resources/cases/light.json \
   node tests/frontend/e2e/run-regression.js
 ```
 
-Sin `ASSERMETRY_CASES`, el runner selecciona LIGHT y BLOCKCHAIN; este último
-requiere su propia puerta de activación y no forma parte de v0.0.13b.
+Without `ASSERMETRY_CASES`, the runner selects LIGHT and BLOCKCHAIN; the latter
+requires your own activation gate and is not part of v0.0.13b.
 
 [`ui-smoke-test.js`](../../tests/frontend/e2e/ui-smoke-test.js) can also run a single case. Without `ASSERMETRY_CASE_FILE`, it reads `docs/fake_news/news.txt`, a local file that is not tracked in Git and may be absent from a fresh checkout. Prefer the versioned `light.json` case shown in the [E2E README](../../tests/frontend/e2e/README.md); the default exploratory smoke does not replace the versioned regression.
 
@@ -100,7 +100,7 @@ requiere su propia puerta de activación y no forma parte de v0.0.13b.
 
 [`test_news-handler.py`](../../tests/api/test_news-handler.py) calls the deployed News Handler, creations or reset quotes, published news and want the order until `VALIDATED`. As it does not send `validation_mode`, it uses the default `BLOCKCHAIN` value of the current contract.
 
-Entrada:
+Entry:
 
 ```text
 Catalunya tiene una población de más de 7 millones de habitantes de los que
@@ -117,7 +117,7 @@ PYTHONPATH=api pytest tests/api/test_news-handler.py -q
 
 These tests carry out real traffic. They must not be mixed with the local suite or run against production.
 
-| Fichero | Services | What does it check? | Entrada |
+| Fichero | Services | What does it check? | Entry |
 | --- | --- | --- | --- |
 | `test_extraer_integration.py` | Keycloak, Admin and Generation Assertions | Quotas, `/extraer`, generation and errors 429/cliente missing | Text of population and area of Catalonia |
 | `test_quotas.py` | Keycloak, Admin and Gateway | Publication within quota and rejection when exhausted | Text of the population of Catalonia |
@@ -164,21 +164,21 @@ The canonical clean local regression (pinned disposable Python environment plus 
 tests/run-local-regression.sh
 ```
 
-El script instala `tests/api/requirements.txt`, ejecuta `tests/api` con seis
-integraciones externas excluidas y las pruebas unitarias de frontend; no ejecuta
-`tests/security` ni la campaña Kafka en K3s. Para los motores operativos S03:
+The script installs `tests/api/requirements.txt`, runs `tests/api` with six
+external integrations excluded and the unitary front tests; does not execute
+`tests/security` and the Kafka campaign in K3s. For S03 operating gums:
 
 ```bash
 python3 -m pytest -q tests/security/test_s03_gui_user_provisioning.py \
   tests/security/test_s03_owner_migration.py
 ```
 
-Las pruebas API de seguridad y transporte locales están en
+The API local security and transport tests are in
 `tests/api/test_s03_security.py`, `tests/api/test_gateway_security.py`,
-`tests/api/test_public_fetch.py` y `tests/api/test_s07a_kafka_tls.py`. La
-prueba de transporte de extremo a extremo está en `tests/e2e/kafka_tls_transport.py`;
-seguir [S07a](../security/s07a-kafka-tls.md) y comprobar destino y requisitos
-antes de ejecutarla. Estos resultados deben identificarse por entorno y SHA.
+`tests/api/test_public_fetch.py` and `tests/api/test_s07a_kafka_tls.py`. La
+end to end transport test is in `tests/e2e/kafka_tls_transport.py`;
+follow [S07a](../security/s07a-kafka-tls.md) and check destination and requirements
+before you run it. These results should be identified by environment and SHA.
 
 The rest of `tests/api` is distributed as follows:
 
@@ -210,11 +210,11 @@ PYTHONPATH=api pytest tests/api -q \
 
 `node:test` tests do not open browsers or call APIs:
 
-| Fichero | Responsabilidad |
+| Fichero | Responsibility |
 | --- | --- |
 | `assertion-dedup.test.js` | Deduplication of assertions in projection IU |
 | `assertion-status.test.js` | Visual status of TRUE/FALSE/UNKNOWN |
-| `consensus-ui.test.js` | Messages of consensus, majority and non-conclusion in ES/EN |
+| `consensus-ui.test.js` | Messages of consensus, majority and non-conclusion in ES/IN |
 | `evidence-links.test.js` | Secure links and separation between recuperada/usada/declarada evidence |
 | `model-opinion.test.js` | Presentation and escape of unverified documentary opinions |
 | `pending-navigation.test.js` | Pending States, Polling and Conservation of Navigation |
@@ -227,11 +227,11 @@ node --test tests/frontend/unit/*.test.js
 
 ## 7. Smart contracts and operational checks
 
-`npx hardhat compile`, desde `smart-contracts`, comprueba que
-`TrustNews.sol` compila. No existe actualmente una suite funcional vigente del
-contrato TrustNews. `tests/contracts/mocha/Token.js` es el ejemplo inicial de
-Hardhat y referencia un contrato `Token` que ya no existe; no debe usarse como
-prueba del sistema ni incluirse en una regresión.
+`npx hardhat compile`, from `smart-contracts`, check that
+`TrustNews.sol` compiles. There is currently no current functional suite of
+contract TrustNews. `tests/contracts/mocha/Token.js` is the initial example of
+Harthat and reference a `Token` contract that no longer exists; it should not be used as
+system test or be included in a regression.
 
 The persistence of Loki has a separate operating probe:
 
@@ -241,7 +241,8 @@ tests/operations/verify-loki-persistence.sh --execute
 
 The probe generates a request, confirms its ingestion, restarts Loki and verifies that the event remains. Restart is deliberate and the script requires `--execute`; it is not part of the usual local suite.
 
-## Orden recomendado
+<a id="orden-recomendado"></a>
+## recommended order
 
 For a normal modification:
 
@@ -249,8 +250,8 @@ For a normal modification:
 2. Run the local backend suite excluding external integrations.
 3. Run HTTP integrations of affected services.
 4. Validate E2E definitions with `run-regression.js --validate`.
-5. En v0.0.13b, ejecutar LIGHT en la ventana y entorno autorizados; reservar
-   BLOCKCHAIN para cuando su puerta de seguridad permita habilitarlo.
+5. In v0.0.13b, run LIGHT in the authorized window and environment; book
+   BLOCKCHAIN for when your security gate allows you to enable it.
 6. Use operating probes only when the corresponding infrastructure changes.
 
 A result should always indicate which level was executed. “Green Tests” without the suite and the environment does not distinguish local units from an E2E validation.

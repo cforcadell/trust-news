@@ -10,8 +10,11 @@
 - `GET /tx/status/{tx_hash}`: Consult the status of a blockchain transaction.
 - `POST /registrar_validador`: uploads the validation configuration to IPFS, registers the validator in the contract and publications configuration event.
 - `POST /desregistrar_validador`: Sets settings as low, updates blockchain, unregisters the validator and publish events.
-- `GET /admin/config`: devuelve proveedor, modelo, categorías y configuración runtime del validador. `private_key` y `api_key` se devuelven ofuscados como `********`.
-- `PUT /admin/config`: actualiza proveedor/modelo/categorías y permite cambiar `api_url`, `validator_type`, `evidence_search_url`, `evidence_search_strategy`, `private_key`, `account_address` y `api_key`. Si se envía `private_key` o `api_key` como solo asteriscos, se conserva el valor actual. Refresca configuración IPFS y actualiza blockchain cuando cambia el hash público de configuración.
+- `GET /admin/config`: returns non-sensitive configuration, categories, type, strategy and `credentials_configured` indicator; does not return keys, not even obfuscadas.
+- `PUT /admin/config`: accepts only `provider`, `model`, `temperature` and internal `config_version`; the public resource assigns the version to Admin. The schema rejects additional fields, including credentials, categories, type, strategy and URLs. It refreshes public configuration and its events; it updates IPFS / blockchain when it corresponds to the active mode.
+- `GET /health`: reports automatic type, customer availability and categories.
+
+Internal administrative routes use S03 policy; the browser only access the existing Gateway resource with `trust-admin` and mTLS administrative.
 
 ## Evidence of decision
 
@@ -74,11 +77,11 @@ During the module load, configure Web3, contract, LLM provider, prompts, categor
 
 - `LOG_LEVEL`: logging level.
 - `RPC_URL`: endpoint RPC Ethereum.
-- `PRIVATE_KEY`: clave privada de la cuenta validadora.
+- `PRIVATE_KEY`: private key to the validator account.
 - `ACCOUNT_ADDRESS`: Validator address.
 - `CONTRACT_ADDRESS`: address of TrustNews contract.
 - `CONTRACT_ABI_PATH`: route to ABI.
-- `API_URL`, `API_KEY`, `MODEL`: configuración genérica del proveedor LLM.
+- `API_URL`, `API_KEY`, `MODEL`: generic LLM supplier configuration.
 - `AI_PROVIDER`: LLM supplier (`mistral`, `gemini`, `openrouter`, `grok`).
 - `LLM_MEMORY_VALIDATION_PROMPT`, `LLM_SEARCH_VALIDATION_PROMPT`, `RAG_EVIDENCE_VALIDATION_PROMPT`: specific proposals per strategy.
 - `VALIDATOR_NAME`: Name of the validator published.

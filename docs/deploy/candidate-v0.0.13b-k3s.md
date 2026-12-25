@@ -1,235 +1,240 @@
-# Candidato v0.0.13b para Hetzner/K3s
+<a id="candidato-v0013b-para-hetznerk3s"></a>
+# v0.0.13b Candidate for Hetzner / K3s
 
-**Estado: desplegada en Hetzner/K3s, con salud OK según el operador; aceptación
-pendiente.** Esta ficha separa el resultado
-estático del repositorio de la evidencia que solo puede producir un pipeline
-protegido y el clúster K3s. No autoriza despliegue ni apertura de demos.
+**Status: deployed in Hetzner / K3s, with OK health according to the operator; acceptance
+pendente.** This reference sheet separates the result
+static of the evidence repository that can only produce a pipeline
+protected and the K3s cluster. It does not authorize deployment or the opening of demos.
 
-**Lectura de la bitácora:** los párrafos y tablas fechados conservan el estado
-conocido en cada momento y no son instrucciones actuales. Para la situación
-actual de v0.0.13b y sus puertas, consultar [la ficha archivada](../releases/v0.0.13b.md);
-para la versión en desarrollo, [version.md](../version.md) y
-[working.md](../../working.md). El operador comunicó copias MongoDB y
-PostgreSQL fuera de Hetzner; la restauración aislada aún no está demostrada.
-Las comprobaciones posteriores del operador incluyen S03 y Kafka en K3s, sin
-que ello fije por sí solo el candidato exacto ni cierre su aceptación.
+**Reading of the work log:** the paragraphs and tables dated keep the state
+known at every moment and are not current instructions. For the situation
+current v0.0.13b and its Gates, consult [the closed sheet reference](../releases/v0.0.13b.md);
+for the developing version, [version.md](../version.md) and
+[working.md](../../working.md). The operator reported copies MongoDB and
+PostgreSQL outside Hetzner; the isolated restoration is not yet demonstrated.
+The operator's subsequent checks include S03 and Kafka in K3s, without
+that this will set the exact candidate alone or close his or her acceptance.
 
-Actualización 2026-11-14: antes de esta actualización documental, el checkout local estaba limpio en
-`554a2382397275649774eb8cf659b9d1145504b9`. El operador comunica que
-sincronizó el script corregido a Hetzner; la salida que aportó muestra
-`create-secrets.sh --phase infra` completo y el preflight de Secrets `infra`
-correcto en K3s (S03 Keycloak y Kafka TLS). Esto acredita esa fase de Secrets
-en la sesión del host. El preflight CI `infra-prod` del mismo SHA arrancó en
-GitLab y falló antes del despliegue: el comprobador Kafka usaba
-`base64 --decode`, opción no admitida por BusyBox en el contenedor Alpine del
-job. El Secret era legible, pero sus claves se informaron erróneamente como
-ausentes y la CA como inválida. La corrección local cambia a `base64 -d`;
-figura ahora en el checkout local limpio `41dc2989325db70b1c545a7726d100883911a127`.
-El operador aportó después el log completo de preflight CI `infra-prod`:
-checkout `41dc2989` de `postTFM`, acceso K3s y TLS servido verificados, S03
-y Kafka OK, y `Job succeeded`. El prefijo coincide con el HEAD local completo
-indicado arriba; el log no muestra ID del job ni valores de variables
-seleccionadas. Siguen pendientes respaldo recuperable, despliegue y aceptación
-funcional. No se ha confirmado un snapshot completo ni una restauración.
+2026-11-14 update: before this documentary update, the local checkout was clean in
+`554a2382397275649774eb8cf659b9d1145504b9`. The operator reports that
+synchronized the script corrected to Hetzner; the output that provided sample
+Full `create-secrets.sh --phase infra` and the `infra` Secrets preflight
+correct in K3s (S03 Keycloak and Kafka TLS). This is evidence of that phase of Secrets.
+at the host session. The CI `infra-prod` preflight of the SHA itself started in
+GitLab and failed before deployment: the Kafka voucher used
+`base64 --decode`, option not allowed by BusyBox in the Alpine container of
+Job. The Secret was legible, but its keys were misreported as
+Absence and CA as invalid. Local correction changes to `base64 -d`;
+is now in the clean local checkout `41dc2989325db70b1c545a7726d100883911a127`.
+The operator then provided the full preflight log CI `infra-prod`:
+`postTFM` `41dc2989` checkout, K3s and TLS access, S03
+and Kafka OK, and `Job succeeded`. The prefix matches the full local HEAD
+The log does not show Job ID or variable values.
+selected. Removable backup, deployment and acceptance remain outstanding
+functional. No complete snapshot or restoration has been confirmed.
 
-Inventario PVC aportado por el operador el 2026-11-14: contexto K3s `default`,
-nueve PVC `Bound`. `infra` contiene MongoDB, Keycloak/PostgreSQL, Kafka,
-IPFS, Grafana y Loki; `blockchain` conserva tres PVC de Geth. Este inventario
-no confirmó la clase de almacenamiento, el contenido de las copias ni una
-restauración probada.
+PVC inventory provided by the operator the 2026-11-14: context K3s `default`,
+nine PVC `Bound`. `infra` contains MongoDB, Keycloak / PostgreSQL, Kafka,
+IPFS, Grafana and Loki; `blockchain` conserves three PVC from Geth. This inventory
+did not confirm the storage class, the content of the copies or a
+restoration proven.
 
-Lectura posterior del operador: los nueve PVC usan StorageClass `local-path`
-con provisioner `rancher.io/local-path`. Falta comprobar las rutas PV y su
-sistema de archivos en el nodo antes de afirmar que un snapshot del servidor
-las cubriría. No se confirmó ninguna copia externa ni restauración.
+Operator's back reading: the nine PVC use StorageClass `local-path`
+with `rancher.io/local-path`. The PV routs and their
+file system in the node before affirming that a server snapshot
+I'd cover them. No external copy or restoration was confirmed.
 
-Las nueve rutas PV aportadas después están bajo `/var/lib/rancher/k3s/storage`;
-falta identificar el montaje que contiene ese directorio. El operador afirma
-tener una copia MongoDB, sin ubicación externa, fecha, integridad ni
-restauración verificadas. Tampoco se ha acreditado una copia de
-Keycloak/PostgreSQL. `findmnt -T /var/lib/rancher/k3s/storage` devolvió
-`/dev/sda1` como sistema de archivos raíz (`ext4`). Los PV apuntan bajo ese
-directorio; falta descartar montajes anidados y confirmar un snapshot
-disponible y la consistencia de los datos de ese corte.
+The nine PV routs provided later are under `/var/lib/rancher/k3s/storage`;
+The assembly contained in that directory must be identified. The operator claims
+have a copy MongoDB, no external location, date, integrity or
+restoration verified. A copy of the
+Keycloak / PostgreSQL. `findmnt -T /var/lib/rancher/k3s/storage` returned
+`/dev/sda1` as root file system (`ext4`). The PV point under that
+directory; no nested assembly and confirm a snapshot
+available and the consistency of the data of that cut.
 
-El operador mostró una copia MongoDB del 14-11-2026 con manifiesto y checksum
-en el propio servidor; sigue sin acreditarse almacenamiento externo ni
-restauración. Se prepararon localmente motores parametrizados de copia y
-restauración PostgreSQL con el mismo contrato de artefacto que MongoDB, y se
-añadieron al inventario de sincronización a Hetzner. El log aportado del job
-`sync-scripts` sobre `35c2a995` confirma su instalación con SHA-256 y termina
-en `Job succeeded`. El operador ejecutó después el backup PostgreSQL de
-`keycloak` en la VM: `keycloak-20261114T183013Z.archive.gz`. El restore sin
-`--apply` verificó el archivo y el destino `infra/keycloak-db-0` sin modificar
-datos. El operador confirma los respaldos MongoDB y PostgreSQL fuera de
-Hetzner y pide continuar con esa confirmación operativa. No se ha ensayado una
-restauración aislada. El nuevo preflight CI `infra-prod` sobre `35c2a995`
-pasó: acceso K3s, TLS servido, S03 y Kafka, con `Job succeeded`. El prefijo
-coincide con el HEAD local completo `35c2a9955503b2605e1ba5b527c6e1505c3ec5ec`.
-El preflight `apis-frontend-prod` del mismo SHA falló antes de desplegar:
-faltan los siete Secrets de clientes S03 y `apis/s07a-kafka-ca`; las
-credenciales de aplicación comprobadas pasaron. El orden de
-`secrets-hetzner.md` exige primero desplegar `infra-prod`, reconciliar clients
-con Keycloak y aprovisionar `--phase apis`; el preflight API se pidió antes de
-esa fase. Antes de desplegar infraestructura siguen pendientes la confirmación
-actual del snapshot y del maintenance lock.
+The operator showed an MongoDB copy of the 14-11-2026 with manifest and checksum
+on the server itself; external storage is still not accredited or
+restoration. Parametered copy and
+the same contract of artifact as MongoDB, and the
+They added the synchronization inventory to Hetzner. The log contributed from the job
+`sync-scripts` over `35c2a995` confirms its installation with SHA-256 and ends
+in `Job succeeded`. The operator then ran the PostgreSQL backup of
+`keycloak` in VM: `keycloak-20261114T183013Z.archive.gz`. The restore without
+`--apply` verified the file and destination `infra/keycloak-db-0` without changing
+data. The operator confirms the MongoDB and PostgreSQL backups outside of
+Hetzner and asks to continue with that operational confirmation. No test has been performed
+restoration in isolation. The new CI `infra-prod` preflight over `35c2a995`
+pass: access K3s, TLS served, S03 and Kafka, with `Job succeeded`. The prefix
+matches the full local HEAD `35c2a9955503b2605e1ba5b527c6e1505c3ec5ec`.
+The `apis-frontend-prod` preflight of the same SHA failed before deploying:
+The seven Secrets of S03 and `apis/s07a-kafka-ca` customers are missing;
+The verification of the application credentials passed. The order of
+`secrets-hetzner.md` requires first to deploy `infra-prod`, reconcile clients
+with Keycloak and supply `--phase apis`; the API preflight was ordered before
+That phase. confirmation remains pending before the deployment of infrastructure
+current snapshot and maintenance lock.
 
-El operador aportó después el log del job `deploy` de `infra-prod` en
-`35c2a995`: descargó el artefacto `build.json`, pasó el preflight de Secrets
-e inició `skaffold deploy`; varios recursos de `infra` quedaron configurados.
-El job terminó fallando al estabilizar Kafdrop porque no pudo resolver
-`kafka.infra.svc.cluster.local`. Mongo Express mostró también un fallo de
-resolución de `mongodb` antes de aparecer Ready, y Loki quedó pendiente por
-CPU insuficiente. El log no acredita el estado final de CoreDNS, Kafka,
-Keycloak ni los demás pods. Es un despliegue parcial; se requiere diagnóstico
-vivo antes de otro deploy o de pasar a `apis-frontend-prod`.
+The operator then provided the log of the `deploy` Job of `infra-prod` in
+`35c2a995`: downloaded the `build.json` device, passed the preflight of Secrets
+and started `skaffold deploy`; several `infra` resources were set up.
+The job ended up failing to stabilize Kafdrop because it couldn't solve
+`kafka.infra.svc.cluster.local`. Mongo Express also showed a failure of
+`mongodb` resolution before Ready appeared, and Loki was left pending by
+Insufficient CPU. The log does not credit the final state of CoreDNS, Kafka,
+Keycloak and other pods. It is a partial deployment; diagnosis is required
+I live before another deploy or move to `apis-frontend-prod`.
 
-La lectura viva posterior aportada por el operador muestra nodo y CoreDNS
-Ready, endpoint de CoreDNS presente, todos los Deployments y StatefulSets de
-`infra` Ready y endpoints de Kafka, MongoDB y Keycloak DB presentes. Kafdrop
-reinició dos veces y quedó Ready. Esto indica convergencia posterior al
-fallo, pero el job no llegó a su verificación final ni a la reconciliación
-web de Keycloak. Antes de reintentar el mismo job con `build.json`, confirmar
-snapshot y maintenance lock; no pasar aún a `apis-frontend-prod`.
+The later live reading provided by the operator shows node and CoreDNS
+Ready, endpoint of CoreDNS present, all Deploys and StatefulSet of
+`infra` Ready and endpoints of Kafka, MongoDB and Keycloak DB present. Kafdrop
+He restarted twice and was left ready. This indicates post-
+failure, but the job did not reach its final verification or reconciliation
+Keycloak's website. Before retrying the same job with `build.json`, confirm
+snapshot and maintenance lock; do not move to `apis-frontend-prod` yet.
 
-El operador confirmó después snapshot y maintenance lock activos. El retry
-del job `infra-prod` en el mismo SHA descargó `build.json`, pero volvió a
-fallar cuando Kafdrop no pudo resolver el Service headless de Kafka mientras
-el broker aún se creaba. Esto es compatible con una carrera de arranque. Se
-preparó localmente una espera de Kafka en el
-Deployment Kafdrop, coherente con las esperas ya declaradas para los otros
-servicios dependientes. También se añadió al inventario de sincronización el
-reconciliador S03 existente y su configuración no secreta, necesarios para
-la fase `apis`. Estos cambios requieren un nuevo SHA publicado, sus
-preflights y un despliegue controlado; no están activos en K3s.
+The operator confirmed then active snapshot and maintenance lock. The reby
+of the job `infra-prod` in the same SHA downloaded `build.json`, but returned to
+Failed when Kafdrop could not solve Kafka's Service Headless while
+The broker was still created. This is compatible with a start-up race. It
+prepared a local Kafka waiting in the
+Deployment Kafdrop, consistent with the already declared waiting for others
+dependent services. The
+existing S03 conciliator and its non-secret configuration, necessary for
+phase `apis`. These changes require a new published SHA,
+preflits and a controlled deployment; they are not active in K3s.
 
-El operador publicó después, por su cuenta, el SHA
-`d743b545fbfccf86e99b815c67de7459b1281848` con esos cinco archivos;
-el checkout local está limpio. El log de preflight `infra-prod` de este SHA
-se corta justo después de `Preflight de Secrets OK`, sin estado final del job.
-El preflight `apis-frontend-prod` del mismo SHA falla antes de desplegar por
-los siete Secrets S03 de clientes y `apis/s07a-kafka-ca` ausentes. La fase API
-sigue pendiente de reconciliación de clientes tras completar `infra-prod`.
+The operator then published the SHA on his own.
+`d743b545fbfccf86e99b815c67de7459b1281848` with those five files;
+The local checkout is clean. The preflight log `infra-prod` of this SHA
+is cut right after `Preflight de Secrets OK`, no final job status.
+The `apis-frontend-prod` preflight of the same SHA fails before deploying by
+the seven Secrets S03 of customers and `apis/s07a-kafka-ca` absent. Phase API
+remains pending customer reconciliation after completing `infra-prod`.
 
-El operador aportó el log posterior del job `deploy infra-prod` en
-`d743b545`: Skaffold estabilizó todos los recursos, incluido Kafdrop con su
-espera nueva. La verificación CI falló al ejecutar
-`reconcile-keycloak-web-prod.sh`: `kubectl exec` seleccionó por defecto
-`s03-tls-proxy` y allí no existe `kcadm`. El job no alcanzó la
-reconciliación web, la comprobación del issuer ni los demás checks de
-infraestructura. Se preparó localmente la selección explícita del contenedor
-`keycloak` en el motor existente. No está publicada ni ejecutada; requiere
-otro SHA y la repetición de sus gates.
+The operator provided the back log of the `deploy infra-prod` job in
+`d743b545`: Skaffold stabilized all resources, including Kafdrop with its
+Wait a minute. CI verification failed when running
+`reconcile-keycloak-web-prod.sh`: `kubectl exec` selected by default
+`s03-tls-proxy` and there is no `kcadm`. The job did not reach the
+web reconciliation, the issue check and other
+infrastructure. The explicit selection of the container was prepared locally
+`keycloak` in the existing engine. Not published or executed; required
+another SHA and the repetition of your Gates.
 
-El operador aportó después logs de `35f781eb`: el job `deploy infra-prod`
-estabilizó los nueve recursos, reconcilió el cliente web de Keycloak con
-`PASS` y verificó el issuer OIDC; `verify_mongodb_alignment` terminó con
-`aligned: true`. `sync-scripts` instaló el reconciliador S03 y su inventario.
-En el host Hetzner, el reconciliador creó siete clientes de servicio con
-`s03_keycloak_reconciliation=PASS`. El operador trasladó sus `.env` a
-`~/trust-news/secrets/clients` y ejecutó la fase `apis` con esa ruta explícita.
-La salida aportada de `check_configured_secrets.sh --phase apis` pasó para
-nueve servicios S03, Kafka y los Secrets de aplicación, sin mostrar valores.
-El directorio operativo de Hetzner no es un checkout Git. Falta el preflight
-CI `apis-frontend-prod` del mismo SHA antes de su despliegue.
+The operator then provided `35f781eb` logs: the `deploy infra-prod` Job
+stabilized the nine resources, reconciled the web client of Keycloak with
+`PASS` and verified the OIDC issue; `verify_mongodb_alignment` ended with
+`aligned: true`. `sync-scripts` installed the S03 conciliator and its inventory.
+In host Hetzner, the conciliator created seven service customers with
+`s03_keycloak_reconciliation=PASS`. The operator moved his `.env` to
+`~/trust-news/secrets/clients` and ran the `apis` phase with that explicit route.
+`check_configured_secrets.sh --phase apis`'s input output passed to
+nine S03, Kafka and the Application Secrets services, without showing values.
+The Hetzner operating directory is not a Git checkout. The preflight is missing
+CI `apis-frontend-prod` of the same SHA before its deployment.
 
-El log posterior de preflight CI `apis-frontend-prod` en `35f781eb` terminó
-con `Job succeeded`: TLS servido verificado, Secrets S03/Kafka y de aplicación
-correctos, y snapshot de revisiones capturado para 11 Deployments. Ese job
-no construyó ni desplegó APIs. Sigue pendiente el pipeline `deploy` del mismo
-SHA con Blockchain OFF y la verificación efectiva posterior en K3s.
+The back log of preflight CI `apis-frontend-prod` in `35f781eb` is over
+with `Job succeeded`: TLS served verified, Secrets S03 / Kafka and application
+correct, and snapshot of reviews captured for 11 Deploys. That job
+did not build or deploy APIs. The `deploy` pipeline remains pending
+SHA with Blockchain OFF and effective verification in K3s.
 
-El job `deploy apis-frontend-prod` de `35f781eb` pasó Secrets y capturó 11
-revisiones; comprobó MongoDB alineado, cero órdenes BLOCKCHAIN pendientes y
-preparó el modo OFF. Skaffold aplicó parte de los manifiestos, pero falló en
-los tres Services `validate-service-{1,2,3}` porque el puerto `8070` no tenía
-nombre junto al puerto `s03-https:9443`. No se alcanzó la verificación final.
-El job automático `rollback` restauró las revisiones de los 11 Deployments y
-terminó correctamente, pero no esperó a que estuvieran disponibles ni revirtió
-Services o ConfigMaps. La captura posterior muestra `news-handler` en `0/1`
-con `CrashLoopBackOff`; los tres Services de validación conservan solo
-`8070/TCP`. El log del contenedor revela `security_protocol=SSL` sin
-`ssl_context` al crear `AIOKafkaProducer`. La imagen efectiva restaurada es
-`v0.0.13-4-g5a1e011@sha256:4267ee68…` y el ConfigMap establece `SSL`.
-El código fuente actual pasa ese contexto mediante el motor Kafka compartido;
-falta identificar la revisión/imagen nueva antes de decidir la recuperación.
-La corrección local añade `name: http` a los tres Services prod,
-coherente con sus equivalentes locales. El render del perfil muestra 11
-Services, sin puertos múltiples anónimos ni nombres duplicados. Mantener el
-lock, recuperar `news-handler` y después publicar un nuevo SHA y repetir los
-gates; no reutilizar el deploy fallido.
+`35f781eb`'s `deploy apis-frontend-prod` Job passed Secrets and captured 11
+revisions; checked MongoDB aligned, zero BLOCKCHAIN orders pending and
+He prepared the OFF mode. Skaffold applied part of the manifests, but failed in
+the three Services `validate-service-{1,2,3}` because the port `8070` did not have
+name next to port `s03-https:9443`. Final verification was not achieved.
+The `rollback` automatic job restored the reviews of the 11 Deploits and
+ended correctly, but did not wait for them to be available or to reverse
+Services or ConfigMaps. The subsequent capture shows `news-handler` in `0/1`
+with `CrashLoopBackOff`; the three validation services remain alone
+`8070/TCP`. The log of the container reveals `security_protocol=SSL` without
+`ssl_context` when creating `AIOKafkaProducer`. The effective image restored is
+`v0.0.13-4-g5a1e011@sha256:4267ee68…` and the ConfigMap set `SSL`.
+The current source code passes that context through the shared Kafka engine;
+The new review / image must be identified before the recovery is decided.
+The local correction adds `name: http` to the three Services prod,
+consistent with its local equivalents. The profile's render shows 11
+Services, no multiple anonymous ports or duplicate names. Keep the
+lock, recover `news-handler` and then post a new SHA and repeat the
+cats; do not reuse the failed deploy.
 
-El siguiente despliegue necesita también que el gate de órdenes pendientes
-funcione con `news-handler` caído. El script local ahora consulta MongoDB
-directamente, tomando base y colección de `news-handler-config`; se verificó
-con `kubectl` simulado para cero y dos pendientes. Falta publicar y validar
-esa versión en K3s antes de considerarla operativa.
+The next deployment also needs the gate of outstanding orders
+It works with `news-handler` down. The local script now looks at MongoDB
+directly, based on and collected `news-handler-config`; it was verified
+with `kubectl` simulated for zero and two pending work. No publication and validation
+that version in K3s before it is considered operational.
 
-## Fotografía local, 2026-11-11
+<a id="fotografía-local-2026-11-11"></a>
+## Local photo, 2026-11-11
 
-| Campo | Resultado comprobado | Para fijar el candidato |
+| Campo | Result found | To set the candidate |
 | --- | --- | --- |
-| Rama y base | `postTFM`, `HEAD=3c50add31740f710951926f993d3f700a52bf7c4`; 18 rutas modificadas o eliminadas antes de crear esta ficha | Elegir y revisar el diff; publicar un SHA inmutable autorizado. El HEAD actual no contiene la corrección de GUI ni el certificado local. |
-| SHA en GitLab | La referencia local `gitlab/postTFM` está en `62c5df69217a6fa8af7c3249da7c286bf2b487fa`; puede estar desactualizada | Verificar la rama protegida en GitLab antes de crear un pipeline. No inferir el remoto a partir de esta referencia local. |
-| Imágenes | `infra-prod`: `keycloak`, `gateway`; `apis-frontend-prod`: `generate-asertions`, `validate-asertions`, `news-handler`, `news-chain`, `ipfs-api`, `evidence-search`, `source-router`, `gateway`, `admin`, `web-classic` | Guardar por perfil el `build.json` del job `build` del **mismo SHA**, con imagen y digest. El artefacto caduca al día. Comparar con `imageID` de cada contenedor tras el despliegue. `news-chain` se construye incluso con Blockchain OFF; eso no implica que se ejecute. |
-| Perfiles del clúster existente | `infra-prod` y después `apis-frontend-prod` si se incorpora S03/S07a; `traefik-prod` solo ante cambio de chart/configuración Traefik | Ejecutar cada perfil en una ventana serial, con pipeline y artefacto propios del mismo SHA. `setup` corresponde a clúster limpio. No ejecutar `blockchain-prod` ni `news-chain-prod` para LIGHT/SMART OFF. |
-| Render estático | Los cinco overlays de `infra-prod`, los trece de `apis-frontend-prod` y el de `blockchain-prod` renderizan; `s03-runtime` usa issuer público `https://assermetry.com/auth/realms/TrustNews`, JWKS interno HTTPS y CA montada; Evidence Search declara `SMART`; Geth declara cero réplicas | Repetir el render en el SHA publicado y comparar con la configuración que realmente reciban los pods. Los Secrets S03/S07a se provisionan fuera del repositorio en K3s. |
-| Blockchain | `.gitlab-ci.yml` tiene `BLOCKCHAIN_ENABLED=OFF` por defecto; el modo se aplica con `set-blockchain-mode.sh` tras el perfil API | Seleccionar `OFF` explícitamente y comprobar `apis/blockchain-mode=false`, valor efectivo dentro de Gateway/News Handler/validadores, cero pendientes BLOCKCHAIN antes del corte, y cero réplicas de Geth y `news-chain` después. |
-| Preflight CI | `PIPELINE_ACTION=preflight` solo admite `infra-prod` y `apis-frontend-prod`. Comprueba acceso Kubernetes, certificado servido por Traefik con CA y hostname, Secrets con `scripts/check_configured_secrets.sh` y, para API, captura revisiones. No construye ni despliega. | Ejecutarlo en el SHA protegido final y conservar ID, hora, perfil y resultado. El motor comprueba S03, S07a (incluida cadena y SAN) y los Secrets de aplicación, sin mostrar valores; `deploy` repite la fase antes de mutar recursos. |
-| Lock y concurrencia | La guía documenta un Maintenance lock de Cloudflare; su estado actual no está comprobado. La CI no define `resource_group`. | El operador verifica y registra el estado del lock antes de la ventana, mantiene el acceso externo cerrado durante el cambio y evita pipelines concurrentes. Registrar responsable y criterio para abrir/cerrar la ventana. |
-| Observación | La guía prevé Loki/Grafana, estado Ready, rutas, errores y coste | Fijar periodo de observación, responsable y umbrales antes de desplegar. Conservar solo métricas y resultados redactados, sin tokens, cuerpos, IP ni identificadores de Cloudflare. |
-| Rollback | `rollout-revisions.sh` captura las revisiones de diez Deployments API y `frontend-web`; el job `rollback` restauró las 11 revisiones tras el fallo real de `apis-frontend-prod` en `35f781eb`. No esperó disponibilidad: `news-handler` quedó `0/1` en la captura posterior. Antes del rollout, la CI ejecuta `realign-source-routing-mongodb.sh --apply`, que puede modificar MongoDB. | Conservar snapshot y artefacto del pipeline anterior, imagen/digest, manifiestos, Secrets anteriores validados y respaldo de datos. El job no revierte Services, ConfigMaps, Ingress, Kafka, Keycloak, MongoDB ni PVC; preparar recuperación por componente y datos antes de la ventana. El éxito del job no acredita recuperación funcional. |
+| Rama and base | `postTFM`, `HEAD=3c50add31740f710951926f993d3f700a52bf7c4`; 18 modified or deleted routs before creating this sheet reference | Choose and review the diff; publish an authorized immutable SHA. The current HEAD does not contain the GUI correction or the local certificate. |
+| SHA in GitLab | The local `gitlab/postTFM` reference is in `62c5df69217a6fa8af7c3249da7c286bf2b487fa`; it may be outdated | Check the protected branch in GitLab before creating a pipeline. Do not infer the remote from this local reference. |
+| Images | `infra-prod`: `keycloak`, `gateway`; `apis-frontend-prod`: `generate-asertions`, `validate-asertions`, `news-handler`, `news-chain`, `ipfs-api`, `evidence-search`, `source-router`, `gateway`, `admin`, `web-classic` | Save the `build.json` of the `build` Job of **same SHA** by profile, with image and digest. The artifact is a day-old. Compare with `imageID` of each container after deployment. `news-chain` is built even with Blockchain OFF; that does not mean that it is executed. |
+| Existing cluster profiles | `infra-prod` and then `apis-frontend-prod` if S03 / S07a is incorporated; `traefik-prod` only when changing chart / Traefik configuration | Run each profile in a serial window, with pipeline and device specific to the same SHA. `setup` corresponds to a clean cluster. Do not run `blockchain-prod` or `news-chain-prod` for LIGHT / SMART OFF. |
+| Static surrender | The five overlay of `infra-prod`, the thirteen of `apis-frontend-prod` and the one of `blockchain-prod` render; `s03-runtime` uses public issue `https://assermetry.com/auth/realms/TrustNews`, internal JWKS HTTPS and CA mounted; Evidence Search declares `SMART`; Geth declares zero replicas | Repeat the render in the published SHA and compare with the settings that actually receive the pods. The Secrets S03 / S07a are set out outside the repository in K3s. |
+| Blockchain | `.gitlab-ci.yml` has `BLOCKCHAIN_ENABLED=OFF` by default; the mode is applied with `set-blockchain-mode.sh` after the API profile | Select `OFF` explicitly and check `apis/blockchain-mode=false`, effective value within Gateway / News Handler / validators, zero BLOCKCHAIN pending work before cutting, and zero Geth and `news-chain` replica after. |
+| Preflight CI | `PIPELINE_ACTION=preflight` only supports `infra-prod` and `apis-frontend-prod`. Check Kubernetes access, certificate served by Traefik with CA and hostname, Secrets with `scripts/check_configured_secrets.sh` and, for API, capture reviews. It doesn't build or deploy. | Run it on the final protected SHA and store ID, time, profile and result. The engine checks S03, S07a (including chain and SAN) and the application secrets, without showing values; `deploy` repeats the phase before mutating resources. |
+| Lock and concurrence | The guide documents a Mainance lock of Cloudflare; its current status is not proven. CI does not define `resource_group`. | The operator checks and records the lock status before the window, keeps external access closed during the change and avoids concurrent pipelines. Register responsible and criteria to open / close the window. |
+| Observation | The guide provides Loki / Grafana, Ready state, routes, errors and cost | Set observation period, responsible and thresholds before deployment. Store only metrics and written results, without tokens, bodies, IP or Cloudflare identifiers. |
+| Rollback | `rollout-revisions.sh` captures the reviews of ten Deploits API and `frontend-web`; the `rollback` Job restored the 11 reviews after the actual `apis-frontend-prod` in `35f781eb` failure. He did not expect availability: `news-handler` left `0/1` in the subsequent capture. Before the roll out, the CI runs `realign-source-routing-mongodb.sh --apply`, which can modify MongoDB. | Keep snapshot and artifact from the previous pipeline, image / digest, manifests, validated previous secrets and data backup. The job does not reverse Services, ConfigMaps, Ingress, Kafka, Keycloak, MongoDB or PVC; prepare component recovery and data before the window. The success of the job does not prove functional recovery. |
 
-## Revisión local del candidato, 2026-11-13
+<a id="revisión-local-del-candidato-2026-11-13"></a>
+## Local candidate review, 2026-11-13
 
-| Área | Resultado de solo lectura | Consecuencia para el candidato |
+| Area | Read-only results | Consequences for the candidate |
 | --- | --- | --- |
-| Checkout | Rama `postTFM`, `HEAD=3c50add31740f710951926f993d3f700a52bf7c4`; 19 rutas versionadas modificadas/eliminadas (`+400/-784`) y esta ficha aún sin seguimiento. | El SHA de `HEAD` no incluye los cambios locales revisados. Delimitar los cambios que entrarán al candidato antes de fijarlo. |
-| Runtime frontend | Cambios en navegación responsive y gate visual hasta completar autenticación; logout y restauración de página ocultan la aplicación. | Revisar el diff y la aceptación de GUI/login como parte del SHA exacto. |
-| TLS local | `fullchain.pem` actual es autofirmado para `localhost` con SAN `DNS:localhost`. `overlays/local` genera `trustnews-origin-tls` desde ese certificado y `privkey.pem`; `overlays/prod` no contiene ese generador. `web_classic/Dockerfile` solo copia `./app` a la imagen. | El certificado/keypair pertenecen al camino local y no deben sustituir TLS/Secrets de K3s. |
-| Clave TLS local | `web_classic/certs/privkey.pem` se usa solo con `overlays/local` para `localhost`; no se usa en Hetzner. El 13-11-2026 se generó un par local nuevo y la ruta se retiró del índice y añadió a `.gitignore`. La key anterior sigue en la historia Git local (commit observado `78638d9`, 2026-01-24); no se consultó el remoto en vivo. | Mantener el par solo en el entorno local. No hace falta rotar TLS de Hetzner por esta key; el origen K3s usa su Secret independiente. La eliminación del índice no borra objetos históricos. |
-| Documentación | README y runbooks enlazan las guías nuevas; se eliminaron `docs/quick_start_local.md` y `docs/quick_start_hetzner.md`. | Confirmar que la migración conserva todos los procedimientos necesarios para la ventana. |
-| Recuperación | Fotografía del 13-11: entonces no había copias acreditadas; posteriormente el operador comunicó copias externas de MongoDB y PostgreSQL. La CI puede aplicar `realign-source-routing-mongodb.sh --apply` antes del rollout API. | Verificar el respaldo y el procedimiento de recuperación para la ventana; la restauración aislada sigue sin demostrarse. |
+| Checkout | Rama `postTFM`, `HEAD=3c50add31740f710951926f993d3f700a52bf7c4`; 19 modified / deleted versioned routs (`+400/-784`) and this yet untracked sheet reference. | SHA of `HEAD` does not include the revised local changes. To identify the changes that will enter the candidate before setting it. |
+| Runtime frontend | Changes in responsive navigation and visual gate until you complete authentication; logout and page restoration hide the application. | Check the diff and acceptance of GUI / login as part of the exact SHA. |
+| TLS local | `fullchain.pem` is currently self-signed for `localhost` with SAN `DNS:localhost`. `overlays/local` generates `trustnews-origin-tls` from that certificate and `privkey.pem`; `overlays/prod` does not contain that generator. `web_classic/Dockerfile` only copies `./app` to the image. | The / keypair certificate belongs to the local road and should not replace TLS / Secrets of K3s. |
+| Clave TLS local | `web_classic/certs/privkey.pem` is used only with `overlays/local` for `localhost`; it is not used in Hetzner. The 13-11-2026 generated a new local pair and the route removed from the index and added to `.gitignore`. The previous key remains in the local Git history (observed commit `78638d9`, 2026-01-24); the live remote was not consulted. | Keep the pair alone in the local environment. No need to rotate TLS of Hetzner for this key; the K3s origin uses its independent Secret. The elimination of the index does not erase historical objects. |
+| Documentation | README and runbooks link new guides; `docs/quick_start_local.md` and `docs/quick_start_hetzner.md` were removed. | Confirm that migration retains all the necessary procedures for the window. |
+| Recovery | 13-11 photo: there were then no accredited copies; the operator subsequently reported external copies of MongoDB and PostgreSQL. The CI can apply `realign-source-routing-mongodb.sh --apply` before the roll API. | Check the backup and recovery procedure for the window; the isolated restoration remains undemonstrated. |
 
-## Secuencia de fijación y ventana, sin ejecución en esta ficha
+<a id="secuencia-de-fijación-y-ventana-sin-ejecución-en-esta-ficha"></a>
+## Sequence of fixing and window, without execution in this reference sheet
 
-Actualización 2026-11-13: el operador confirma cerradas las pruebas locales del
-camino declarativo S03 en kind. El preflight local actual pasó para nueve
-servicios. Esto no fija un candidato ni acredita Hetzner/K3s.
+2026-11-13 update: operator confirms closed local tests of the
+S03 in kind. The current local preflight went to nine
+services. This does not set a candidate or credit Hetzner / K3s.
 
-1. Cerrar la revisión del diff, resolver el tratamiento de la clave TLS local
-   versionada y seleccionar el SHA que formará el candidato. Publicarlo en la
-   rama protegida solo con autorización del operador. Registrar SHA completo,
-   hora UTC y responsable. Cualquier cambio posterior exige otro candidato.
-2. En GitLab, seleccionar `PIPELINE_ACTION=preflight`, primero con
-   `PROFILE=infra-prod` y luego con `PROFILE=apis-frontend-prod`, ambos en el
-   mismo SHA. El preflight ejecuta `scripts/check_configured_secrets.sh` en
-   cada fase antes de `deploy`; registrar ambos resultados. Comprobar respaldo
-   recuperable y estado del lock. Un preflight correcto no prueba que el
-   despliegue posterior funcione.
-3. Cuando la ventana esté autorizada, mantener el lock activo y ejecutar el
-   pipeline protegido de `infra-prod` con `BLOCKCHAIN_ENABLED=OFF`. Conservar
-   su `build.json`; comprobar Keycloak, Kafka TLS, JWKS y pods Ready. Después
-   ejecutar `apis-frontend-prod` en el **mismo SHA** y con `OFF`, conservando
-   su propio `build.json` y snapshot de revisiones. No solapar pipelines.
-4. Comparar cada digest construido con el `imageID` de los contenedores
-   desplegados. Leer solo variables no sensibles permitidas dentro de los pods:
+1. Close diff review, solve local TLS key treatment
+   versioned and select the SHA that the candidate will form. To publish it in the
+   protected branch only with operator authorisation. Record SHA complete,
+   time UTC and responsible. Any subsequent change requires another candidate.
+2. In GitLab, select `PIPELINE_ACTION=preflight`, first with
+   `PROFILE=infra-prod` and then `PROFILE=apis-frontend-prod`, both in the
+   Same SHA. The preflight runs `scripts/check_configured_secrets.sh` in
+   each phase before `deploy`; record both results. Check back
+   recoverable and lock status. A correct preflight does not prove that the
+   The subsequent deployment works.
+3. When the window is authorized, keep the lock active and run the
+   `infra-prod` protected pipeline with `BLOCKCHAIN_ENABLED=OFF`. Store
+   your `build.json`; check Keycloak, Kafka TLS, JWKS and pods Ready. After
+   run `apis-frontend-prod` on **same SHA** and with `OFF`, preserving
+   your own `build.json` and snapshot reviews. Don't overlap the pipelines.
+4. Compare each built direst with the `imageID` of the containers
+   deployed. Read only non-sensitive variables allowed within the pods:
    `EVIDENCE_EXTRACTION_MODE`, `BLOCKCHAIN_ENABLED`, `S03_ENABLED`,
-   `KEYCLOAK_ISSUER_URL`, `KEYCLOAK_JWKS_URL`, `KAFKA_SECURITY_PROTOCOL` y
-   rutas de CA. Comprobar Ready, TLS/JWKS, Kafka TLS, lock y rutas positivas y
-   denegadas. El valor de un ConfigMap no sustituye la observación del pod.
-5. Observar errores, rechazos, latencia, cuotas y coste durante la ventana
-   acordada. Ante una desviación, mantener el lock y decidir rollback con el
-   snapshot previo. Restaurar ConfigMaps/Ingress/Secrets/datos con sus
-   procedimientos específicos cuando proceda; comprobar de nuevo la entrada
-   y el modo OFF antes de retirar el lock. Una restauración de Deployments no
-   revierte escrituras ni migraciones de MongoDB.
+   `KEYCLOAK_ISSUER_URL`, `KEYCLOAK_JWKS_URL`, `KAFKA_SECURITY_PROTOCOL` and
+   CA routs. Check Ready, TLS / JWKS, Kafka TLS, lock and positive routs and
+   denied. The value of a ConfigMap does not replace the observation of the pod.
+5. Observe errors, rejections, latency, quotas and cost during the window
+   agreed. In the face of a deviation, keep the lock and decide to roll back with the
+   previous snapshot. Restore ConfigMaps / Ingress / Secrets / data with your
+   specific procedures where appropriate; re-check entry
+   and OFF mode before removing the lock. A Deployments restoration no
+   Revise scriptures and migrations from MongoDB.
 
-## Evidencia que debe adjuntarse al candidato final
+<a id="evidencia-que-debe-adjuntarse-al-candidato-final"></a>
+## evidence to be attached to the final candidate
 
-Comandos de lectura para la ventana **después** del despliegue autorizado;
-ejecutarlos solo tras comprobar el contexto K3s. No imprimen valores de
-Secrets ni cabeceras de autenticación:
+Reading commands for the **after** window of the approved deployment;
+run only after checking the K3s context. Do not print values of
+Secrets or authentication leaders:
 
 ```bash
 kubectl config current-context
@@ -247,76 +252,78 @@ kubectl -n apis get deployment news-chain --ignore-not-found \
   -o custom-columns=NAME:.metadata.name,REPLICAS:.spec.replicas
 ```
 
-Repetir la lectura de variables en **cada réplica** si el Deployment tiene
-más de una; `kubectl exec deployment/...` selecciona solo un pod. Comparar los
-`imageID` con los digests del `build.json` del perfil correspondiente.
+Repeat the reading of variables in **each replica** if the Deployment has
+more than one; `kubectl exec deployment/...` selects only one pod. Compare the
+`imageID` with the dibests of the `build.json` of the corresponding profile.
 
-| Evidencia | Valor esperado |
+| Evidence | Expected value |
 | --- | --- |
-| SHA GitLab protegido y diff revisado | Un SHA único para los dos perfiles; árbol de build sin cambios locales |
-| `build.json` de cada perfil y digests efectivos | Imagen, digest construido e `imageID` observado por contenedor; coincidencia explicada para `gateway`, construido en ambos perfiles |
-| Render y configuración efectiva | Issuer, JWKS, CA, SMART, Kafka SSL y Blockchain OFF observados en el destino |
-| Preflight CI | Dos jobs del mismo SHA, IDs/horas/resultado; TLS servido con CA y hostname verificados |
-| Lock, observación y rollback | Estado antes/durante/después, responsable, snapshot anterior, artefactos retenidos, umbrales y resultado de recuperación |
+| SHA GitLab protected and revised diff | A unique SHA for the two profiles; building tree without local changes |
+| `build.json` of each effective profile and digests | Image, dibe built and `imageID` observed by container; match explained for `gateway`, built on both profiles |
+| Render and effective configuration | Issuer, JWKS, CA, SMART, Kafka SSL and Blockchain OFF observed at destination |
+| Preflight CI | Two SHA-same jobs, IDs / hours / result; TLS served with CA and verified hostel |
+| Lock, observation and rollback | State before / during / after, responsible, previous snapshot, retained artifacts, thresholds and recovery result |
 
-**Bloqueo registrado el 13-11-2026:** faltan el SHA publicado que incluya el
-diff elegido, sus imágenes/digests, la verificación viva de K3s y los dos
-preflights del candidato.
-También están pendientes la revisión de la clave local versionada y un respaldo
-recuperable para los datos que la CI puede modificar. No se ha tocado Hetzner
-ni GitLab para elaborar esta ficha.
+**Registered 13-11-2026:** missing the published SHA including the
+chosen diff, its images / dibests, living verification of K3s and both
+The candidate's preflyts.
+The review of the local code versioned and a support are also pending
+recoverable for data that the CI can modify. Hetzner has not been touched
+nor GitLab to make this reference sheet.
 
-## Auditoría local de cierre, 2026-11-15
+<a id="auditoría-local-de-cierre-2026-11-15"></a>
+## Local closure audit, 2026-11-15
 
-Esta entrada actualiza el estado de la ficha; las fotografías anteriores se
-conservan como historial. El checkout local está en `postTFM`,
-`b860ab991f10e8b66107e3fa9c59cd810e3c5fb3`. `origin/postTFM` coincide
-localmente, pero esa referencia no acredita el remoto actual. La referencia
-local `gitlab/postTFM` sigue en `62c5df6`; la consulta de solo lectura al
-remoto GitLab no terminó porque este entorno no resolvió `gitlab.com`. No hay
-etiqueta `v0.0.13b` local. El árbol conserva cambios documentales sin commit
-en `docs/version.md`, `working.md`, `docs/releases.md`,
-`docs/next_releases.md` y esta ficha para asignar el alta OAuth API a
-v0.0.13c y registrar la auditoría.
+This entry updates the status of the reference sheet; the above photographs are
+They keep it as a record. The local checkout is in `postTFM`,
+`b860ab991f10e8b66107e3fa9c59cd810e3c5fb3`. `origin/postTFM` matches
+local, but that reference does not prove the current remote. The reference
+local `gitlab/postTFM` remains in `62c5df6`; the only reading consultation at
+GitLab remote did not end because this environment did not solve `gitlab.com`. There's no
+local `v0.0.13b` label. The tree keeps documentary changes without commitment
+in `docs/version.md`, `working.md`, `docs/releases.md`,
+`docs/next_releases.md` and this reference sheet to assign the high OAuth API to
+v0.0.13c and record the audit.
 
-En el código del HEAD están `name: http` en el puerto 8070 de los tres
-Services de validación de producción, el contexto TLS compartido para Kafka
-usado por News Handler y la consulta directa a MongoDB del gate de órdenes
-BLOCKCHAIN pendientes. El operador confirma que v0.0.13b está desplegada en
-Hetzner/K3s; falta vincular ese despliegue a un SHA y sus imágenes efectivas,
-por lo que esta revisión estática no acredita qué versión corre allí. La clave
-TLS local `web_classic/certs/privkey.pem` no está versionada y figura en
+In the HEAD code are `name: http` in the 8070 port of the three
+Production validation services, the shared TLS context for Kafka
+used by News Handler and direct consultation to MongoDB of the gate of orders
+BLOCKCHAIN to go. The operator confirms that v0.0.13b is deployed in
+Hetzner / K3s; this deployment needs to be linked to an SHA and its effective images,
+so this static review does not prove which version is running there. The key
+Local TLS `web_classic/certs/privkey.pem` is not versioned and is listed in
 `.gitignore`.
-El contexto Kubernetes activo en esta máquina es `kind-trust-news`; no se
-consultó K3s. Tampoco se ejecutaron pruebas ni pipelines en esta auditoría.
+The active Kubernetes context on this machine is `kind-trust-news`; it does not
+He consulted K3s. Nor was the case with the audit carried out any evidence or pipelines.
 
-La evidencia comunicada por el operador cubre parte de S03 y negativos
-anónimos de S11-D. Siguen sin vincularse al **SHA desplegado** los dos preflights
-CI, `build.json` y digests por perfil, imágenes/configuración efectivas y
-salud en K3s, aceptación integral S02/S03/S07a, positivos y negativos
-restantes de S11-D, campaña S12-D, respaldo recuperable y decisión GO/NO-GO
-de una ventana concreta. El estado de v0.0.13b permanece **NO-GO para
-clientes** hasta registrar esas pruebas. El siguiente paso verificable es
-identificar en GitLab el SHA y los pipelines que produjeron el despliegue
-existente y comparar sus artefactos con K3s. Solo si falta un preflight del
-SHA efectivo habrá que planificarlo; no se presupone un nuevo despliegue.
+The evidence reported by the operator covers part of S03 and negative
+S11-D's anonymous. They still do not link to the **SHA deployed** the two preflights
+CI, `build.json` and digests by profile, effective images / configuration and
+health in K3s, comprehensive acceptance S02 / S03 / S07a, positive and negative
+remaining S11-D, S12-D campaign, recoverable backup and decision GO / NO-GO
+from a specific window. v0.0.13b status remains **NO-GO for
+clients** until they record those tests. The next verifiable step is
+identify in GitLab the SHA and the pipelines that produced the deployment
+existing and compare your artifacts with K3s. Only if a preflight of
+SHA effective will have to be planned; no new deployment is assumed.
 
-### Evidencia posterior del pipeline de despliegue, 2026-11-15
+<a id="evidencia-posterior-del-pipeline-de-despliegue-2026-11-15"></a>
+### posterior evidence of the deployment pipeline, 2026-11-15
 
-El operador aporta captura del pipeline GitLab `#3070111046`, rama `postTFM`,
-commit abreviado `722c1d57` (SHA local completo
-`722c1d570f8c85f36539bea356a2848a19d7cc5a`). El pipeline figura
-`Passed`; los jobs `build`, `check_phase6_origin_tls` y `deploy` aparecen
-correctos, mientras `rollback` quedó sin ejecutar. El operador confirma
-despliegue y salud OK en Hetzner; aclara que no ha confirmado la aceptación
-completa S02/S03/S07a, S11-D ni S12-D. La captura no muestra el perfil
-seleccionado ni `BLOCKCHAIN_ENABLED`; el operador aportó después el artefacto
-`build.json` del job `build`. Tampoco están documentados el pipeline de
-infraestructura, los `imageID` efectivos ni los resultados completos de
-S11-D/S12-D. Se registra como evidencia de CI y confirmación operativa, sin
-atribuirle las pruebas que no aparecen en ella.
+The operator provides capture of the GitLab `#3070111046` pipeline, branch `postTFM`,
+`722c1d57` (SHA full local
+`722c1d570f8c85f36539bea356a2848a19d7cc5a`). The pipeline is shown
+`Passed`; `build`, `check_phase6_origin_tls` and `deploy` Jobs appear
+Right, while `rollback` was out of the way. The operator confirms
+deployment and health OK in Hetzner; it clarifies that it has not confirmed acceptance
+complete S02 / S03 / S07a, S11-D or S12-D. The capture does not show the profile
+selected or `BLOCKCHAIN_ENABLED`; the operator then contributed the device
+`build.json` of the `build` Job. Nor are the pipeline of
+infrastructure, `imageID` troops and the full results of
+S11-D / S12-D. It is recorded as evidence of CI and operational confirmation, without
+to attribute to him the evidence that does not appear in it.
 
-El `build.json` aportado contiene estas imágenes y digests:
+The `build.json` provided contains these images and digests:
 
 | Imagen | Tag | Digest SHA-256 |
 | --- | --- | --- |
@@ -331,81 +338,85 @@ El `build.json` aportado contiene estas imágenes y digests:
 | `admin` | `722c1d5` | `2570f3150b6e4edcee86c2621fc38886159d81e488a8541723efe414afae7761` |
 | `web-classic` | `722c1d5` | `7ac32f673e64c5d3f234219ec18d4698906bbbdd1c9af4a23fa60e55f57aa352` |
 
-La comparación local muestra que `722c1d57` es ancestro de
-`b860ab991f10e8b66107e3fa9c59cd810e3c5fb3`; los commits intermedios
-añaden scripts operativos, pruebas y documentación, sin modificar código API,
-manifiestos K8s ni `.gitlab-ci.yml`. Esto permite separar el runtime del
-pipeline de los cambios posteriores del motor S03, cuya sincronización y
-ejecución ya están registradas por el operador en `working.md`.
+The local comparison shows that `722c1d57` is ancestor of
+`b860ab991f10e8b66107e3fa9c59cd810e3c5fb3`; intermediate commitments
+add operational scripts, tests and documentation, without changing API code,
+K8s or `.gitlab-ci.yml` manifests. This allows the runtime to be separated from the
+pipeline of subsequent changes of the S03 engine, whose synchronization and
+execution are already registered by the operator in `working.md`.
 
-El operador aportó `build.json` antes de su caducidad. El siguiente paso es
-confirmar el perfil/modo del pipeline. El pipeline correcto y la salud
-comunicada no sustituyen la aceptación funcional ni un GO para clientes.
+The operator provided `build.json` before its expiry. The next step is
+confirm the profile / mode of the pipeline. The correct pipeline and health
+The notified does not replace the functional acceptance or an GO for customers.
 
-### Inventario de pods e imágenes comunicado por el operador, 2026-11-15
+<a id="inventario-de-pods-e-imágenes-comunicado-por-el-operador-2026-11-15"></a>
+### Inventory of pods and images reported by the operator, 2026-11-15
 
-Desde el host Hetzner, el operador informó contexto `default` y recogió
-manualmente pods de los namespaces `apis` y `frontend`, porque el motor de
-inventario no está instalado en `~/trust-news`. Todos los pods mostrados
-figuraban `Running` y sus contenedores `ready=true`. Los `imageID` comunicados
-coinciden con los diez digests de `build.json`: los nueve componentes API/web
-y el digest de `gateway` usado por los sidecars `s03-tls-proxy`. `news-chain`
-no aparece entre los pods, coherente con que no esté activo en este perfil.
-La salida no incluye el namespace `blockchain`, por lo que no determina por sí
-sola si hay workloads Geth u otros componentes allí. Es una comprobación
-operativa comunicada, no una consulta independiente. Aún falta documentar el
-perfil del pipeline y confirmar `BLOCKCHAIN_ENABLED` y los modos efectivos
-LIGHT/SMART en K3s; después se continúa con las pruebas de aceptación.
+From host Hetzner, the operator reported context `default` and collected
+manually pods of the namespaces `apis` and `frontend`, because the engine of
+inventory is not installed in `~/trust-news`. All the displayed pods
+were included `Running` and its `ready=true` containers. The `imageID` reported
+match the ten `build.json` digests: the nine API / web components
+and the `gateway` divest used by the `s03-tls-proxy` sidecars. `news-chain`
+does not appear among the pods, consistent with that it is not active in this profile.
+The output does not include the namespace `blockchain`, so it does not determine itself
+only if there are workloads Geth or other components there. It's a check.
+the operational communication, not an independent consultation. The Commission has not yet made any progress in this area.
+profile of the pipeline and confirm `BLOCKCHAIN_ENABLED` and effective modes
+LIGHT / SMART in K3s; then the acceptance tests are continued.
 
-### Configuración efectiva comunicada por el operador, 2026-11-15
+<a id="configuración-efectiva-comunicada-por-el-operador-2026-11-15"></a>
+### effective configuration communicated by the operator, 2026-11-15
 
-En el contexto Hetzner `default`, el operador informó `apis/blockchain-mode`
-con `BLOCKCHAIN_ENABLED=false`, `news-handler` con `BLOCKCHAIN_ENABLED=false`
-y `KAFKA_SECURITY_PROTOCOL=SSL`, y `evidence-search` con
-`EVIDENCE_EXTRACTION_MODE=SMART`. Los StatefulSets `geth-bootnode`,
-`geth-miner` y `geth-rpc-endpoint`, así como el Deployment `news-chain`,
-figuraban con cero réplicas. Esto confirma las lecturas indicadas, no la
-configuración de Gateway y validadores ni el modo de cada réplica de
-Evidence Search. El perfil seleccionado en el pipeline sigue sin evidencia.
+In the context Hetzner `default`, the operator reported `apis/blockchain-mode`
+with `BLOCKCHAIN_ENABLED=false`, `news-handler` with `BLOCKCHAIN_ENABLED=false`
+and `KAFKA_SECURITY_PROTOCOL=SSL`, and `evidence-search` with
+`EVIDENCE_EXTRACTION_MODE=SMART`. The StatefulSet `geth-bootnode`,
+`geth-miner` and `geth-rpc-endpoint`, as well as the Deployment `news-chain`,
+They were with zero replicas. This confirms the above readings, not the
+Gateway and validators configuration and mode of each replica of
+Evidence Search. The selected profile in the pipeline is still unevident.
 
-En una consulta posterior, Gateway y los tres workers de validación
-devolvieron `BLOCKCHAIN_ENABLED=false`; las dos réplicas de Evidence Search
-devolvieron `EVIDENCE_EXTRACTION_MODE=SMART`. Evidence Search mostró
-`BLOCKCHAIN_ENABLED=<absent>`, variable que no corresponde a su modo operativo.
-Con estas lecturas queda cubierto el estado efectivo de Blockchain OFF en
-Gateway, News Handler y validadores, más SMART en cada réplica de Evidence
-Search. La salida sigue siendo evidencia operativa aportada por el operador.
+In a later consultation, Gateway and the three validation workers
+`BLOCKCHAIN_ENABLED=false` returned; the two replicas of Evidence Search
+They returned `EVIDENCE_EXTRACTION_MODE=SMART`. Evidence Search showed
+`BLOCKCHAIN_ENABLED=<absent>`, variable that does not correspond to its operating mode.
+The effective state of Blockchain OFF is covered with these readings.
+Gateway, News Handler and Validators, plus SMART in each Evidence replica
+Search. The output remains operational evidence provided by the operator.
 
-### Prueba local del motor S02, 2026-11-15
+<a id="prueba-local-del-motor-s02-2026-11-15"></a>
+### Local S02 Engine Test, 2026-11-15
 
-Se ejecutó `PYTHONPATH=api .venv/bin/pytest -q
-tests/api/test_public_fetch.py`: **9 passed**. La prueba cubre política de
-destinos, DNS mixto y cambios de respuesta, redirección a loopback, límites de
-cuerpo/tiempo y TLS con comprobación de hostname/SNI. La prueba TLS abre un
-servidor efímero en `127.0.0.1`; el primer intento bajo el aislamiento local
-no pudo enlazar el socket y pasó al repetirse con permiso para loopback. Es
-evidencia del motor en el checkout local, no ejecución en Hetzner/K3s ni
-aceptación de extremo a extremo de S02. El `kubectl` disponible en esta sesión
-usa `kind-trust-news`, por lo que no se consultó ni modificó el clúster remoto.
+Executed `PYTHONPATH=api .venv/bin/pytest -q
+tests/api/test_public_fetch.py`: **9 passed**. The test covers destination policy,
+mixed DNS and changing responses, loopback redirects, body/time limits, and TLS
+with hostname/SNI verification. The TLS test opens an ephemeral server at
+`127.0.0.1`; the first attempt under local isolation could not bind the socket
+and passed when repeated with loopback permission. This is evidence for the
+engine in the local checkout, not execution in Hetzner/K3s or end-to-end S02
+acceptance. The `kubectl` available in this session uses `kind-trust-news`, so
+the remote cluster was neither queried nor modified.
 
-### Confirmación operativa de S02 en Hetzner, 2026-11-15
+<a id="confirmación-operativa-de-s02-en-hetzner-2026-11-15"></a>
+### Operator Confirmation of S02 in Hetzner, 2026-11-15
 
-El operador indica que S02 también queda verificado en Hetzner/K3s. Se registra
-como confirmación del operador; no se aportó un resultado detallado o artefacto
-que permita asociar los casos ejecutados al SHA/digests. La suite local
-`tests/api/test_public_fetch.py` (9 passed) es evidencia separada y no se usa
-como sustituto de esa aceptación preproductiva. Próximo paquete: aceptación S03
-en Hetzner/K3s.
+The operator states that S02 is also verified in Hetzner/K3s. This is recorded
+as operator confirmation; no detailed result or artifact was supplied to link
+the executed cases to the SHA/digests. The local
+`tests/api/test_public_fetch.py` suite (9 passed) is separate evidence and does
+not substitute for that preproduction acceptance. Next package: S03 acceptance
+in Hetzner/K3s.
 
-### Prueba local de autorización S03, 2026-11-15
+<a id="prueba-local-de-autorización-s03-2026-11-15"></a>
+### Local S03 Authorization Test, 2026-11-15
 
-A petición del operador se ejecutó `PYTHONPATH=api .venv/bin/pytest -q
-tests/api/test_s03_security.py`: **5 passed**. Se probaron las denegaciones
-401 sin identidad, sin identidad humana, con cliente de servicio incorrecto y
-con firma/issuer/audience/cliente/expiración JWT inválidos; el caso de recurso
-de otro propietario devolvió 403 y el acceso propio 200. La política de ruta
-usó verificadores e identidades simulados; la prueba de JWT usó una clave RSA
-efímera. Esto valida localmente el motor, no tokens de Keycloak ni las rutas
-desplegadas en Hetzner/K3s. El contexto de esta sesión sigue siendo
-`kind-trust-news`; por ello la aceptación S03 de preproducción permanece
-pendiente.
+At the operator's request, executed `PYTHONPATH=api .venv/bin/pytest -q
+tests/api/test_s03_security.py`: **5 passed**. Tests covered 401 denials without
+identity, without human identity, with the wrong service client, and with an
+invalid JWT signature/issuer/audience/client/expiration. Access to another
+owner's resource returned 403; access to the caller's own resource returned
+200. Route policy used simulated verifiers and identities; the JWT test used
+an ephemeral RSA key. This validates the engine locally, not Keycloak tokens
+or routes deployed in Hetzner/K3s. This session still uses `kind-trust-news`;
+S03 preproduction acceptance therefore remains pending.

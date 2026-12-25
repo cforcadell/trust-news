@@ -1,4 +1,5 @@
-# Perfiles LLM homologados
+<a id="perfiles-llm-homologados"></a>
+# LLM profiles approved
 
 This folder contains snapshots dated from LLM configurations accepted as operating baseline. An approved profile retains models and temperatures; it does not mean that it is the optimal combination of cost or quality.
 
@@ -6,7 +7,7 @@ The runner does not automatically discover or execute these files. To use them, 
 
 ## Versions
 
-| Date | Perfil | Procedencia |
+| Date | Profile | Proceeds |
 |---|---|---|
 | 2026-09-24 | `prod-openrouter-2026-09-24.json` | Models declared by production overheads |
 

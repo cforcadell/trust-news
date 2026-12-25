@@ -1,73 +1,75 @@
-# v0.0.13: despliegue LIGHT en Hetzner desde `postTFM`
+<a id="v0013-despliegue-light-en-hetzner-desde-posttfm"></a>
+# v0.0.13: deployment LIGHT in Hetzner from `postTFM`
 
-> **HISTÓRICO — no ejecutar como runbook.** Fotografía de v0.0.13 y de sus intentos de despliegue. Para el estado y procedimiento vigente consultar [version.md](../../version.md) y [skaffold-server.md](../../deploy/skaffold-server.md).
+> **HISTORIC - do not run as runbook.**Photo of v0.0.13 and his attempts to deployment. For the current state and procedure, see [version.md](../../version.md) and [skaffold-server.md](../../deploy/skaffold-server.md).**Documentary review: 2026-11-02. v0.0.13 State: Deploying; the operator reported the deployment on Hetzner and provided correct check-ups of pods, rollouts, SMART and Blockchain OFF. Functional validation by the edge and acceptance continue abiertas.**The built-in scope and the pending are in [detail of v0.0.13](../../releases/v0.0.13.md) and [issues.md](../../issues.md). The initial comparison of this guide used `postTFM` (`20b8bb2`) and local reference `origin/main` (`3a7f519`); the subsequent candidate is `ad40321369bfd901022df19995369d719c65ba3a`. Before promoting you have to do `git fetch` and repeat the comparison. The local branch `main` pointed to `736cf67` (2025-07-05) and was not a current base. In the initial comparison, the references differed (3 commitments only in `origin/main`, 54 only in `postTFM`): promotion requires reconciliation, testing and review.**Mode of Evidence Search: SMART.**The `20b8bb2` commit and the current ConfigMap select SMART; the overlay production inherits that value. Local campaigns [SMART](../../../tests/data/evaluation/artifacts/e2e-20261031-181209/report.md) and [DIRECT](../../../tests/data/evaluation/artifacts/e2e-20261101-101658/report.md) are diagnostic; DIRECT obtained 12/22 strict e2e units and three execution failures against 19/22 and zero technical failures in SMART. It also changed the observed generation configuration. No campaign alone can be accepted in Hetzner. A future change to DIRECT requires further versioned review and validation.**Upgrade preflight, 2026-11-14:** the local checkout compares the reference `gitlab/main` (`02907aefa44cbd185a3517d8018fbf224b2c336d`, 2026-11-03) to `postTFM` (`4eedd59ee0a4976b01c810ac6cf037a0f4ea6ad1`, 2026-11-13). From the common base there are 14 commitments exclusive by branch. These local references do not prove the current state of the remote; repeat `git fetch` and the comparison in the candidate SHA. For the change of configuration, `postTFM` adds S03, Kafka TLS S07a and Source Router / OpenRouter / Exa; validate all its Secrets with the engine described below before deploying.
 
-**Revisión documental: 2026-11-02. Estado de v0.0.13: Deploying; el operador comunicó el despliegue en Hetzner y aportó comprobaciones correctas de pods, rollouts, SMART y Blockchain OFF. La validación funcional por el borde y la aceptación siguen abiertas.** El alcance incorporado y lo pendiente están en [detalle de v0.0.13](../../releases/v0.0.13.md) e [issues.md](../../issues.md). La comparación inicial de esta guía usó `postTFM` (`20b8bb2`) y la referencia local `origin/main` (`3a7f519`); el candidato posterior es `ad40321369bfd901022df19995369d719c65ba3a`. Antes de promover hay que hacer `git fetch` y repetir la comparación. La rama local `main` apuntaba a `736cf67` (2025-07-05) y no sirve de base actual. En la comparación inicial, las referencias divergían (3 commits solo en `origin/main`, 54 solo en `postTFM`): la promoción requiere reconciliación, pruebas y revisión.
+The commands of this guide are instructions for the operator, not a performance record. The editable repository is in the VM with Kind; Hetzner does not receive a file simply by the fact that it is modified there. The copy / restoration scripts and the versioned transition to Blockchain `OFF` only exist in Hetzner after an explicit synchronization or copy made by the CI from a published commission.
 
-**Modo previsto de Evidence Search: SMART.** El commit `20b8bb2` y el ConfigMap actual seleccionan SMART; el overlay productivo hereda ese valor. Las campañas locales [SMART](../../../tests/data/evaluation/artifacts/e2e-20261031-181209/report.md) y [DIRECT](../../../tests/data/evaluation/artifacts/e2e-20261101-101658/report.md) son diagnósticas; DIRECT obtuvo 12/22 unidades e2e estrictas y tres fallos de ejecución frente a 19/22 y cero fallos técnicos en SMART. Cambió también la configuración observada de generación. Ninguna campaña acredita por sí sola aceptación en Hetzner. Un cambio futuro a DIRECT requiere otra revisión versionada y validación.
+<a id="resultado-ejecutivo"></a>
+## Executive outcome
 
-**Actualización de preflight, 2026-11-14:** el checkout local compara la referencia `gitlab/main` (`02907aefa44cbd185a3517d8018fbf224b2c336d`, 2026-11-03) con `postTFM` (`4eedd59ee0a4976b01c810ac6cf037a0f4ea6ad1`, 2026-11-13). Desde la base común hay 14 commits exclusivos por rama. Estas referencias locales no prueban el estado actual del remoto; repetir `git fetch` y la comparación en el SHA candidato. Para el cambio de configuración, `postTFM` añade S03, Kafka TLS S07a y Source Router/OpenRouter/Exa; validar todos sus Secrets con el motor descrito más abajo antes de desplegar.
-
-Los comandos de esta guía son instrucciones para el operador, no una constancia de ejecución. El repositorio editable está en la VM con Kind; Hetzner no recibe un archivo por el mero hecho de modificarlo allí. Los scripts de copia/restauración y la transición versionada a Blockchain `OFF` solo existen en Hetzner después de una sincronización explícita o de la copia realizada por la CI desde un commit publicado.
-
-## Resultado ejecutivo
-
-| Objetivo | Estado en `postTFM` | Consecuencia |
+| Objective | `postTFM` status | Consequence |
 | --- | --- | --- |
-| Blockchain desactivada por defecto | `.gitlab-ci.yml` fija `BLOCKCHAIN_ENABLED=OFF`; `set-blockchain-mode.sh` también usa `OFF` si falta la variable. Los StatefulSets de Geth y el Deployment `news-chain` declaran cero réplicas. | Para desplegar LIGHT, usar explícitamente `PROFILE=apis-frontend-prod`, `BLOCKCHAIN_ENABLED=OFF`. Comprobar el ConfigMap y los pods después; no basta el valor de CI. |
-| Modo de Evidence Search | El commit y el checkout actual fijan SMART. El overlay productivo incluye la base sin sobrescribirla; el Deployment declara dos réplicas. | Verificar SMART en el SHA, ConfigMap y ambos pods; un cambio de modo requiere nueva revisión y prueba. |
-| Adquisición documental | `EVIDENCE_ALLOW_PROVIDER_EXTRACT: "false"`. SMART usa `raw_content` completo de Search si es válido y luego HTTP directo; DIRECT usa HTTP directo. | Ninguno añade el fallback `provider_extract` tras un 403 con esta configuración. Habilitarlo requeriría cambio versionado, medición de coste y aceptación. |
-| Estado de v0.0.13 | Alcance de desarrollo documentado; release Deploying. | Desplegar para validar no equivale a publicarla ni etiquetarla. Persisten incidencias P1 y pruebas de aceptación. |
+| Blockchain disabled by default | `.gitlab-ci.yml` fixed `BLOCKCHAIN_ENABLED=OFF`; `set-blockchain-mode.sh` also uses `OFF` if the variable is missing. The Geth StatefulSet and the `news-chain` Deployment declare zero replicas. | To deploy LIGHT, use `PROFILE=apis-frontend-prod`, `BLOCKCHAIN_ENABLED=OFF` explicitly. Check the ConfigMap and the pods after; the value of CI is not enough. |
+| Evidence Search Mode | The current commit and checkout set SMART. Overlay production includes the base without overwriting it; the Deployment declares two replicas. | Check SMART on the SHA, ConfigMap and both pods; a mode change requires new review and testing. |
+| Documentary acquisition | `EVIDENCE_ALLOW_PROVIDER_EXTRACT: "false"`. SMART uses full `raw_content` of Search if valid and then direct HTTP; DIRECT uses HTTP directly. | None of them add the fallback `provider_extract` after an 403 with this configuration. Enable it would require versioned change, cost measurement and acceptance. |
+| State of v0.0.13 | documented development scope; release Deploying. | To move to validate does not amount to publishing or labelling it. P1 incidents and acceptance tests persist. |
 
-## Alcance real del diff
+<a id="alcance-real-del-diff"></a>
+## real diff scope
 
-Comparación local de la base común `gitlab/main...postTFM`: **159 archivos cambiados, 6 956 líneas añadidas y 1 161 retiradas**; las ramas tienen 14 commits exclusivos por lado. Esta fotografía usa refs locales y puede quedar obsoleta. Antes de fijar un SHA, refrescar las ramas con `git fetch` y revisar `git diff gitlab/main...postTFM`, además de resolver los commits exclusivos de cada rama.
+Local comparison of the `gitlab/main...postTFM` common base: **159 changed files, 6 956 added lines and 1 161 removed**; branches have 14 exclusive commitments per side. This photograph uses local refs and may become obsolete. Before setting an SHA, refresh the branches with `git fetch` and review `git diff gitlab/main...postTFM`, as well as solve the exclusive commitments of each branch.
 
-| Área | Cambios relevantes para el despliegue y la aceptación |
+| Area | Changes relevant to deployment and acceptance |
 | --- | --- |
-| Flujo de órdenes | Separación LIGHT/BLOCKCHAIN, propagación del modo por Gateway, News Handler y validadores; gate de órdenes auditables nuevas al apagar Blockchain. Kafka y los servicios LIGHT permanecen activos. |
-| Extracción/LLM | Proveedor estructurado compartido, cambios de esquema/prompt y metadatos de aserción; el overlay productivo de Generate Assertions pasa de Gemini a OpenRouter `openai/gpt-5-nano`. Revalidar calidad y latencia; una prueba aislada del modelo no representa la ruta GUI completa. |
-| Búsqueda y evidencia | Nuevo Source Router dinámico y taxonomía; proveedores de búsqueda desacoplados; Evidence Search incorpora motor `DIRECT`/`PROVIDER`/`SMART`, descarga HTML/PDF, trazas de adquisición, snapshots, historial negativo, cachés y presupuesto de reintentos. Se sustituyen colecciones antiguas de rutas/caché. |
-| Validación y consenso | Contrato de citas `context_id`, abstención/errores explícitos, scoring, timeouts/reintentos acotados y captura diagnóstica. Los validadores LIGHT dependen de Kafka, Router y Evidence Search; con `OFF` no esperan a Geth. |
-| API/seguridad/GUI | JWT con audiencia y cliente, aislamiento de órdenes/validaciones, rutas administrativas; frontend bajo `/gui` con middleware StripPrefix y coincidencia estricta de prefijos Traefik; cambios de estados, fechas, evidencia, idiomas y vista de costes. La migración a `/gui` implica validar Traefik, ingress, redirecciones y Keycloak juntos. |
-| Infraestructura | Perfil productivo incorpora Source Router, recursos/probes y dos réplicas de Evidence Search; pipeline añade preflight de TLS, realineación MongoDB antes del rollout, cambio de modo Blockchain y comprobaciones de `/gui`. Persisten riesgos de autenticación SSH/K3s del CI. |
-| Pruebas/artefactos | Nuevas suites API, frontend, E2E, evaluación, viewer y comparador DIRECT/SMART. La presencia de un test o un artefacto no acredita que el commit actual haya pasado contra Hetzner. |
+| The flow of orders | LIGHT / BLOCKCHAIN separation, mode spread by Gateway, News Handler and validators; gate of new auditable orders when turning off Blockchain. Kafka and LIGHT services remain active. |
+| Extraction / LLM | The structure of the system is shared, the pattern / prompt changes and the assessment metadata are changed; the overall production of Generate Assertions is passed from Gemini to OpenRouter `openai/gpt-5-nano`. To reveal quality and latency; an isolated test of the model does not represent the complete GUI route. |
+| Search and evidence | New Dynamic Router Source and taxonomy; uncoupled search providers; Evidence Search incorporates engine `DIRECT` / `PROVIDER` / `SMART`, download HTML / PDF, acquisition traces, snapshot, negative history, cache and retro budget. Old route / cache collections are replaced. |
+| Validation and consensus | contract of citations `context_id`, abstention / explicit errors, scoring, timeouts / bounded retries and diagnostic capture. LIGHT validators depend on Kafka, Router and Evidence Search; with `OFF` they do not expect Geth. |
+| API / safety / GUI | JWT with audience and client, isolation of orders / validations, administrative routes; front under `/gui` with middleware StripPrefix and strict prefix match Traefik; changes of states, dates, evidence, languages and cost view. Migration to `/gui` involves validating Traefik, innings, readdresses and Keycloak together. |
+| Infrastructure | profile production incorporates Source Router, resources / tests and two replica of Evidence Search; pipeline adds TLS preflow, MongoDB realignment before rollout, Blockchain mode change and `/gui` checks. The risks of SSH / K3s authentication of the CI persist. |
+| Tests/artifacts | New API, front, E2E, evaluation, viewer and DIRECT / SMART comparator suites. The presence of a test or an artifact does not prove that the current commission has passed against Hetzner. |
 
-Archivos de referencia: [Skaffold](../../../skaffold.yaml), [CI](../../../.gitlab-ci.yml), [modo Blockchain](../../../scripts/k8s/set-blockchain-mode.sh), [inventario de scripts operativos](../../../scripts/ci/sync-operations-scripts.sh), [motor de sincronización](../../../scripts/ci/sync-remote-files.sh), [motor de adquisición](../../../api/evidence-search/app/acquisition.py), [ConfigMap Evidence Search](../../../k8s/apis/evidence-search/base/configmap.yaml), [runbook de servidor](../../deploy/skaffold-server.md).
+Reference files: [Skaffold](../../../skaffold.yaml), [CI](../../../.gitlab-ci.yml), [Blockchain mode](../../../scripts/k8s/set-blockchain-mode.sh), [inventory of operational scripts](../../../scripts/ci/sync-operations-scripts.sh), [synchronization engine](../../../scripts/ci/sync-remote-files.sh), [acquisition engine](../../../api/evidence-search/app/acquisition.py), [ConfigMap Evidence Search](../../../k8s/apis/evidence-search/base/configmap.yaml), [server runbook](../../deploy/skaffold-server.md).
 
-## Lectura de los manifiestos productivos
+<a id="lectura-de-los-manifiestos-productivos"></a>
+## Reading of the productive manifests
 
-`apis-frontend-prod` incluye el overlay productivo de Evidence Search y el nuevo Source Router, además de los tres validadores, Gateway, News Handler, Generate Assertions, frontend e ingress. El Deployment `evidence-search` toma la configuración mediante `envFrom`; un cambio de ConfigMap solo llega a procesos nuevos. El pipeline aplica manifiestos y el operador debe **verificar/reiniciar si procede** los pods: no inferir el modo del YAML o de un ConfigMap actualizado con pods antiguos. Evidence Search declara 2 réplicas, `requests` de 250m/256Mi, límite de 1 CPU/1Gi y probes `/health`; `/health` no comprueba Exa, MongoDB ni la calidad de los resultados.
+`apis-frontend-prod` includes the overlay production of Evidence Search and the new Source Router, in addition to the three validators, Gateway, News Handler, Generate Assertions, front and entry. `evidence-search` takes the configuration by `envFrom`; a change of ConfigMap only reaches new processes. The pipeline applies manifests and the operator must **verify / restart if appropriate** the pods: do not infer the way of YAML or an updated ConfigMap with old pods. Evidence Search declares 2 replicas, `requests` of 250m/ 256Mi, limit of 1 CPU / 1Gi and tests `/health`; `/health` does not check Exa, MongoDB and the quality of the results.
 
-Con SMART, el motor acepta `raw_content` completo de Search (mínimo 120 caracteres, sin página de bloqueo) y solo si no sirve intenta HTTP directo. DIRECT ignora ese texto y descarga la URL. `EVIDENCE_REQUIRE_KNOWN_FRESHNESS=false` admite texto de proveedor cuya fecha de captura es **desconocida**. `EVIDENCE_DOCUMENT_REUSE_MAX_AGE_SECONDS=0` impide reutilizar snapshots documentales. `SEARCH_INCLUDE_RAW_CONTENT=true` solicita texto al proveedor, aunque DIRECT no lo usa como documento. `EVIDENCE_ALLOW_PROVIDER_EXTRACT=false` evita la extracción externa adicional por URL. En métricas, 2xx no implica texto útil: la campaña DIRECT registró 27 respuestas 202 vacías.
+With SMART, the engine accepts `raw_content` Search complete (minimum 120 characters, no blocking page) and only if it doesn't work try HTTP direct. DIRECT ignore that text and download the URL. `EVIDENCE_REQUIRE_KNOWN_FRESHNESS=false` supports the text of the provider whose date of capture is **unknown**. `EVIDENCE_DOCUMENT_REUSE_MAX_AGE_SECONDS=0` prevents the reuse of documentary snapshots. `SEARCH_INCLUDE_RAW_CONTENT=true` requests text from the provider, but DIRECT He doesn't use it as a document. `EVIDENCE_ALLOW_PROVIDER_EXTRACT=false` prevents additional external extraction per URL. In metric, 2xx does not imply useful text: the campaign DIRECT registered 27 responses 202 empty.
 
-Con `BLOCKCHAIN_ENABLED=OFF`, el script crea/actualiza `apis/blockchain-mode` con `false`, reinicia Gateway/News Handler/validadores, comprueba que no haya órdenes BLOCKCHAIN pendientes y escala Geth y `news-chain` a cero. **No** elimina Kafka ni los PVC. El perfil de aplicación todavía construye la imagen `news-chain` y aplica otros componentes, incluido IPFS; `OFF` significa que la ejecución Blockchain está deshabilitada, no que desaparezcan todos sus artefactos. El apagado puede fallar si hay órdenes auditables en curso. En una instalación sin ConfigMap previo, las referencias son opcionales y los procesos Python tienen `false` como valor por defecto, pero se debe confirmar el `false` efectivo tras el pipeline.
+With `BLOCKCHAIN_ENABLED=OFF`, the script creates / updates `apis/blockchain-mode` with `false`, reinitiates Gateway / News Handler / validators, checks that there are no BLOCKCHAIN orders pending and Geth and `news-chain` scale to zero. **No** eliminates Kafka and PVC. The application profile still builds the `news-chain` image and applies other components, including IPFS; `OFF` means that the Blockchain execution is disabled, not all of its artifacts are gone. The shutdown may fail if auditable orders are in progress. In a previous installation without ConfigMap, the references are optional and the Python processes have `false` as default value, but the effective `false` must be confirmed after the pipeline.
 
-### Riesgos que exigen decisión antes de pulsar `deploy`
+<a id="riesgos-que-exigen-decisión-antes-de-pulsar-deploy"></a>
+### Risks that require decision before pressing `deploy`
 
-1. **Migración de MongoDB previa al rollout.** El job `deploy` ejecuta `realign-source-routing-mongodb.sh --apply` y luego `--check`. Si falta el marcador `source-routing-storage-v2`, el script hace `drop()` de `source_routes_v2`, `domain_profiles_v1` y `evidence_search_cache_v2`; además elimina cuatro colecciones antiguas. No borra órdenes, pero sí puede borrar rutas/perfiles/caché y dejar la aplicación anterior sin sus colecciones durante el cambio. Inventariar las colecciones y crear/verificar la copia de MongoDB del paso 3 **antes** de lanzar el job. No asumir que `--check` es un dry-run de `--apply`.
-2. **Rollback parcial.** El job `rollback` solo intenta `kubectl rollout undo deployment -n apis`; no revierte la migración MongoDB ni el frontend/ingress/Traefik/Keycloak. Tampoco replica la preparación del túnel SSH de `.kube_access`, por lo que su ejecución correcta no está demostrada. El rollback real debe ser un plan ensayado por componente y por datos; no depender de ese job como garantía.
-3. **CI y red.** La CI aún usa `ssh-keyscan` sin una clave de host verificada y `--insecure-skip-tls-verify=true` para K3s (ISSUE-003/004). Resolverlos o aprobar expresamente el riesgo/restricción de una demo privada antes de usar el pipeline. El preflight del certificado TLS de origen no compensa esos dos puntos.
-4. **Modo y aceptación documental.** El commit candidato selecciona SMART. Las campañas locales comparten gold y commit declarado, pero cambiaron parámetros observados de generación y no se ejecutaron en Hetzner. La caída observada con DIRECT y los documentos primarios inaccesibles bloquean afirmar mejora o estabilidad de ese modo. Verificar SMART efectivo en destino, repetir con configuración comparable y registrar las incidencias 017/021/026.
-5. **Credenciales.** El helper `launch_e2e.sh` contiene una credencial **local**, no de Hetzner, y no forma parte del despliegue productivo. Tratarla por separado; no presentarla como requisito de acceso al servidor.
+1. **Migration of MongoDB prior to the rollout.**The `deploy` Job runs `realign-source-routing-mongodb.sh --apply` and then `--check`. If the `source-routing-storage-v2` marker is missing, the script makes `drop()` of `source_routes_v2`, `domain_profiles_v1` and `evidence_search_cache_v2`; it also eliminates four old collections. Do not delete orders, but you can delete routes / profiles / cache and leave the previous application without your collections during the change. Inventory the collections and create / verify the MongoDB copy of the 3**before** step to launch the job. Not to assume that `--check` is a dryrun of `--apply`.
+2. **Rollback Partial.** The `rollback` Job only tries `kubectl rollout undo deployment -n apis`; do not reverse the MongoDB migration or the front / innings / Traefik / Keycloak. It also does not replicate the preparation of the `.kube_access` SSH tunnel, so its correct execution is not demonstrated. The actual rollback should be a component and data-tested plan; not depend on that job as a guarantee.
+3. **CI and red.** The CI still uses `ssh-keyscan` without a verified host key and `--insecure-skip-tls-verify=true` for K3s (ISSUE-003/004). Solve them or expressly approve the risk / restriction of a private demo before using the pipeline. The preflight of the origin TLS certificate does not compensate for those two points.
+4. **Mode and Documental.** The candidate commit selects SMART. Local campaigns share gold and declared commit, but changed observed generation parameters and were not executed in Hetzner. The observed fall with DIRECT and inaccessible primary documents block the assertion of improvement or stability in this way. Check SMART in-destination, repeat with comparable configuration and record 017/021/026 incidents.
+5. **Credential.**The `launch_e2e.sh` helper contains a**local**, not Hetzner, credential and is not part of the deployment production. Treat it separately; do not present it as a requirement for access to the server.
 
-## Procedimiento paso a paso: actualización de un Hetzner existente
+<a id="procedimiento-paso-a-paso-actualización-de-un-hetzner-existente"></a>
+## Step-by-step procedure: updating an existing Hetzner
 
-Este flujo presupone K3s, namespaces, los secretos de la instalación anterior, Traefik y `infra-prod` existentes; el nuevo `source-router-enc` se prepara en el paso 2. Una instalación desde cero debe seguir [skaffold-server.md](../../deploy/skaffold-server.md#62-controlled-installation-or-reconstruction) en orden `setup → secretos → traefik-prod → infra-prod → apis-frontend-prod` e incluir `source-router-enc` como indica el paso 2; no iniciar `blockchain-prod` ni `news-chain-prod` para un despliegue LIGHT. El operador necesita acceso protegido a GitLab, SSH/K3s y estado acordado del lock/mTLS de Cloudflare. No guardar secretos, tokens, IP o certificados en este documento ni en artefactos de pruebas.
+This flow presupposes K3s, namespaces, the secrets of the existing previous installation, Traefik and `infra-prod`; the new `source-router-enc` is prepared in step 2. An installation from scratch should follow [skaffold-server.md](../../deploy/skaffold-server.md#62-controlled-installation-or-reconstruction) in order `setup → secretos → traefik-prod → infra-prod → apis-frontend-prod` and include `source-router-enc` as indicated in step 2; do not start `blockchain-prod` or `news-chain-prod` for a deployment LIGHT. The operator needs protected access to GitLab, SSH / K3s and Cloudflare lock / mTLS status. Do not keep secrets, tokens, IP or certificates in this document or in test devices.
 
-### Entornos de ejecución
+<a id="entornos-de-ejecución"></a>
+### Implementation environments
 
-| Etiqueta | Ubicación y contenido | Qué se ejecuta allí |
+| Etiqueta | Location and content | What runs there |
 | --- | --- | --- |
-| **VM-KIND** | VM de desarrollo con el checkout `/home/adminu/blockchain/tfm`. Aquí están los cambios sin publicar y el clúster Kind local. | Git, revisión del diff, pruebas locales y `sync-remote-files.sh`. Un `kubectl` sin cambiar de contexto puede apuntar a Kind; comprobarlo antes de tocar producción. |
-| **HETZNER** | Host `trust-news-prod`. El directorio operativo es `/home/sysadmin/trust-news/scripts/k8s`; no es un checkout completo ni se actualiza al guardar archivos en VM-KIND. | Mantenimiento del host y, después de copiar los scripts, operaciones contra el K3s local de producción. |
-| **GITLAB-RUNNER** | Checkout efímero del commit de la pipeline dentro del contenedor del job. | Build, Skaffold, migraciones y cambio de modo mediante el túnel SSH a K3s. Al terminar el job ese checkout no constituye una instalación persistente en Hetzner. |
+| **VM-KIND** | Development VM with the `/home/adminu/blockchain/tfm` checkout. Here are the unpublished changes and the local kind cluster. | Git, diff review, local tests and `sync-remote-files.sh`. An unchanging `kubectl` can point to Kind; check it before playing production. |
+| **HETZNER** | Host `trust-news-prod`. The operating directory is `/home/sysadmin/trust-news/scripts/k8s`; it is not a complete checkout and is not updated when saving files in VM-KIND. | Maintenance of host and, after copying the scripts, operations against the local K3s production. |
+| **GITLAB-RUNNER** | Checkout ephemeral of the pipeline commission inside the container of the job. | Build, Skaffold, migration and mode change through the SSH tunnel to K3s. At the end of the job, that checkout is not a persistent Hetzner installation. |
 
-Los bloques siguientes indican su entorno. Antes de cualquier `kubectl` en **VM-KIND**, comprobar `kubectl config current-context`; no usar el contexto Kind para interpretar el estado de Hetzner. En **HETZNER**, `kubectl` usa el K3s del host. La CI usa su propio kubeconfig y túnel.
+The following blocks indicate their environment. Before any `kubectl` in **VM-KIND**, check `kubectl config current-context`; do not use the Kind context to interpret the Hetzner status. In**HETZNER**, `kubectl` uses the host K3s. The CI uses its own kubeconfig and tunnel.
 
-### 1. Congelar la revisión y revisar el diff
+<a id="1-congelar-la-revisión-y-revisar-el-diff"></a>
+### 1. Freeze the review and review the diff
 
-**[VM-KIND]** Desde `/home/adminu/blockchain/tfm`:
+**[VM-KIND]** from `/home/adminu/blockchain/tfm`:
 
 ```bash
 git fetch origin main postTFM
@@ -81,11 +83,12 @@ git --no-pager diff --stat origin/main postTFM
 git --no-pager diff --check origin/main postTFM -- .gitlab-ci.yml skaffold.yaml k8s
 ```
 
-`--no-pager` imprime la salida completa de `diff --stat` y vuelve al prompt; si ya se abrió el visor que muestra `:` o `:...skipping...`, salir con `q`. La última comparación observada (`20b8bb2` frente a `3a7f519`, con 3 y 54 commits exclusivos) terminó sin errores y con el árbol limpio. Después de cualquier edición de esta guía, revisar y registrar los cambios antes de publicar el SHA de despliegue; `git diff --check` solo comprueba espacios y no equivale a un árbol limpio. Si hubo cambios en `main`, integrar y probar su contenido antes de enviar a GitLab; no forzar un push ni fusionar a ciegas. Registrar el SHA final y el estado limpio. Verificar que `gitlab/postTFM` apunta al commit que se pretende desplegar; si no, publicar **ese** commit con `git push gitlab postTFM` tras revisión. No usar `git push origin postTFM` por inercia: `origin` tiene dos destinos de push configurados.
+`--no-pager` prints the full `diff --stat` output and returns to the prompt; if the viewer showing `:` or `:...skipping...` is already opened, go out with `q`. The last observed comparison (`20b8bb2` versus `3a7f519`, with 3 and 54 exclusive commitments) ended without errors and with the clean tree. After any edition of this guide, review and record the changes before publishing the SHA of deployment; `git diff --check` only checks spaces and does not amount to a clean tree. If there were changes in `main`, integrate and test its content before sending GitLab; do not force a push or merge blind. Record the final SHA and clean state. Check that `gitlab/postTFM` points to the commitment that is intended to be deployed; if not, publish **ese** commitment with `git push gitlab postTFM` after review. Do not use `git push origin postTFM` per inertia: `origin` has two set push destinations.
 
-### 2. Validar el candidato local y preparar secretos productivos
+<a id="2-validar-el-candidato-local-y-preparar-secretos-productivos"></a>
+### 2. Validate the local candidate and prepare productive secrets
 
-**[VM-KIND, contexto local Kind]** Estas comprobaciones solo renderizan o validan contenido del checkout:
+**[VM-KIND, local context Kind]** These checks only render or validate the contents of the checkout:
 
 ```bash
 kubectl kustomize k8s/apis/evidence-search/overlays/prod
@@ -94,24 +97,23 @@ kubectl kustomize k8s/ingress/overlays/prod-domain
 node tests/frontend/e2e/run-regression.js --validate
 ```
 
-Inspeccionar en la salida renderizada `EVIDENCE_EXTRACTION_MODE: SMART`, `EVIDENCE_ALLOW_PROVIDER_EXTRACT: "false"`, dos réplicas de Evidence Search, referencia a `blockchain-mode` y ruta `/gui`. Un árbol sucio no sirve como revisión de release. Los manifiestos de validadores requieren `--load-restrictor=LoadRestrictionsNone` por sus referencias fuera del overlay. Ejecutar `tests/run-local-regression.sh` y las suites de evaluación pertinentes; guardar el resultado del SHA exacto. La validación estática no sustituye un E2E.
+Inspect in the renderized output `EVIDENCE_EXTRACTION_MODE: SMART`, `EVIDENCE_ALLOW_PROVIDER_EXTRACT: "false"`, two replica of Evidence Search, reference to `blockchain-mode` and route `/gui`. A dirty tree is not used as a release review. The validator manifests require `--load-restrictor=LoadRestrictionsNone` for their references outside the overlay. Run `tests/run-local-regression.sh` and the relevant evaluation suites; save the exact SHA result. Static validation does not replace an E2E.
 
-#### Preparar secretos y accesos a APIs del candidato
+<a id="preparar-secretos-y-accesos-a-apis-del-candidato"></a>
+#### Prepare secrets and access to candidate APIs
 
-Comparar estos requisitos con los Secrets **reales** de `apis` antes de lanzar `deploy`. El overlay productivo no genera los Secrets desde Git; un ConfigMap correcto no proporciona las credenciales. Usar ficheros privados fuera del repositorio y el procedimiento idempotente de [secretos productivos](../../deploy/skaffold-server.md#3-secrets-productivos). Los nombres y claves siguientes corresponden a los manifiestos de este candidato:
+Compare these requirements with **reales** Secrets from `apis` before launching `deploy`. Overlay production does not generate the Secrets from Git; a correct ConfigMap does not provide the credentials. Use private files outside the repository and the idempotent procedure of [productive secrets](../../deploy/skaffold-server.md#3-secrets-productivos). The following names and keys correspond to the manifests of this candidate:
 
-| Consumidor | Secret en `apis` | Claves necesarias con la configuración productiva | Cambio respecto a `origin/main` |
+| Consumer | Secret in `apis` | Key requirements with production configuration | Change from `origin/main` |
 | --- | --- | --- | --- |
-| Source Router | `source-router-enc` | `OPENROUTER_API_KEY` y `EXA_API_KEY` **o** `API_KEY_PROVIDER` con una credencial Exa | Secret nuevo: el Deployment no arranca si falta. Usa OpenRouter para clasificar y Exa para descubrir fuentes en MISS/STALE. |
-| Generate Assertions | `api-keys` | `OPENROUTER_API_KEY` | El Secret ya existía, pero el overlay productivo cambia `AI_PROVIDER` de Gemini a OpenRouter (`openai/gpt-5-nano`). Comprobar que la clave de OpenRouter está presente y habilitada para ese modelo. |
-| Evidence Search | `search-secret` | `EXA_API_KEY` **o** `API_KEY_PROVIDER` con una credencial Exa | El Secret ya existía y `SEARCH_PROVIDER=exa` sigue siendo el valor productivo. La clave específica `EXA_API_KEY` tiene prioridad sobre la genérica. |
-| Source Router y Evidence Search | `mongodb-app-secret` | Credenciales de la base de aplicación ya documentadas en el runbook | Se reutiliza el Secret existente; no se crea otra cuenta MongoDB para Source Router. |
+| Source Router | `source-router-enc` | `OPENROUTER_API_KEY` and `EXA_API_KEY` **o** `API_KEY_PROVIDER` with an Exa credential | New secret: The Deployment does not start if it is missing. Use OpenRouter to classify and Exa to discover sources in MISS / STALE. |
+| Generate Assertions | `api-keys` | `OPENROUTER_API_KEY` | The Secret already existed, but the overlay production changes `AI_PROVIDER` from Gemini to OpenRouter (`openai/gpt-5-nano`). Check that the OpenRouter key is present and enabled for that model. |
+| Evidence Search | `search-secret` | `EXA_API_KEY` **o** `API_KEY_PROVIDER` with an Exa credential | The Secret already existed and `SEARCH_PROVIDER=exa` remains the value production. The specific key `EXA_API_KEY` has priority over the generic. |
+| Source Router and Evidence Search | `mongodb-app-secret` | Credentials of the application base already documented in the runbook | The existing Secret is reused; no other MongoDB account is created for Source Router. |
 
-`TAVILY_API_KEY` solo hace falta si se cambia explícitamente `SEARCH_PROVIDER` a `tavily` en el consumidor correspondiente; también admite `API_KEY_PROVIDER` si contiene una credencial Tavily. Los proveedores adicionales de LLM y sus claves no son requisitos de este perfil. `EVIDENCE_ALLOW_PROVIDER_EXTRACT=false` evita llamadas adicionales de extracción por URL, pero SMART sí puede usar el texto devuelto por la búsqueda Exa. Confirmar en las cuentas de Exa y OpenRouter permisos, modelo disponible, cuota y presupuesto suficientes para Source Router, Generate Assertions y las dos réplicas de Evidence Search; no se añade una API pública, un Ingress ni un puerto nuevo para Source Router.
+`TAVILY_API_KEY` is only necessary if `SEARCH_PROVIDER` to `tavily` is explicitly changed to the corresponding consumer; it also supports `API_KEY_PROVIDER` if it contains a Tavily credential. Additional LLM providers and their keys are not requirements of this profile. `EVIDENCE_ALLOW_PROVIDER_EXTRACT=false` avoids additional removal calls per URL, but SMART can use the text returned by the Exa search. Confirm in the accounts of Exa and OpenRouter permissions, available model, quota and budget enough for Source Router, Generate Assertions and the two replicas of Evidence Search; no public API, an Ingress or a new port for Source Router is added.
 
-Preparar en un directorio privado del operador un fichero para cada Secret que haya que crear o actualizar. Por ejemplo, `source-router.env` debe contener la clave de OpenRouter y una clave Exa según el primer renglón de la tabla; `generate-asertions.env` y `search.env` deben contener las claves de sus respectivos renglones **además de cualquier clave existente que se quiera conservar**. Antes de actualizar un Secret existente, inventariar sus claves y preparar un fichero completo para evitar perder configuración anterior. Usar valores reales, nunca `replace-me`.
-
-**[VM-KIND con túnel y kubeconfig de producción]** Estos comandos sí modifican Hetzner. Confirmar primero que el contexto resuelve el API de producción, no Kind, y que `PRIVATE_SECRETS_DIR` apunta al directorio privado:
+Prepare a file for each Secret to be created or updated in a private operator directory. For example, `source-router.env` must contain the OpenRouter key and an Exa key according to the first line of the table; `generate-asertions.env` and `search.env` must contain the keys to their respective **lines in addition to any existing keys that**is to be retained. Before updating an existing Secret, invent your keys and prepare a complete file to avoid losing previous configuration. Use real values, never `replace-me`.**[VM-KIND with tunnel and production kubeconfig]** These commands do modify Hetzner. Confirm first that the context resolves the API production, not the Kind, and that `PRIVATE_SECRETS_DIR` points to the private directory:
 
 ```bash
 kubectl create secret generic source-router-enc -n apis \
@@ -127,23 +129,24 @@ kubectl create secret generic search-secret -n apis \
   --dry-run=client -o yaml | kubectl apply -f -
 ```
 
-Establecer `PRIVATE_SECRETS_DIR` con la ruta privada del operador antes de ejecutar esos comandos; proteger los ficheros y no subirlos a Git ni a artefactos de CI. Verificar presencia de Secrets y nombres de claves sin imprimir valores:
+Set `PRIVATE_SECRETS_DIR` with the operator's private route before running those commands; protect the files and do not upload them to Git or CI artifacts. Check the presence of Secrets and unprinted key names:
 
 ```bash
 kubectl describe secret source-router-enc api-keys search-secret mongodb-app-secret -n apis
 ```
 
-Revisar también que las claves no estén vacías ni sean valores de ejemplo. El runbook común [k8s-common.md](../../deploy/k8s-common.md#9-source-router-and-evidence-search) todavía llama al Secret del router `source-router-llm-secret`; para **este** Deployment el nombre efectivo es `source-router-enc`. El script de [reconciliación Keycloak](../../../scripts/k8s/infra/reconcile-keycloak-web-prod.sh) añade el client scope `trustnews-gateway-audience` y el mapper que emite `aud=TrustNewsGateway` para `TrustNewsWeb` y `TrustNewsApi` al final del pipeline. Es configuración de OIDC, no una nueva API key ni un client secret. Antes del cambio comprobar que ambos clientes existen en el realm `TrustNews`; después, obtener tokens nuevos y verificar audiencia, cliente y rutas protegidas en el paso 6. Si la reconciliación falla, no abrir el tráfico.
+Also check that the keys are not empty or set out as an example. The [k8s-common.md](../../deploy/k8s-common.md#9-source-router-and-evidence-search) common runbook still calls the `source-router-llm-secret` router secret; for **this** Deployment the effective name is `source-router-enc`. The [reconciliation Keycloak](../../../scripts/k8s/infra/reconcile-keycloak-web-prod.sh) script adds the client scope `trustnews-gateway-audience` and the mapper that emits `aud=TrustNewsGateway` for `TrustNewsWeb` and `TrustNewsApi` at the end of the pipeline. It's OIDC configuration, not a new API key or a secret client. Before the change check that both customers exist in the `TrustNews` realm; then get new tokens and check audience, client and protected routs in the 6 step. If reconciliation fails, do not open traffic.
 
-### 3. Preparar la ventana de cambio y la recuperación
+<a id="3-preparar-la-ventana-de-cambio-y-la-recuperación"></a>
+### 3. Prepare the change window and recovery
 
-- Activar el **maintenance lock** de Cloudflare antes de detener escrituras o apagar el nodo; confirmar la regla mTLS temporal y registrar el estado deseado para la ventana. No quitar el mTLS general de v0.0.13. Confirmar acceso a Hetzner Console y un medio de recuperación independiente de SSH antes de iniciar la ventana.
-- Inspeccionar pods, PVC, capacidad, secretos de búsqueda/MongoDB, cuota del proveedor y estado de Kafka/Keycloak. Confirmar que la revisión anterior y sus imágenes siguen disponibles.
-- Inventariar las colecciones que tocará `realign-source-routing-mongodb.sh`. Crear y verificar el backup de la base de aplicación MongoDB con el procedimiento siguiente. Si falla la copia o no puede guardarse fuera del servidor, **no ejecutar el job**; un rollback de Deployments no restaurará los datos.
-- Si Blockchain estaba `ON`, no asumir que puede apagarse inmediatamente. Comprobar órdenes auditables pendientes y esperar a que terminen; el pipeline abortará si las hay. La única excepción de escalado previo es la acción controlada `--stop-chain-runtime` documentada más abajo.
-- Decidir y registrar el tratamiento de ISSUE-003/004. Si no existe aceptación o corrección, el despliegue de producción no tiene puerta de seguridad cerrada.
+- Activate **maintenance lock** of Cloudflare before stopping scriptures or shutting down the node; confirm the temporary mTLS rule and record the desired state for the window. Do not remove the general mTLS from v0.0.13. Confirm access to Hetzner Console and an independent SSH recovery medium before starting the window.
+- Inspect pods, PVC, capacity, search secrets / MongoDB, quota of the provider and status of Kafka / Keycloak. Confirm that the previous review and its images are still available.
+- Inventory the collections that `realign-source-routing-mongodb.sh` will play. Create and verify the backup of the MongoDB application base with the following procedure. If the copy fails or cannot be saved outside the server, **do not run the job**; a Deploits roll back will not restore the data.
+- If Blockchain was `ON`, don't assume it can be turned off immediately. Check up the outstanding auditable orders and wait for them to finish; the pipeline will abort if there are. The only exception of previous scaling is the `--stop-chain-runtime` controlled action documented below.
+- Decide and record ISSUE-003/004 treatment. If there is no acceptance or correction, the production deployment has no closed safety gate.
 
-**[HETZNER]** En la sesión SSH del host, las lecturas mínimas contra su K3s son:
+**[HETZNER]** At the host SSH session, the minimum readings against your K3s are:
 
 ```bash
 kubectl get nodes
@@ -155,15 +158,17 @@ kubectl get deploy evidence-search source-router news-handler gateway -n apis --
 kubectl get statefulset -n blockchain
 ```
 
-#### Copia de MongoDB antes del deploy
+<a id="copia-de-mongodb-antes-del-deploy"></a>
+#### Copy of MongoDB before deploy
 
-El backup que protege frente a la pérdida del servidor se crea desde **VM-KIND**, con un túnel/kubeconfig de producción y espacio suficiente fuera del CX33. El script lee `MONGO_APP_DATABASE` del pod `infra/mongodb`, usa las credenciales que ya tiene el contenedor, exporta esa base con `mongodump --archive` y comprime el flujo en VM-KIND. No vuelca `admin`, `config` ni `local`; los Secrets y usuarios de la instalación deben conservarse por separado. La salida contiene datos potencialmente sensibles: guardar con permisos restringidos y cifrarla si se transporta o almacena en otro servicio. Mantener el maintenance lock y detener/esperar a los productores que escriben en MongoDB para obtener un corte lógico coherente; si se pausa un componente, registrar sus réplicas originales. El script no detiene escrituras por sí mismo.
+The backup that protects against server loss is created from **VM-KIND**, with a production tunnel / kubeconfig and sufficient space outside of CX33. The script reads `MONGO_APP_DATABASE` of the pod `infra/mongodb`, uses the credentials already in the container, exports that base with `mongodump --archive` and compresses the flow into VM-KIND. Do not fly `admin`, `config` or `local`; the Secrets and users of the installation must be kept separately. The output contains potentially sensitive data: save with restricted permits and encode it if it is transported or stored in another service. Maintaining the maintenance lock and stopping / waiting for producers who write in MongoDB to obtain a consistent logical cut; if a component is paused, record their original replica. The script does not stop scriptures by itself.
 
-#### Sincronizar los scripts con Hetzner
+<a id="sincronizar-los-scripts-con-hetzner"></a>
+#### Synchronize the scripts with Hetzner
 
-**[VM-KIND]** Sincronizar primero las herramientas versionadas con el directorio operativo de Hetzner. El motor instala archivos regulares mediante un staging remoto, los publica con los permisos de cada grupo y compara su SHA-256 con el checkout. El inventario exacto, los ficheros de soporte y el perfil independiente de CI `sync-scripts`/`scripts-hetzner` están en [secrets-hetzner.md](../../deploy/secrets-hetzner.md#0-instalar-las-herramientas-del-repositorio-en-hetzner). La sincronización no borra archivos privados ni antiguas copias; revisar cualquier script heredado antes de volver a usarlo.
+**[VM-KIND]** First synchronize the tools versioned with the Hetzner operating directory. The engine installs regular files by means of a remote staging, publishes them with the permissions of each group and compares its SHA-256 with the checkout. The exact inventory, support files and independent profile of CI `sync-scripts` / `scripts-hetzner` are in [secrets-hetzner.md](../../deploy/secrets-hetzner.md#0-instalar-las-herramientas-del-repositorio-en-hetzner). The synchronization does not delete private files or old copies; review any inherited script before using it again.
 
-`HETZNER_HOST`, `HETZNER_USER` y `HETZNER_KEY` deben estar definidos en VM-KIND; `HETZNER_KEY` es la ruta a la clave privada. La confianza SSH guardada en otro equipo no se comparte con esta VM: antes de sincronizar, comprobar que `~/.ssh/known_hosts` de VM-KIND contiene la clave del puerto 2222 previamente verificada. El motor usa `StrictHostKeyChecking=yes` y aborta si no existe o cambia.
+`HETZNER_HOST`, `HETZNER_USER` and `HETZNER_KEY` must be defined in VM-KIND; `HETZNER_KEY` is the route to the private key. The SSH confidence saved on another team is not shared with this VM: before synchronizing, check that VM-KIND `~/.ssh/known_hosts` contains the previously verified 2222 port key. The engine uses `StrictHostKeyChecking=yes` and aborts if it does not exist or change.
 
 ```bash
 cd /home/adminu/blockchain/tfm
@@ -184,9 +189,9 @@ ssh -i "$HETZNER_KEY" -p 2222 "$HETZNER_USER@$HETZNER_HOST" \
    test -x /home/sysadmin/trust-news/scripts/k8s/set-blockchain-mode.sh'
 ```
 
-El job `deploy` de `apis-frontend-prod` repite esta sincronización desde su checkout efímero antes de modificar MongoDB o Kubernetes usando `OPERATIONS_ROOT=/home/sysadmin/trust-news`. El perfil independiente permite instalar los scripts antes de preparar los Secrets, sin esperar al deploy. Instalar `backup-mongodb.sh` en el CX33 no convierte en externa una copia creada allí: el backup de este procedimiento se ejecuta desde VM-KIND y se conserva fuera del servidor.
+`apis-frontend-prod`'s `deploy` Job repeats this synchronization from its ephemeral checkout before modifying MongoDB or Kubernetes using `OPERATIONS_ROOT=/home/sysadmin/trust-news`. The independent profile allows you to install the scripts before preparing the Secrets, without waiting for the deploy. Install `backup-mongodb.sh` on the CX33 does not make an external copy created there: the backup of this procedure is run from VM-KIND and is kept outside the server.
 
-**[VM-KIND con contexto de producción]** Crear y validar el backup fuera de Hetzner:
+**[VM-KIND with production context]** Create and validate the backup outside Hetzner:
 
 ```bash
 mkdir -p -m 700 "$HOME/mongodb-release-backups"
@@ -195,44 +200,42 @@ scripts/k8s/backup-mongodb.sh --namespace infra --output "$backup_file"
 scripts/k8s/restore-mongodb.sh --namespace infra --input "$backup_file"
 ```
 
-El último comando **solo valida** gzip, SHA-256, nombre de base y destino; no cambia datos. Conservar juntos `*.archive.gz`, `*.manifest` y `*.sha256`, registrar ruta, hash, hora UTC, SHA de Git y almacenamiento externo. Comprobar que el backup terminó antes de apagar el servidor. Una prueba de restauración aislada es la verificación más fuerte; el chequeo de integridad no demuestra que toda la aplicación pueda arrancar. Verificar la clase de almacenamiento del PVC MongoDB: los snapshots del servidor no incluyen Cloud Volumes adjuntos.
+The latest **only command validates** gzip, SHA-256, base name and destination; does not change data. Store `*.archive.gz`, `*.manifest` and `*.sha256` together, record route, hash, UTC time, SHA Git and external storage. Check that the backup was finished before turning off the server. An isolated restoration test is the strongest verification; the integrity check does not show that the entire application can start. Check the storage class of the PVC MongoDB: server snapshots do not include Cloud Volume Attachments.
 
-Keycloak usa otra base PostgreSQL. El inventario de sincronización también
-instala `backup-postgresql.sh` y `restore-postgresql.sh`, que conservan el
-mismo trío de artefactos y tienen comprobación sin mutación. Ejecutarlos desde
-un operador con contexto K3s y almacenamiento protegido fuera del servidor,
-siguiendo [secrets-hetzner.md §6](../../deploy/secrets-hetzner.md#6-respaldo-de-keycloakpostgresql).
-El respaldo MongoDB no cubre Keycloak.
+Keycloak uses another PostgreSQL base. The synchronization inventory also
+install `backup-postgresql.sh` and `restore-postgresql.sh`, which keep the
+same three-way artifacts and have no mutation check. Run them from
+an operator with K3s context and protected storage outside the server,
+following [secrets-hetzner.md §6](../../deploy/secrets-hetzner.md#6-respaldo-de-keycloakpostgresql).
+The MongoDB backup does not cover Keycloak.
 
-Para restaurar desde **VM-KIND con contexto de producción**, mantener el lock, detener las escrituras y escoger un MongoDB de destino con la misma `MONGO_APP_DATABASE`. Probar primero en un entorno aislado y revisar el nombre de base/objetivo mostrado por el comando sin `--apply`. La operación real **borra la base de aplicación completa**, restaura las colecciones e índices del archivo y recrea el usuario de aplicación con los Secrets del pod de destino. Pierde todas las escrituras posteriores al backup; no fusiona datos. No ejecutarla sobre una aplicación de versión incompatible ni sin decisión explícita de recuperación:
+To restore from **VM-KIND with production context**, keep the lock, stop the scriptures and choose a destination MongoDB with the same `MONGO_APP_DATABASE`. Test first in an isolated environment and review the base / target name shown by the command without `--apply`. The actual**erase operation removes the complete application base**, restores the file collections and indexes and recesses the application user with the destination pod secrets. Lose all post-backup scriptures; do not fuse data. Do not run it on an application of incompatible version or without an explicit recovery decision:
 
 ```bash
 scripts/k8s/restore-mongodb.sh --namespace infra --input "$backup_file"
 scripts/k8s/restore-mongodb.sh --namespace infra --input "$backup_file" --apply --replace-database
 ```
 
-No usar `init-mongodb-server.sh` como paso de restore: incluye la realineación de colecciones y podría volver a modificarlas. Si el restore se interrumpe después del borrado, mantener la aplicación bloqueada y repetir con un archivo verificado o recuperar el destino aislado.
+Do not use `init-mongodb-server.sh` as a restore step: it includes the realignment of collections and could remodify them. If the restore is interrupted after the deletion, keep the application blocked and repeat with a verified file or recover the isolated destination.
 
-#### Apagar, tomar snapshot y arrancar el CX33
+<a id="apagar-tomar-snapshot-y-arrancar-el-cx33"></a>
+#### Turn off, take snapshot and start the CX33
 
-Después del backup MongoDB, mantener el lock activo y confirmar que no hay órdenes en curso ni escrituras pendientes. Conservar el acceso a Hetzner Console; el SSH se interrumpirá al apagar. **[VM-KIND]** abrir la conexión y **[HETZNER]** solicitar el apagado limpio:
+After the MongoDB backup, keep the lock active and confirm that there are no ongoing orders or pending scriptures. Keep access to Hetzner Console; SSH will be interrupted when it is turned off. **[VM-KIND]**open the connection and**[HETZNER]** request the clean off:
 
 ```bash
 ssh -i "$HETZNER_KEY" -p 2222 "$HETZNER_USER@$HETZNER_HOST"
 sudo systemctl poweroff
 ```
 
-Las dos líneas representan pasos consecutivos: la segunda se ejecuta **dentro** de la sesión del CX33. Esperar en Hetzner Console a que el servidor figure como **Off**; no tomar el snapshot mientras se está apagando. En el proyecto correcto, abrir **Snapshots → Take Snapshot**, seleccionar el CX33 y describirlo con fecha UTC, SHA de Git y propósito `pre-v0.0.13`. Esperar a que la creación termine y la imagen esté disponible. Registrar su identificador fuera del repositorio y activar la protección contra borrado si se usa en este proyecto. Solo entonces volver a encender el **mismo servidor** desde Console y esperar a que SSH y K3s estén disponibles. Hetzner [recomienda apagar el servidor para garantizar la consistencia de la imagen](https://docs.hetzner.com/cloud/servers/backups-snapshots/faq/); el snapshot cubre el disco del servidor, **no** los Cloud Volumes adjuntos. El backup lógico de MongoDB sigue siendo necesario para recuperar esa base sin reconstruir el disco completo.
+The two lines represent consecutive steps: the second is executed **inside**of the meeting of the CX33. Wait in Hetzner Console the server to appear as**Off**; do not take the snapshot while it is shutdown. In the right project, open**Snapshot → Take Snapshot**, select the CX33 and describe it with a UTC date, SHA of Git and purpose `pre-v0.0.13`. Wait for the creation to end and the image to be available. Register your identifier outside the repository and activate the protection against erasing if used in this project. Only then will you re-turn on the**same server**from Console and wait for SSH and K3s are available. Hetzner [recommends turning off the server to ensure the consistency of the image](https://docs.hetzner.com/cloud/servers/backups-snapshots/faq/); the snapshot covers the server disk,**No.** The Cloud Volume Attachments. The logical backup of MongoDB It is still necessary to recover that base without rebuilding the entire disk.
 
-Comprobar la identidad SSH contra la huella previamente confiada; una clave de host inesperada exige investigar antes de continuar. No aceptar automáticamente una huella nueva. Abrir **una nueva sesión SSH con clave** y ejecutar `kubectl get nodes`, `kubectl get pods -A` y `kubectl get pvc -A`; el nodo debe estar `Ready` y los volúmenes y servicios críticos recuperados. Mantener el lock durante la actualización del host.
+Check the SSH identity against the previously trusted footprint; an unexpected host key requires research before continuing. Do not automatically accept a new print. Open **a new SSH session with came** and run `kubectl get nodes`, `kubectl get pods -A` and `kubectl get pvc -A`; the node must be `Ready` and the critical volumes and services recovered. Keep the lock during host update.
 
-#### Actualizar paquetes del sistema y comprobar el endurecimiento
+<a id="actualizar-paquetes-del-sistema-y-comprobar-el-endurecimiento"></a>
+#### Update system packages and check hardening
 
-**Observación tras el reinicio comunicado por el operador (1 de noviembre de 2026, 15:18 UTC):** el mensaje de bienvenida identifica Ubuntu 24.04.4 LTS, kernel `6.8.0-147-generic`, uso de `/` del 38,6 %, memoria del 83 % y swap del 5 %. Indica **57 actualizaciones disponibles**, una actualización de seguridad adicional asociada a ESM Apps desactivado y ofrece Ubuntu 26.04.1 LTS. El operador comunica que tomó un snapshot; conservar fuera de Git su identificador y comprobar en Hetzner Console que está terminado y disponible, así como si se tomó con el servidor apagado. El login confirma acceso a una sesión, pero no demuestra por sí solo que K3s, los PVC, el acceso SSH por clave y el firewall estén recuperados. Esta observación no acredita que se haya ejecutado `apt-get upgrade`, que se haya resuelto la actualización ESM ni que exista un backup lógico de MongoDB.
-
-**Preflight de paquetes recibido después del reinicio:** `apt-get update` terminó sin errores; la simulación `apt-get -s upgrade` propone exactamente **57 actualizaciones, ninguna instalación o eliminación y ningún paquete retenido**. `/` tiene 44 GiB disponibles de 75 GiB; `free -h` muestra 3,5 GiB de memoria disponible y swap de 8 GiB sin uso. El plan incluye `netplan`, `cloud-init`, `iproute2` y `qemu-guest-agent` (acceso/red), `containerd` y `runc` (contenedores), y `gitlab-runner`/`gitlab-runner-helper-images` de **18.10.1 a 19.5.2** desde el repositorio externo de GitLab (CI). Es una simulación: las líneas `Inst` y `Conf` no demuestran que se hayan instalado. La salida de `pro security-status --esm-apps` enumera nueve paquetes cubiertos, pero no identifica una actualización ESM pendiente; volver a consultarla tras actualizar `ubuntu-pro-client` y refrescar índices. El aviso anterior del MOTD puede estar desactualizado.
-
-**[HETZNER]** En la sesión SSH, confirmar distribución, kernel, espacio y memoria reales antes de actualizar paquetes. Con el 83 % de memoria observado, revisar `free -h` y la capacidad durante la operación. Usar `apt` para Ubuntu 24.04.4; revisar la simulación y los paquetes retenidos antes de aplicarla, y atender los cambios de configuración, especialmente SSH y red. **No ejecutar `do-release-upgrade` a 26.04.1 ni actualizar K3s en esta ventana**: requieren otro plan y validación.
+**Observation after reboot reported by the operator (1 of November 2026, 15:18 UTC):**the welcome message identifies Ubuntu 24.04.4 LTS, Kernel `6.8.0-147-generic`, use of `/` of the 38,6 %, memory of 83 % and 5 %.**57 available updates**, an additional security update associated with ESM Apps disabled and offers Ubuntu 26.04.1 LTS. The operator reports that he took a snapshot; keep his identifier out of Git and check on Hetzner Console that it is finished and available, as well as if taken with the server off. The login confirms access to a session, but does not in itself demonstrate that K3s, the PVCthe SSH access per key and the firewall are recovered. This observation does not prove that it has been implemented `apt-get upgrade`the ESM update has been resolved and there is no logical backup of the ESM MongoDB.**Preflight of packages received after reboot:**`apt-get update` ended without errors; `apt-get -s upgrade` simulation proposes exactly**57 updates, no installation or removal and no retained**package. `/` has 44 GiB available from 75 GiB; `free -h` shows 3,5 GiB memory available and unused 8 GiB swap. The plan includes `netplan`, `cloud-init`, `iproute2` and `qemu-guest-agent` (access / network), `containerd` and `runc` (containers), and `gitlab-runner` / `gitlab-runner-helper-images` from**18.10.1 to 19.5.2**from the GitLab (CI) external repository. It is a simulation: the `Inst` and `Conf` lines do not show that they have been installed. The `pro security-status --esm-apps` output lists nine covered packages, but does not identify an pending ESM update; reconsult it after updating `ubuntu-pro-client` and refresh indices. The previous notice of the MOTD may be outdated.**[HETZNER]**In the SSH session, confirm distribution, kernel, real space and memory before updating packages. With the 83% memory observed, review `free -h` and capacity during operation. Use `apt` for Ubuntu 24.04.4; review the simulation and the retained packages before applying it, and attend to configuration changes, especially SSH and network.**Do not run `do-release-upgrade` to 26.04.1 or update K3s in this window**: require another plan and validation.
 
 ```bash
 cat /etc/os-release
@@ -246,7 +249,7 @@ apt list --upgradable
 pro security-status --esm-apps
 ```
 
-El salto mayor de GitLab Runner queda fuera de esta ventana. Retener temporalmente sus dos paquetes y comprobar el resultado antes de actualizar el resto. Mantener abierta la sesión SSH actual y atender cualquier pregunta sobre archivos de configuración de red o SSH; no sustituir automáticamente la configuración local:
+The major jump of GitLab Runner is out of this window. temporarily retain your two packages and check the result before updating the rest. Keep the current SSH session open and answer any questions about network configuration files or SSH; do not automatically replace the local configuration:
 
 ```bash
 sudo apt-mark hold gitlab-runner gitlab-runner-helper-images
@@ -271,15 +274,9 @@ else
 fi
 ```
 
-Los 57 paquetes están confirmados por la simulación, pero la salida previa no acredita su instalación. Tras el cambio, es normal que `apt list --upgradable` siga mostrando `gitlab-runner` y `gitlab-runner-helper-images`; `apt-mark showhold` debe confirmar que ambos continúan retenidos. Actualizar esos paquetes a 19.5.2 requiere una ventana separada con revisión de compatibilidad, prueba de un job y retirada explícita del hold; no ejecutar `apt-mark unhold` durante este procedimiento. Verificar en GitLab que el runner sigue disponible antes de iniciar el job `build`. Si `/run/reboot-required` existe, seguir el paso de reinicio siguiente y repetir las comprobaciones. `apt-get upgrade` sin ESM Apps no instala un parche exclusivo de ese servicio; la activación de Ubuntu Pro o una alternativa requiere una decisión separada **si la nueva consulta confirma que sigue pendiente**. [Ubuntu explica el aviso de ESM del MOTD](https://documentation.ubuntu.com/pro-client/en/latest/explanations/motd_messages/) y [cómo interpretar `pro security-status`](https://ubuntu.com/pro-client/docs/en/docs/explanations/how_to_interpret_the_security_status_command/).
+The 57 packages are confirmed by the simulation, but the previous output does not prove their installation. After the change, it is normal for `apt list --upgradable` to continue to show `gitlab-runner` and `gitlab-runner-helper-images`; `apt-mark showhold` must confirm that both are still being held. Updating these packages to 19.5.2 requires a separate window with compatibility review, job test and explicit hold removal; do not run `apt-mark unhold` during this procedure. Check in GitLab that the runner is still available before starting the `build` Job. If `/run/reboot-required` exists, follow the next restart step and repeat the checks. `apt-get upgrade` without ESM Apps does not install an exclusive patch of that service; activation of Ubuntu Pro or an alternative requires a separate decision **if the new query confirms that it is still pendente**. [Ubuntu explains the MOTD's ESM notice](https://documentation.ubuntu.com/pro-client/en/latest/explanations/motd_messages/) and [how to interpret `pro security-status`](https://ubuntu.com/pro-client/docs/en/docs/explanations/how_to_interpret_the_security_status_command/).**Result observed on 1 November 2026:** 55 updates were installed without new or deleted packages; `gitlab-runner` and `gitlab-runner-helper-images` were held in 18.10.1. `pro security-status --esm-apps` did not show a specific pending ESM update. `sshd -t` finished correctly and the effective configuration returned 2222 port, enabled key authentication, password and keyboard interaction disabled and disenabled root access. K3s and GitLab Runner were `active`, the `Ready` node, all the ready pods and the nine PVC `Bound`. The visible rebeginnings of the pods correspond to the start of the host about 15 minutes before the reading, not to the deployment of v0.0.13.
 
-**Resultado observado el 1 de noviembre de 2026:** se instalaron 55 actualizaciones sin paquetes nuevos ni eliminados; `gitlab-runner` y `gitlab-runner-helper-images` permanecieron retenidos en 18.10.1. `pro security-status --esm-apps` no mostró una actualización ESM pendiente concreta. `sshd -t` terminó correctamente y la configuración efectiva devolvió puerto 2222, autenticación por clave habilitada, contraseña e interacción por teclado deshabilitadas y acceso root deshabilitado. K3s y GitLab Runner estaban `active`, el nodo `Ready`, todos los pods preparados y los nueve PVC `Bound`. Los reinicios visibles de los pods corresponden al arranque del host unos 15 minutos antes de la lectura, no al despliegue de v0.0.13.
-
-La actualización de AppArmor mostró el aviso `/var/lib/dpkg/info/apparmor.postinst: 148: [: Illegal number: yes`, aunque el paquete terminó de configurarse y recargó los perfiles. `/run/reboot-required.pkgs` devolvió `apparmor`, por lo que esta actualización **requiere reiniciar antes del pipeline**. Tras el reinicio, comprobar además `systemctl is-active apparmor` y `sudo aa-status`; no continuar si AppArmor está inactivo, hay perfiles con error o `journalctl -b -p err` muestra un fallo relacionado.
-
-**Resultado observado después del reinicio:** AppArmor, K3s y GitLab Runner están activos; AppArmor carga sus perfiles y mantiene los procesos de los contenedores en modo enforce. El nodo está `Ready`, los nueve PVC siguen `Bound`, los dos paquetes del Runner continúan retenidos y la conexión SSH nueva por clave en el puerto 2222 funciona. Sin embargo, el arranque **no supera la puerta de estabilidad ordinaria**: el kernel registró múltiples OOM de procesos `geth` cercanos a 2 GiB, `news-chain` está en `CrashLoopBackOff` y los tres validadores aparecen `Unknown`. Los StatefulSets de Geth continúan deseando una réplica cada uno. Esta degradación pertenece a la versión anterior; la capacidad de desactivar Blockchain forma parte de la versión candidata y todavía no está instalada.
-
-**[HETZNER]** Recoger el diagnóstico sin reiniciar ni escalar componentes manualmente:
+The AppArmor update showed the `/var/lib/dpkg/info/apparmor.postinst: 148: [: Illegal number: yes` notice, although the package was finished and recharged the profiles. `/run/reboot-required.pkgs` returned `apparmor`, so this **update requires reboot before the pipeline**. After reboot, check further `systemctl is-active apparmor` and `sudo aa-status`; do not continue if AppArmor is inactive, there are profiles with error or `journalctl -b -p err` shows a related failure.**Result observed after reinitiation:**AppArmor, K3s and GitLab Runner are active; AppArmor loads its profiles and keeps container processes in enforce mode. `Ready`The nine of them. PVC follow `Bound`, the Runner's two packages continue to be held and the new SSH connection per key in the port 2222 works. However, the start**does not exceed the ordinary stability gate**: the kernel recorded multiple process OOM `geth` near 2 GiB, `news-chain` is in `CrashLoopBackOff` and the three validators appear `Unknown`. The Geth StatefulSet continue to want a replica each. This degradation belongs to the previous version; the ability to disable Blockchain is part of the candidate version and is not yet installed.**[HETZNER]** Collect the diagnosis without reboot or scaling components manually:
 
 ```bash
 kubectl describe node trust-news-prod
@@ -294,31 +291,32 @@ kubectl get statefulset -n blockchain
 kubectl get pod -n blockchain -o custom-columns='NAME:.metadata.name,READY:.status.containerStatuses[0].ready,RESTARTS:.status.containerStatuses[0].restartCount,LAST_REASON:.status.containerStatuses[0].lastState.terminated.reason,LAST_EXIT:.status.containerStatuses[0].lastState.terminated.exitCode'
 ```
 
-Los OOM observados son de cgroup y afectan a Geth; no equivalen por sí solos a un OOM global del nodo. Determinar con `describe`, métricas y eventos qué contenedor alcanzó su límite y por qué los validadores quedaron `Unknown`, y conservar la salida como evidencia previa. Como el destino de esta revisión es LIGHT con Blockchain `OFF`, no ampliar memoria ni ocultar el fallo con reinicios repetidos.
+The observed OOM are cgroup and affect Geth; they do not in themselves amount to a global OOM of the node. Determine with `describe`, metrics and events which container reached its limit and why the validators were left `Unknown`, and keep the output as previous evidence. As the destination of this review is LIGHT with Blockchain `OFF`, do not extend memory or hide the failure with repeated rebeginnings.
 
-**No ejecutar todavía el modo completo `BLOCKCHAIN_ENABLED=OFF scripts/k8s/set-blockchain-mode.sh`.** Ese modo y el soporte de `blockchain-mode` pertenecen a la versión nueva. Los pods antiguos no interpretan el nuevo ConfigMap y no proporcionan por sí mismos el gate de nuevas órdenes. Durante toda la transición, el maintenance lock de Cloudflare debe permanecer activo y verificado; es el que impide que entren órdenes externas en la versión antigua.
+**Do not yet run the full mode `BLOCKCHAIN_ENABLED=OFF scripts/k8s/set-blockchain-mode.sh`.** That mode and support `blockchain-mode` belong to the new version. The old pods do not interpret the new ConfigMap and do not provide for themselves the gate of new orders. During the entire transition, Cloudflare's maintenance lock must remain active and verified; it is the one that prevents external orders from entering the old version.
 
-La consulta de pendientes es de solo lectura y usa el MongoDB de `infra`
-con la base y colección declaradas en `news-handler-config`; no requiere que
-`news-handler` esté disponible. El archivo local no puede ejecutarse por su
-ruta en Hetzner; usar la copia sincronizada en el directorio operativo.
+The pendant query is read-only and uses MongoDB of `infra`
+with the base and collection declared in `news-handler-config`; does not require that
+`news-handler` is available. The local file cannot be run by its
+route in Hetzner; use the synchronized copy in the operating directory.
 
-**[HETZNER]** Ejecutar y conservar el número obtenido:
+**[HETZNER]** Run and store the number obtained:
 
 ```bash
 cd /home/sysadmin/trust-news
 scripts/k8s/set-blockchain-mode.sh --check-pending
 ```
 
-Si devuelve un número mayor que cero o no puede consultarlo, detener la transición y resolver las órdenes pendientes con la versión Blockchain anterior. Si devuelve cero y el diagnóstico confirma que almacenamiento, MongoDB, Kafka, K3s y el runner están disponibles, esta degradación no bloquea el pipeline: el despliegue controlado es el mecanismo que instala la funcionalidad nueva y retira la carga de Geth.
+If you return a number greater than zero or cannot consult it, stop the transition and solve the pending orders with the previous Blockchain version. If you return zero and the diagnosis confirms that storage, MongoDB, Kafka, K3s and the runner are available, this degradation does not block the pipeline: the controlled deployment is the mechanism that installs the new functionality and removes the Geth load.
 
-**Decisión observada en esta ventana:** la consulta encontró dos órdenes y el operador autorizó cancelarlas. Se actualizó la copia de `set-blockchain-mode.sh` en Hetzner antes de ejecutar la acción conjunta.
+**Decision observed in this window:** the query found two orders and the operator authorized to cancel them. The `set-blockchain-mode.sh` copy in Hetzner was updated before the joint action was executed.
 
-#### Detener el runtime Blockchain saturado
+<a id="detener-el-runtime-blockchain-saturado"></a>
+#### Stop the saturated runtime Blockchain
 
-Si Geth continúa saturando CPU o provocando OOM antes del pipeline, se admite una parada anticipada y reversible del runtime. Esta acción vuelve a comprobar las órdenes pendientes y escala únicamente `deployment/news-chain` y los StatefulSets `geth-bootnode`, `geth-miner` y `geth-rpc-endpoint` a cero. Conserva sus PVC, Kafka, MongoDB, Gateway, News Handler y los servicios LIGHT.
+If Geth continues to saturate CPU or cause OOM before the pipeline, an early and reversible stop of the runtime is allowed. This action rechecks the pending orders and scale only `deployment/news-chain` and the StatefulSet `geth-bootnode`, `geth-miner` and `geth-rpc-endpoint` to zero. Keep your PVC, Kafka, MongoDB, Gateway, News Handler and LIGHT services.
 
-Prerequisito: haber completado la sincronización **VM-KIND → HETZNER** anterior y verificar que el maintenance lock sigue activo. Si el gate devuelve cero, **[HETZNER]**:
+Presumably: have completed the **VM-KIND → HETZNER**synchronization above and verify that the maintenance lock is still active. If the gate returns zero,**[HETZNER]**:
 
 ```bash
 cd /home/sysadmin/trust-news
@@ -330,9 +328,9 @@ kubectl get pods -n blockchain
 kubectl top node
 ```
 
-La acción falla sin confirmación explícita del maintenance lock, si no puede consultar MongoDB o si encuentra órdenes Blockchain pendientes. La salida esperada tras completarla es cero réplicas deseadas para `news-chain` y los tres StatefulSets, desaparición de los pods Geth y descenso de CPU/memoria. No borra datos ni PVC. Skaffold y el motor OFF de la versión nueva volverán a declarar el estado durante el pipeline.
+The action fails without explicit confirmation of the maintenance lock, if you cannot consult MongoDB or if you find outstanding Blockchain orders. The expected outcome after completion is zero replicas desired for `news-chain` and the three StatefulSet, disappearance of the Geth pods and CPU / memory descent. Do not delete data or PVC. Skaffold and the new version's new version's engine OFF will re-declare the state during the pipeline.
 
-Para la decisión actual de cancelar las dos órdenes, **[HETZNER]** ejecutar la acción conjunta después de volver a sincronizar el script:
+For the current decision to cancel the two orders, **[HETZNER]** run the joint action after resynchronizing the script:
 
 ```bash
 cd /home/sysadmin/trust-news
@@ -347,13 +345,14 @@ kubectl get pods -n blockchain
 kubectl top node
 ```
 
-La acción no borra órdenes. Cambia únicamente las órdenes Blockchain en curso a `FAILED`, pone `validators_pending=0` y guarda `cancellation.code=BLOCKCHAIN_DISABLED_BY_OPERATOR`, motivo, estado anterior y fecha UTC. Después vuelve a comprobar el gate, escala el runtime a cero y repite la comprobación. La salida final del gate debe ser cero.
+Action does not erase orders. Change only the current Blockchain orders to `FAILED`, put `validators_pending=0` and save `cancellation.code=BLOCKCHAIN_DISABLED_BY_OPERATOR`, motif, previous status and UTC date. Then check the gate again, scale the runtime to zero and repeat the check. The final end of the gate must be zero.
 
-**Resultado observado:** la acción canceló dos órdenes, una desde `VALIDATION_PENDING` y otra desde `BLOCKCHAIN_PENDING`; escaló `deployment/news-chain` y los StatefulSets `geth-bootnode`, `geth-miner` y `geth-rpc-endpoint`; y terminó después de comprobar de nuevo que no había pendientes. La lectura posterior de todos los namespaces ya no mostró pods `news-chain` ni pods en `blockchain`. Todos los pods restantes aparecieron `Running/Ready`, incluidos los tres validadores. No registrar en Git los identificadores de las órdenes.
+**Result observed:** the action cancelled two orders, one from `VALIDATION_PENDING` and one from `BLOCKCHAIN_PENDING`; climbed `deployment/news-chain` and the StatefulSets `geth-bootnode`, `geth-miner` and `geth-rpc-endpoint`; and ended after again checking that there was no pending. The later reading of all the namespaces no longer showed `news-chain` and `blockchain` pods. All the remaining pods appeared `Running/Ready`, including the three validators. Do not register the order identifiers in Git.
 
-#### Verificar la parada y preparar el commit
+<a id="verificar-la-parada-y-preparar-el-commit"></a>
+#### Check the stop and prepare the commit
 
-**[HETZNER]** Confirmar el estado deseado y que bajó la presión del nodo:
+**[HETZNER]** Confirm the desired state and that reduced the pressure from the node:
 
 ```bash
 cd /home/sysadmin/trust-news
@@ -365,15 +364,16 @@ kubectl top node
 kubectl get events -A --sort-by='.lastTimestamp' | tail -40
 ```
 
-En la copia ejecutada durante esta ventana, un gate correcto con cero pendientes no imprime el número y termina sin error después del aviso de selección del contenedor. La versión local queda corregida para mostrar `Pending blockchain orders: 0` en futuras sincronizaciones. `news-chain` y los tres StatefulSets deben mostrar `DESIRED=0`; no debe quedar ningún pod Blockchain; y no deben aparecer nuevos OOM después de la parada.
+In the copy run during this window, a correct gate with zero pending work does not print the number and ends without error after the container selection notice. The local version is corrected to display `Pending blockchain orders: 0` in future synchronizations. `news-chain` and the three StatefulSet should show `DESIRED=0`; no Blockchain pod should remain; and no new OOM should appear after the stop.
 
-**Resultado observado:** el gate terminó sin error, `news-chain` y los tres StatefulSets mostraron `DESIRED=0`, y no quedó ningún recurso Pod en el namespace `blockchain`. El nodo bajó a 191 millicores/4 % de CPU y 3624 MiB/46 % de memoria. Los eventos `BackOff` de Geth y `news-chain` son anteriores al escalado; los eventos posteriores registran `ScalingReplicaSet`, `Killing` y `SuccessfulDelete` alrededor de dos minutos antes de la lectura. Los fallos de probes de Loki y Keycloak pertenecen al arranque anterior y ambos pods aparecen actualmente `Running/Ready`.
+**Result observed:** the gate ended without error, `news-chain` and the three StatefulSet showed `DESIRED=0`, and there was no left any Pod resource in the namespace `blockchain`. The node dropped to 191 millicores / 4% CPU and 3624 MiB / 46% memory. The `BackOff` events of Geth and `news-chain` are pre-scaling; the subsequent events record `ScalingReplicaSet`, `Killing` and `SuccessfulDelete` about two minutes before reading. The Loki and Keycloak test failures belong to the previous start and both pods currently appear `Running/Ready`.
 
-La única advertencia posterior es `DNSConfigForming` en CoreDNS: el host entregó más nameservers de los admitidos y Kubernetes omitió algunos. No demuestra por sí sola un fallo DNS, pero debe comprobarse antes del pipeline.
+The only subsequent warning is `DNSConfigForming` in CoreDNS: the host delivered more nameservers than the admitted ones and Kubernetes omitted some. It does not show a DNS failure on its own, but it must be checked before the pipeline.
 
-#### Validar DNS y ausencia de nuevos OOM
+<a id="validar-dns-y-ausencia-de-nuevos-oom"></a>
+#### Validar DNS and absence of new OOM
 
-**[HETZNER]** Ejecutar una consulta DNS desde un pod temporal y revisar el kernel desde la parada:
+**[HETZNER]** Run a DNS query from a temporary pod and check the kernel from the stop:
 
 ```bash
 kubectl delete pod dns-check -n default --ignore-not-found
@@ -385,13 +385,12 @@ kubectl delete pod dns-check -n default
 sudo journalctl -k --since '10 minutes ago' --no-pager | grep -Ei 'oom|out of memory|killed process' || echo no_new_kernel_oom
 ```
 
-Las tres consultas deben devolver direcciones del clúster, el pod debe terminar en `Succeeded` y el journal no debe contener un OOM posterior a la parada. Si falla la resolución, conservar el maintenance lock y revisar `/etc/resolv.conf` y la configuración `resolv-conf` de K3s antes del pipeline. Si pasa, volver a **VM-KIND**, revisar todos los cambios pendientes —incluido el nuevo `scripts/ci/sync-remote-files.sh`—, ejecutar las validaciones locales y crear/publicar el commit candidato. La CI solo puede usar contenido incluido en ese commit.
+The three queries must return the cluster addresses, the pod should end in `Succeeded` and the journal should not contain a post-stop OOM. If resolution fails, keep the maintenance lock and review `/etc/resolv.conf` and `resolv-conf` K3s settings before the pipeline. If you go on, go back to **VM-KIND**, review all outstanding changes - including the new `scripts/ci/sync-remote-files.sh` -, run local validations and create / publish the candidate commit. The CI can only use content included in that commit.**Result observed:** the temporary pod ended in `Succeeded` and the consultations to `kubernetes.default.svc.cluster.local`, `kafka.infra.svc.cluster.local` and `mongodb.infra.svc.cluster.local` returned internal directions of the cluster by CoreDNS (`10.43.0.10`). The pod was removed at the end and the journal returned `no_new_kernel_oom`. The previous `DNSConfigForming` warning is not preventing resolution within the cluster and no new OOM has occurred since the Geth stop.
 
-**Resultado observado:** el pod temporal terminó en `Succeeded` y las consultas a `kubernetes.default.svc.cluster.local`, `kafka.infra.svc.cluster.local` y `mongodb.infra.svc.cluster.local` devolvieron direcciones internas del clúster mediante CoreDNS (`10.43.0.10`). El pod se eliminó al terminar y el journal devolvió `no_new_kernel_oom`. La advertencia anterior `DNSConfigForming` no está impidiendo la resolución dentro del clúster y no se han producido nuevos OOM desde la parada de Geth.
+<a id="revisar-y-publicar-el-commit-candidato-desde-vm-kind"></a>
+#### Review and publish the candidate commission from VM-KIND
 
-#### Revisar y publicar el commit candidato desde VM-KIND
-
-**[VM-KIND]** Revisar y publicar sin forzar el push:
+**[VM-KIND]** Review and publish without forcing the push:
 
 ```bash
 cd /home/adminu/blockchain/tfm
@@ -409,24 +408,25 @@ git commit -m "Add controlled LIGHT deployment transition"
 git push gitlab postTFM
 ```
 
-**Resultado observado:** el commit candidato se publicó en GitLab y GitHub. El checkout local quedó limpio en la rama `postTFM`, con `HEAD` y `origin/postTFM` en `ad40321369bfd901022df19995369d719c65ba3a` (`ad40321`, `previa a deploy`).
+**Result observed:** the candidate commission was published in GitLab and GitHub. The local checkout was clean in the `postTFM` branch, with `HEAD` and `origin/postTFM` in `ad40321369bfd901022df19995369d719c65ba3a` (`ad40321`, `previa a deploy`).
 
-#### Preflight de Secrets en Hetzner
+<a id="preflight-de-secrets-en-hetzner"></a>
+#### Preflight de Secrets in Hetzner
 
-El repositorio versiona un único motor para este control: [check_configured_secrets.sh](../../../scripts/check_configured_secrets.sh). **GitLab lo ejecuta automáticamente en el job de preflight antes de `deploy`** usando el túnel Kubernetes del job y el checkout de ese SHA. También se repite al inicio del job `deploy`; un resultado fallido detiene el pipeline antes de modificar recursos.
+The repository verifies a single engine for this control: [check_configured_secrets.sh](../../../scripts/check_configured_secrets.sh). **GitLab automatically runs it on the preflight job before `deploy`** using the Kubernetes tunnel of the job and the check out of that SHA. It is also repeated at the beginning of the `deploy` Job; a failed result stops the pipeline before modifying resources.
 
-Si se requiere una comprobación manual, ejecutar desde un checkout de `postTFM` en el SHA candidato, con `kubectl` apuntando al K3s de Hetzner y desde la raíz del repositorio. Nunca copiar el script aislado: usa el inventario S03 y su verificador común.
+If a manual check is required, run from a `postTFM` checkout in the candidate SHA, with `kubectl` pointing to K3s of Hetzner and from the root of the repository. Never copy the isolated script: use the S03 inventory and its common verifier.
 
 ```bash
 PROFILE=infra-prod bash scripts/check_configured_secrets.sh --phase infra
 PROFILE=apis-frontend-prod bash scripts/check_configured_secrets.sh --phase apis
 ```
 
-Ejecutar cada fase inmediatamente antes del perfil correspondiente: `infra` antes de `infra-prod`; después de reconciliar Keycloak y crear los client Secrets, `apis` antes de `apis-frontend-prod`. La fase `infra` valida CA y TLS de Keycloak y el Secret S07a del broker; no exige todavía `apis/s07a-kafka-ca`, que se crea al aplicar el overlay de APIs. La fase `apis` valida los clients, CA y certificados de servicio S03; ambos Secrets S07a y la igualdad de sus CA; y las claves API, MongoDB y validadores consumidos por el perfil. El motor comprueba presencia, valores no vacíos y placeholders; para Kafka valida además vigencia, SAN, uso `serverAuth`, PKCS12, password y cadena contra la CA del broker. No imprime valores. `EXA_API_KEY` y `API_KEY_PROVIDER` son alternativas según el consumidor. El preflight no comprueba que el proveedor acepte la clave ni su cuota/presupuesto.
+Run each phase immediately before the relevant profile: `infra` before `infra-prod`; after reconciling Keycloak and creating the Client Secrets, `apis` before `apis-frontend-prod`. The `infra` phase CA and TLS of Keycloak and the Secret S07a of the broker; it does not yet require `apis/s07a-kafka-ca`, which is created when applying the APIs overlay. The `apis` phase validates the clients, CA and S03 service certificates; both Secrets S07a and the equality of their CA; and the API, MongoDB and validators keys consumed by the profile. The engine checks presence, non-empty values and placeholders; for Kafka valid also, SAN, use `serverAuth`, PKCS12, password and chain against the CA of the broker. Don't print values. `EXA_API_KEY` and `API_KEY_PROVIDER` are consumer-based alternatives. The preflight does not check that the provider accepts the key or its quota / budget.
 
-Si cualquiera de las fases falla, no ejecutar `deploy`: provisionar o corregir los Secrets con los procedimientos privados de [§3 de secretos productivos](../../deploy/skaffold-server.md#3-secrets-productivos), repetir el preflight correspondiente y exigir `Preflight de Secrets OK`.
+If any of the phases fail, do not run `deploy`: provide or correct the Secrets with the private [§ 3 of productive secrets](../../deploy/skaffold-server.md#3-secrets-productivos) procedures, repeat the corresponding preflight and demand `Preflight de Secrets OK`.
 
-Si se ha aprobado que Source Router comparta las mismas credenciales ya validadas de Generate Assertions y Evidence Search, **[HETZNER]** se puede crear `source-router-enc` copiando los datos codificados entre Secrets, sin decodificarlos, imprimirlos ni guardarlos en disco:
+If it has been approved that Source Router shares the same validated credentials of Generate Assertions and Evidence Search, **[HETZNER]** can be created `source-router-enc` copying the data encoded between Secrets, without decoding, printing or storing them on disk:
 
 ```bash
 set +x
@@ -459,41 +459,38 @@ unset openrouter_b64 search_b64 search_key
 test "$copy_status" -eq 0
 ```
 
-Si Source Router debe tener credenciales, cuota o trazabilidad propias, no reutilizar las anteriores: crear `source-router-enc` desde el fichero privado descrito en el paso 2. En ambos casos, repetir después **todo** el preflight y exigir el único resultado final `Preflight de Secrets OK`. No ejecutar el pipeline con un fallo aunque el shell interactivo haya vuelto al prompt.
+If Source Router must have its own credentials, quotation or traceability, do not reuse the above: create `source-router-enc` from the private file described in step 2. In both cases, repeat **Tall**the preflight and demand the only final `Preflight de Secrets OK` result. Do not run the pipeline with a failure even if the interactive shell has returned to the prompt.**Result previously reported by the operator:** passed the previous preflight for `source-router-enc` (OpenRouter and Exa / API_KEY_PROVIDER), `api-keys`, `search-secret`, `mongodb-app-secret` and the three Validators Secrets. This result does not include the S03 / S07a checks that now run the integrated engine; repeat the `infra` and `apis` phases in the SHA candidate. The previous validation of keys also does not prove acceptance of the provider, quota or budget. The previous blockade due to the absence of `source-router-enc` had been resolved in that execution.
 
-**Resultado comunicado previamente por el operador:** pasó el preflight anterior para `source-router-enc` (OpenRouter y Exa/API_KEY_PROVIDER), `api-keys`, `search-secret`, `mongodb-app-secret` y los tres Secrets de validadores. Ese resultado no incluye las comprobaciones S03/S07a que ahora ejecuta el motor integrado; repetir las fases `infra` y `apis` en el SHA candidato. La validación anterior de claves tampoco prueba aceptación del proveedor, cuota o presupuesto. El bloqueo previo por ausencia de `source-router-enc` se había resuelto en esa ejecución.
+<a id="comprobar-el-sha-y-ejecutar-el-pipeline-de-gitlab"></a>
+#### Check the SHA and run the GitLab pipeline
 
-#### Comprobar el SHA y ejecutar el pipeline de GitLab
+In GitLab, open the `postTFM` branch pipeline and check before running `build` or `deploy` that exactly shows the `ad40321369bfd901022df19995369d719c65ba3a` commit. Keep `PROFILE=apis-frontend-prod`, set `BLOCKCHAIN_ENABLED=OFF` and keep the maintenance lock active throughout the pipeline. If the SHA does not match, do not run the jobs and review the selected branch and the origin of the pipeline.
 
-En GitLab, abrir el pipeline de la rama `postTFM` y comprobar antes de ejecutar `build` o `deploy` que muestra exactamente el commit `ad40321369bfd901022df19995369d719c65ba3a`. Mantener `PROFILE=apis-frontend-prod`, establecer `BLOCKCHAIN_ENABLED=OFF` y conservar activo el maintenance lock durante todo el pipeline. Si el SHA no coincide, no ejecutar los jobs y revisar la rama seleccionada y el origen del pipeline.
+The Job Production sequence for `BLOCKCHAIN_ENABLED=OFF` should be:
 
-La secuencia del job productivo para `BLOCKCHAIN_ENABLED=OFF` debe ser:
+1. With the active maintenance lock, see that there are no Blockchain orders pending.
+2. Run `set-blockchain-mode.sh --prepare-off`. This action only creates or updates `blockchain-mode=false`; it does not restart the old deploments.
+3. Unfold with Skaffold the new `news-handler`, validators and `gateway`, which already consume `blockchain-mode` and start in LIGHT mode.
+4. Run the complete engine after deployment. This reinitiates new consumers and `news-chain` scale and the StatefulSet Geth to zero.
 
-1. Con el maintenance lock activo, consultar que no existen órdenes Blockchain pendientes.
-2. Ejecutar `set-blockchain-mode.sh --prepare-off`. Esta acción solo crea o actualiza `blockchain-mode=false`; no reinicia los deployments antiguos.
-3. Desplegar con Skaffold los nuevos `news-handler`, validadores y `gateway`, que ya consumen `blockchain-mode` y arrancan en modo LIGHT.
-4. Ejecutar el motor completo después del despliegue. Este reinicia los consumidores nuevos y escala `news-chain` y los StatefulSets Geth a cero.
-
-La CI contiene esta secuencia y ejecuta el comando siguiente dentro de **GITLAB-RUNNER**, desde el checkout efímero del commit y con su túnel a K3s. No es un comando que el operador deba ejecutar ahora en VM-KIND ni en Hetzner:
+The CI contains this sequence and runs the following command within **GITLAB-RUNNER**, from the ephemeral checkout of the commit and with its tunnel to K3s. It is not a command that the operator must now run in VM-KIND or Hetzner:
 
 ```bash
 BLOCKCHAIN_ENABLED=OFF scripts/k8s/set-blockchain-mode.sh
 ```
 
-Este paso solo es válido cuando las imágenes y manifests de la versión candidata ya se han desplegado. Conserva Kafka y los servicios LIGHT, reinicia los consumidores nuevos de `blockchain-mode` y escala `news-chain` y Geth a cero. Después del job, repetir desde HETZNER la comprobación de pods y eventos: los validadores LIGHT deben quedar `Running/Ready`, `news-chain` y los StatefulSets Geth deben tener cero réplicas deseadas, y no deben aparecer nuevos OOM de Geth. Solo entonces retirar el maintenance lock siguiendo las verificaciones posteriores de esta guía.
+This step is only valid when the images and manifestations of the candidate version have already been deployed. It preserves Kafka and LIGHT services, reinitiates new consumers of `blockchain-mode` and scale `news-chain` and Geth to zero. After the job, repeat from HETZNER the check of pods and events: LIGHT validators must be left `Running/Ready`, `news-chain` and StatefulSet Geth must have zero desired replicas, and no new Geth OOM should appear. Only then will the maintenance lock be removed following the subsequent verifications of this guide.
 
-Comprobar el resultado efectivo esperado: **`port 2222`, `pubkeyauthentication yes`, `passwordauthentication no`, `kbdinteractiveauthentication no` y `permitrootlogin no`**. Si existen reglas `Match` en `sshd_config`, repetir `sshd -T -C` con usuario, host y dirección de origen reales: la salida global puede no representar la política de esa conexión. Conservar la sesión abierta mientras se prueba **otra conexión** con la clave autorizada desde VM-KIND. Probar también sin clave desde otra terminal: debe rechazarse sin ofrecer login por contraseña o teclado interactivo; si aparece un prompt de contraseña, cancelarlo y detener el despliegue. Una sesión existente o `sshd -t` correcto no prueban por sí solos que el acceso nuevo siga funcionando. [Ubuntu documenta el orden efectivo de `sshd_config` y la comprobación previa al reinicio](https://ubuntu.com/server/docs/how-to/security/openssh-server/).
-
-**[VM-KIND]** Ejecutar las pruebas de conexión contra Hetzner:
+Check the expected effective result: **`port 2222`, `pubkeyauthentication yes`, `passwordauthentication no`, `kbdinteractiveauthentication no` and `permitrootlogin no`**. If `Match` rules exist in `sshd_config`, repeat `sshd -T -C` with real user, host and source address: the global outcome may not represent the policy of that connection. Keep the session open while testing**another**connection with the key authorized from VM-KIND. Test also without key from another terminal: it must be rejected without offering password login or interactive keyboard; if a password prompt appears, cancel it and stop the deployment. An existing or correct `sshd -t` session does not on its own prove that the new access continues to work. [Ubuntu documents the effective order of `sshd_config` and the pre-start check](https://ubuntu.com/server/docs/how-to/security/openssh-server/).**[VM-KIND]** Run the connection tests against Hetzner:
 
 ```bash
 ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -i "$HETZNER_KEY" -p 2222 "$HETZNER_USER@$HETZNER_HOST" 'id -un'
 ssh -o PubkeyAuthentication=no -o PreferredAuthentications=password,keyboard-interactive -o NumberOfPasswordPrompts=1 -p 2222 "$HETZNER_USER@$HETZNER_HOST" true
 ```
 
-La segunda prueba debe terminar con autenticación denegada; **no introducir una contraseña** si se solicita. Revisar si `apt list --upgradable` deja paquetes pendientes y resolverlos o documentar la razón antes de continuar. Revisar además en Hetzner Console el firewall del CX33: `2222/tcp` solo desde los orígenes administrativos/runner autorizados, `443/tcp` solo desde rangos Cloudflare verificados y `22/tcp`, `80/tcp`, `6443/tcp` y puertos internos cerrados desde Internet. En el host, revisar `sudo ss -lntp` y las reglas del firewall que realmente use (`ufw`/`nftables`); una lista de sockets no sustituye la prueba desde una red externa. Confirmar que la API K3s solo se alcanza por el túnel SSH del [guía K3s](../../deploy/skaffold-server.md#2-accesses-and-variables) y que Cloudflare conserva lock y mTLS.
+The second test must end with a denied authentication; **do not enter a passing** if requested. Check if `apt list --upgradable` leaves packages pending and solve them or document the reason before continuing. Also check the CX33: `2222/tcp` firewall in Hetzner, only from the authorized administrative / runner origins, `443/tcp` only from verified Cloudflare ranges and `22/tcp`, `80/tcp`, `6443/tcp` and internal ports closed from the Internet. In the host, review `sudo ss -lntp` and the firewall rules you really use (`ufw` / `nftables`); a list of sockets does not replace the test from an external network. Confirm that API K3s is only reached by the SSH tunnel of the [guide K3s](../../deploy/skaffold-server.md#2-accesses-and-variables) and that Cloudflare retains lock and mTLS.
 
-Si `/run/reboot-required` existe, ejecutar `sudo systemctl reboot` durante esta ventana y esperar el regreso del CX33. En esta ejecución existe y señala `apparmor`; el reinicio es obligatorio. Después, repetir **todas** las comprobaciones de SSH, firewall, nodo, pods y PVC. **[HETZNER]** Ejecutar:
+If `/run/reboot-required` exists, run `sudo systemctl reboot` during this window and wait for the CX33 to return. In this execution there is and points out `apparmor`; the reboot is mandatory. Then repeat **todas**the SSH, firewall, node, pods and PVC checks.**[HETZNER]** Run:
 
 ```bash
 systemctl is-active apparmor k3s gitlab-runner
@@ -503,30 +500,26 @@ apt-mark showhold
 apt list --upgradable
 ```
 
-Registrar versión del sistema, kernel, paquetes actualizados, snapshot y resultados, sin credenciales ni huellas en Git. **No iniciar el pipeline de despliegue** si AppArmor/K3s, MongoDB, Kafka, el runner o los PVC no están disponibles; si se alteró el acceso por clave; si se habilitó login sin clave; si cambió la exposición de puertos; si el snapshot no está disponible; o si existen órdenes Blockchain pendientes. El estado degradado ya identificado de Geth, `news-chain` y los validadores antiguos es la excepción controlada: con pendientes a cero y el maintenance lock activo, el pipeline instala el modo OFF que debe recuperarlo. Resolver cualquier otro problema con el lock activo y el acceso de Console; una reversión completa al snapshot sobrescribe los cambios del disco posteriores a su captura.
+Register system version, kernel, updated packages, snapshot and results, without credentials or prints in Git. **Do not start the display pipeline** if AppArmor / K3s, MongoDB, Kafka, Runner or PVC are not available; if access by key was altered; if login was enabled without key; if the port exposure changed; if the snapshot is not available; or if there are Blockchain orders pending. The already identified degraded state of Geth, `news-chain` and the old validators is the controlled exception: with zero pending and active maintenance lock, the pipeline installs the OFF mode that must recover it. Solve any other problem with the active lock and access of Console; a complete version of the snapshot overwrites the changes to the disk after its capture.
 
-### 4. Construir y desplegar desde GitLab
+<a id="4-construir-y-desplegar-desde-gitlab"></a>
+### 4. Build and deploy from GitLab
 
-En GitLab, `Build > Pipelines > Run pipeline`, rama `postTFM`, variables explícitas:
+In GitLab, `Build > Pipelines > Run pipeline`, branch `postTFM`, explicit variables:
 
 ```dotenv
 PROFILE=apis-frontend-prod
 BLOCKCHAIN_ENABLED=OFF
 ```
 
-Ejecutar/esperar `build` y comprobar que su `build.json` pertenece al SHA elegido; el job `deploy` exige ese archivo aunque `needs: build` sea opcional. Esperar a que pase el preflight TLS. **Antes de lanzar `deploy`, confirmar el punto 3 completo: backup MongoDB, apagado y snapshot disponible, actualización del host y verificaciones de seguridad/K3s**. Al comenzar, el checkout de GITLAB-RUNNER instala y verifica las versiones del SHA de los scripts operativos y sus ficheros de soporte en `OPERATIONS_ROOT` de Hetzner. Después realinea MongoDB, comprueba las órdenes pendientes y prepara `blockchain-mode=false` sin reiniciar los pods antiguos. Luego Skaffold aplica las imágenes y el motor ejecuta la desactivación completa con el código nuevo: reinicia sus consumidores y escala Geth/`news-chain` a cero. Finalmente se comprueban rollouts, `/gui` y la reconciliación Keycloak. No sustituir este proceso por parches `kubectl apply` o `helm upgrade` manuales.
+Run / Wait `build` and check that `build.json` belongs to the SHA the chosen job; `deploy` requires that file even though `needs: build` be optional. Wait for the preflight to pass TLS. **Before you launch `deploy`, confirm the point 3 complete: backup MongoDB, off and snapshot available, host update and security /K3s**. At the beginning, the GITLAB-RUNNER checkout installs and verifies the versions of the SHA of the operational scripts and their support files in `OPERATIONS_ROOT` of Hetzner. Then realises MongoDB, check the pending orders and prepare `blockchain-mode=false` without reboot the old pods. Skaffold apply the images and the engine runs the complete deactivation with the new code: restart its consumers and scale Geth /`news-chain` At zero. Finally, rollouts are checked, `/gui` and reconciliation Keycloak. Do not replace this process with patches `kubectl apply` or `helm upgrade` manuals.
 
-Si el salto incluye la migración inicial de Traefik a `/gui` y aún no está aplicada en el destino, seguir la secuencia controlada del runbook con lock habilitado: pipeline separado `PROFILE=traefik-prod`, validación, y **después** el de `apis-frontend-prod`. Si Traefik `/gui` ya existe y no cambió, no redeployar `traefik-prod` innecesariamente. Para una instalación nueva, ejecutar antes los perfiles de infraestructura según el runbook, cada uno en pipeline separado.
+If the jump includes the initial migration from Traefik to `/gui` and is not yet applied in the destination, follow the controlled sequence of the enabled lock runbook: separate `PROFILE=traefik-prod` pipeline, validation, and **after**`apis-frontend-prod`. If Traefik `/gui` already exists and did not change, do not unnecessarily redeplete `traefik-prod`. For a new installation, run infrastructure profiles first according to the runbook, each in separate pipeline.**Result reported by the operator:** deployment completed correctly. No job outputs or the SHA of the pipeline were shared here. The subsequent K3s checks are recorded in step 5.
 
-**Resultado comunicado por el operador:** despliegue completado correctamente. No se compartieron aquí salidas de jobs ni el SHA del pipeline. Las comprobaciones posteriores de K3s se registran en el paso 5.
+<a id="5-verificar-el-estado-efectivo-no-solo-los-manifiestos"></a>
+### 5. Verify the effective state, not just the manifests
 
-### 5. Verificar el estado efectivo, no solo los manifiestos
-
-**Primera comprobación comunicada:** `kubectl get pods --all-namespaces` mostró todos los pods listados en `Running` y Ready. Evidence Search tenía dos pods `1/1`; Source Router, Gateway, News Handler, Generate Assertions, los tres validadores y frontend también aparecían `1/1`, sin reinicios en sus edades actuales. Los pods antiguos de `infra` y `kube-system` mostraban reinicios de hace 26 horas, sin fallos actuales en esa salida. Esa lista no informaba réplicas deseadas ni ConfigMaps; la comprobación posterior que completa el paso está registrada a continuación.
-
-**Resultado comunicado por el operador:** los rollouts de Evidence Search, Source Router, News Handler, Gateway y frontend terminaron correctamente. El ConfigMap informa `SMART` para Evidence Search y `false` para Blockchain; el Deployment de Evidence Search está `2/2`, `news-chain` está `0/0` y los StatefulSets `geth-bootnode`, `geth-miner` y `geth-rpc-endpoint` tienen cero réplicas listas. Ambos pods de Evidence Search informan `SMART` en su entorno. Con estas salidas, el paso 5 queda verificado.
-
-**[HETZNER]** Con el K3s local del host, tras el pipeline:
+**First reported check:**`kubectl get pods --all-namespaces` showed all the pops listed in `Running` and Ready. Evidence Search had two `1/1` pods; Source Router, Gateway, News Handler, Generate Assertions, the three validators and front also appeared `1/1`, without rebeginning in their current ages. The old `infra` and `kube-system` pods showed 26-hour rebeginnings, with no current flaws in that output. This list did not report any desired replicas or ConfigMaps; the subsequent check that completes the step is recorded below.**Result reported by the operator:**the Rollouts of Evidence Search, Source Router, News Handler, Gateway and front ended correctly. The ConfigMap reports `SMART` for Evidence Search and `false` for Blockchain; the Evidence Search Deployment is `2/2`, `news-chain` is `0/0` and the StatefulSet `geth-bootnode`, `geth-miner` and `geth-rpc-endpoint` have zero ready replicas. Both of the PCs of Evidence Search report `SMART` in their surroundings. With these outputs, the 5 step is verified.**[HETZNER]** With the local host K3s, after the pipeline:
 
 ```bash
 kubectl rollout status deployment/evidence-search -n apis --timeout=180s
@@ -541,7 +534,7 @@ kubectl get deployment news-chain -n apis --ignore-not-found
 kubectl get statefulset -n blockchain
 ```
 
-La salida esperada para esta release es SMART, `false`, `2/2` Evidence Search y cero réplicas deseadas de `news-chain` y de los StatefulSets Geth que existan. Comprobar **cada pod** de Evidence Search, porque `envFrom` se lee al arrancar:
+The expected outcome for this release is SMART, `false`, `2/2` Evidence Search and zero desired replicas of `news-chain` and the existing StatefulSet Geth. Check **each pod** from Evidence Search, because `envFrom` is read when starting:
 
 ```bash
 for pod in $(kubectl get pod -n apis -l app=evidence-search -o name); do
@@ -552,49 +545,46 @@ kubectl get ingress frontend-ingress -n frontend
 kubectl get middleware frontend-strip-gui -n frontend
 ```
 
-Si SHA, ConfigMap y pod discrepan, detener la aceptación y diagnosticar el rollout; no dar por activado el modo elegido. Reanudar cualquier productor pausado para la copia de MongoDB con sus réplicas originales y verificarlo antes de la prueba funcional. Revisar errores de los deployments y las métricas de Search/HTTP, fuentes citables, latencia y coste. `/health` verde no acredita recuperación documental ni veredictos correctos.
+If SHA, ConfigMap and pod discrete, stop acceptance and diagnose the rollout; do not take the chosen mode for active. Resume any paused producer for MongoDB copy with its original replicas and check it before the functional test. Review the errors of the plutonium and the metrics of Search / HTTP, citable sources, latency and cost. Green `/health` does not credit documentary recovery or correct verdicts.
 
-### 6. Validar por el borde real y tomar la decisión
+<a id="6-validar-por-el-borde-real-y-tomar-la-decisión"></a>
+### 6. Valid by the real edge and make the decision
 
-**Estado comunicado por el operador:** el maintenance lock está desactivado durante una ventana de prueba de la GUI. Confirmar en Cloudflare que la regla mTLS general temporal y la administrativa siguen activas; al acabar, devolver el lock al estado operativo acordado y registrar el resultado. Una prueba funcional desde fuera requiere que el lock permita el paso y que el cliente presente un certificado mTLS válido.
+**State reported by the operator:** the maintenance lock is disabled during a GUI test window. Confirm in Cloudflare that the temporary general mTLS and the administrative rule are still active; when the lock is completed, return the lock to the agreed operating status and record the result. A functional test from the outside requires the lock to allow the pass and the customer to submit a valid mTLS certificate.
 
-#### Comprobación externa de seguridad durante la ventana
+<a id="comprobación-externa-de-seguridad-durante-la-ventana"></a>
+#### External security check during window
 
-El [informe de evaluación externa del 2 de noviembre](../../deploy/pentest-externo-assermetry-2026-11-02.md) amplía las pruebas de rutas, métodos, CORS, TLS y cabeceras, con su alcance y pendientes.
+The [2 external evaluation report](../../deploy/assermetry-external-pentest-2026-11-02.md) expands the routing, methods, CORS, TLS and headers tests, with their scope and pending work.
 
-**2026-11-02, 18:49–18:51 UTC.** Desde VM-KIND se enviaron peticiones de solo lectura al dominio público, sin certificado cliente ni JWT y sin seguir redirecciones. Las respuestas HTTPS provinieron de Cloudflare y la verificación del certificado del servidor terminó correctamente. No se enviaron credenciales ni órdenes.
+**2026-11-02, 18:49–18:51 UTC.** From VM-KIND, read-only requests were sent to the public domain, without a client certificate or JWT and without following redirections. HTTPS responses came from Cloudflare and the server certificate verification was completed correctly. No credentials or orders were sent.
 
-| Comprobación | Resultado observado | Alcance de la conclusión |
+| Verification | Result observed | scope of conclusion |
 | --- | --- | --- |
-| `GET /` y `GET /gui` | `302` a `https://assermetry.com/gui/` | Coincide con las Single Redirects documentadas, que pueden ejecutarse antes del WAF. |
-| `GET /gui/`, discovery OIDC, `/backend/auth/is-admin` | `403` | Sin certificado cliente no se accede a estas rutas; el código HTTP no identifica por sí solo la regla exacta. |
-| `GET /auth/admin/`, `/backend/admin/llm`, `/backend/openapi.json`, `/backend/docs`, `/.git/config` | `403` | No se expusieron en esta prueba sin certificado. Hace falta atribución en Cloudflare Security Events para demostrar cada regla permanente. |
-| `GET http://assermetry.com/gui/` | `403` de Cloudflare, sin redirección HTTPS | No sirvió contenido de la aplicación por HTTP en esta ruta; comprobar por separado la política esperada de redirección. |
-| TLS 1.0 / 1.1 | Falló la negociación | El borde rechazó estas versiones desde este cliente. |
-| TLS 1.2 / 1.3 | Negociación correcta, certificado del servidor válido y respuesta `403` | Se confirmó el transporte TLS; el `403` corresponde a un control HTTP posterior. |
+| `GET /` and `GET /gui` | `302` a `https://assermetry.com/gui/` | It matches the documented Single Redirects, which can be run before the WAF. |
+| `GET /gui/`, discovery OIDC, `/backend/auth/is-admin` | `403` | Without a client certificate, these routes are not accessed; the HTTP code alone does not identify the exact rule. |
+| `GET /auth/admin/`, `/backend/admin/llm`, `/backend/openapi.json`, `/backend/docs`, `/.git/config` | `403` | They were not exposed to this test without a certificate. It takes attribution in Cloudflare Security Events to demonstrate each permanent rule. |
+| `GET http://assermetry.com/gui/` | `403` of Cloudflare, without HTTPS redirection | It did not serve the HTTP application content in this route; it separately checked the expected redirection policy. |
+| TLS 1.0 / 1.1 | The negotiation failed | The edge rejected these versions from this client. |
+| TLS 1.2 / 1.3 | Correct negotiation, valid server certificate and `403` response | The TLS transport was confirmed; the `403` corresponds to a later HTTP control. |
 
-En las respuestas `302` y `403` inspeccionadas no apareció `Strict-Transport-Security`; esto no determina si la cabecera se añade a las respuestas `200` con certificado. El operador debe comprobar en Cloudflare Security Events qué regla produjo los `403`, y probar con certificado cliente válido que la GUI/OIDC funcionan mientras las mismas rutas sin certificado siguen bloqueadas. Con certificado pero sin JWT, comprobar que Gateway rechaza una ruta protegida; comprobar también el acceso administrativo con y sin rol. No se ha comprobado la configuración efectiva del firewall de Hetzner ni el origen directo.
+In the inspected `302` and `403` responses, `Strict-Transport-Security` did not appear; this does not determine whether the header is added to the `200` with certified responses. The operator must check in Cloudflare Security Events what rule produced the `403`, and prove with valid customer certificate that the GUI / OIDC work while the same uncertified routs remain blocked. With a certificate but without JWT, check that Gateway rejects a protected route; check also the administrative access with and without role. The effective configuration of the Hetzner firewall and the direct origin have not been tested.
 
-**Prueba funcional comunicada mediante captura de la GUI:** desde `https://assermetry.com/gui/` se visualiza una sesión protegida y una orden en modo LIGHT marcada `Completada`, con 5/5 etapas y 9/9 respuestas de validación. La pantalla muestra resultado `Mixta` y, en el resumen de afirmaciones, una confirmada y dos desmentidas. El contador de respuestas de validadores muestra tres confirmadas, cinco desmentidas y una no concluyente; son agregaciones distintas en la interfaz. La última actualización visible es `02/11/2026, 19:52`. Esta captura acredita que el flujo GUI llegó a un resultado terminal por el dominio público; no permite comprobar por sí sola el certificado mTLS presentado, la atribución de reglas Cloudflare, las fuentes de la pestaña Evidencias, la exactitud factual ni el aislamiento entre usuarios. No se registra el identificador de orden ni el nombre de usuario de la captura en Git.
+**Functional test reported by GUI capture:**from `https://assermetry.com/gui/` is displayed a protected session and a order in LIGHT mode marked `Completada`, with 5/5 stages and 9/9 validation responses. The screen shows `Mixta` and, in the summary of statements, one confirmed and two rejected. The validator response counter shows three confirmed, five rejected and one non-conclusive; they are different aggregations in the interface. The last visible update is `02/11/2026, 19:52`. This capture shows that the GUI flow reached a terminal result by the public domain; it does not allow to check the mTLS certificate presented, the attribution of Cloudflare rules, the sources of the evidence tab, the factual accuracy and the isolation between users. The order identifier and the Git capture user name are not recorded.**Second capture, tab evidence of the same order:**the three decisions added are `TRUE` for Spain (> 49 million inhabitants in 2025), `FALSE` for Germany (annual negative inflation in 2025) and `FALSE` for France (100% renewable electricity in 2025). The visible votes are 3 `TRUE`; 2 `FALSE` and 1 `UNKNOWN`; and 3 `FALSE`, respectively. The German `UNKNOWN` vote reports that Evidence Search did not deliver ciable contexts and that the LLM was not called for such validation. It is an explicit abstention within a completed order, not a visible technical failure of the whole order; it requires to review traces and documentary coverage before extrapolating quality. As an independent contrast to the facts, [INE](https://www.ine.es/dyngs/Prensa/es/CensoVariables2025.html) published 49.128.297 inhabitants to 1 January 2025; [Destatis](https://www.destatis.de/EN/Press/2026/01/PE26_019_611.html) reported positive inflation of 2,2% on average per year and 1,8% per year in December; [RTE](https://analysesetdonnees.rte-france.com/en/annual-review-2025/generation) reported a renewable 27% and a nuclear 68,1% in the French generation of 2025. The three decisions in this sample are in line with these official sources. The capture teaches names and extracts, but does not itself credit URL, date, document identity or exact correspondence of each citation; open `Verificación con fuentes` and review the links and fragments of each validator before closing the traceability.**Operator's subsequent confirmation:**verification with sources of this order has been validated. It is recorded as a manual check reported by the operator, without a copy of the links or fragments of the interface in this document. The abstention of a validator due to the lack of citable contexts remains a cover of this execution; the acceptance of the corpus and the remaining safety tests are evaluated separately.**Conflict of methods confirmed in the expression communicated by the operator:** the rule of Cloudflare matches any `PUT` to `/backend` and its subrouts, including `/backend/admin/llm/components/{component}` and `/backend/admin/llm/validators/{validator_id}`. Gateway declares these methods and the GUI uses them to apply LLM configuration changes. If the rule is enabled with `Block` action, those updates will be blocked in Cloudflare. Confirm action, status and possible exceptions in Cloudflare; adjust the policy to allow only the necessary administrative `PUT` with mTLS, JWT and role before giving the LLM console per operative. The previous requests without a certificate do not verify the production effect of this rule.
 
-**Segunda captura, pestaña Evidencias de la misma orden:** las tres decisiones agregadas son `TRUE` para España (>49 millones de habitantes en 2025), `FALSE` para Alemania (inflación anual negativa en 2025) y `FALSE` para Francia (100 % de electricidad renovable en 2025). Los votos visibles son 3 `TRUE`; 2 `FALSE` y 1 `UNKNOWN`; y 3 `FALSE`, respectivamente. El voto `UNKNOWN` de Alemania informa que Evidence Search no entregó contextos citables y que no se llamó al LLM para esa validación. Es una abstención explícita dentro de una orden completada, no un fallo técnico visible de toda la orden; requiere revisar trazas y cobertura documental antes de extrapolar calidad. Como contraste independiente de los hechos, el [INE](https://www.ine.es/dyngs/Prensa/es/CensoVariables2025.html) publicó 49.128.297 habitantes a 1 de enero de 2025; [Destatis](https://www.destatis.de/EN/Press/2026/01/PE26_019_611.html) informó inflación positiva del 2,2 % de media anual y del 1,8 % interanual en diciembre; [RTE](https://analysesetdonnees.rte-france.com/en/annual-review-2025/generation) informó una cuota renovable del 27 % y nuclear del 68,1 % en la generación francesa de 2025. Las tres decisiones de esta muestra concuerdan con esas fuentes oficiales. La captura enseña nombres y extractos, pero no acredita por sí sola URL, fecha, identidad del documento ni correspondencia exacta de cada cita; abrir `Verificación con fuentes` y revisar los enlaces y fragmentos de cada validador antes de dar por cerrada la trazabilidad.
+With the lock in the agreed state and a temporary certificate authorized, check `https://assermetry.com/gui/`, resources, login / logout, canonical OIDC issue, Gateway with / without JWT, absence of Swagger / OpenAPI public and isolation of administrative routs. Run an LIGHT order from the GUI; check that BLOCKCHAIN is not offered or rejected for new orders, and that the final response has traceable sources / citations. Check from another network. Direct access to `port-forward` only helps diagnosis: does not test Cloudflare, Traefik or mTLS.
 
-**Confirmación posterior del operador:** la verificación con fuentes de esta orden se ha validado. Se registra como comprobación manual comunicada por el operador, sin copia de los enlaces o fragmentos de la interfaz en este documento. La abstención de un validador por falta de contextos citables sigue siendo un dato de cobertura de esta ejecución; la aceptación del corpus y las pruebas de seguridad restantes se evalúan por separado.
+**[VM-KIND]**Run a published LIGHT campaign on the official corpus with authorized test, cougar and window credentials, following [evaluation.md](../../tests/evaluation.md); `--publish` consumes suppliers. The documented runner does not in itself implement an mTLS client certificate, so**no** uses `--no-verify-tls` as a production shortcut or claim that a tunnel execution is equivalent to edge-proof. Prepare a test access that preserves TLS / mTLS or complete that runner capacity before crediting the E2E by the edge. Save SHA, image, case hashes, validator settings, report and no secret errors.
 
-**Conflicto de métodos confirmado en la expresión comunicada por el operador:** la regla de Cloudflare coincide con cualquier `PUT` a `/backend` y sus subrutas, incluidos `/backend/admin/llm/components/{component}` y `/backend/admin/llm/validators/{validator_id}`. Gateway declara esos métodos y la GUI los usa para aplicar cambios de configuración LLM. Si la regla está habilitada con acción `Block`, esas actualizaciones se bloquearán en Cloudflare. Confirmar acción, estado y posibles excepciones en Cloudflare; ajustar la política para permitir solo los `PUT` administrativos necesarios con mTLS, JWT y rol antes de dar la consola LLM por operativa. Las peticiones anteriores sin certificado no verifican el efecto productivo de esta regla.
+To claim that one mode exceeds the other, run cold and matched campaigns in a comparable review / configuration, one by mode, and use `evaluation.pipeline.compare_modes` according to [the plan of the engine](../../architecture/designs/evidence-retrieval-engine-plan.md#2026-10-28--subfase-4a-comparador-de-campañas). Set model, temperature, configuration version and gold; compare citable source coverage, accuracy, disagreements / abstentions, `freshness_status`, p50 / p95, calls and cost. The local campaigns of the 31-10 and 01-11 are evidence of an observed regression, not a closed causal comparison. With the current ConfigMap `provider_extract` will follow to zero; evaluating it requires a separate versioned change.
 
-Con el lock en el estado acordado y un certificado temporal autorizado, comprobar `https://assermetry.com/gui/`, recursos, login/logout, issuer OIDC canónico, Gateway con/sin JWT, ausencia de Swagger/OpenAPI público y aislamiento de rutas administrativas. Ejecutar una orden LIGHT desde la GUI; comprobar que BLOCKCHAIN no se ofrece o se rechaza para nuevas órdenes, y que la respuesta final tiene fuentes/citas trazables. Verificar también desde otra red. El acceso directo por `port-forward` solo ayuda al diagnóstico: no prueba Cloudflare, Traefik ni mTLS.
+**GO for controlled deployment:**SHA clean and correct artifacts, full external backup MongoDB, available CX33 snapshot, validated host update, SSH access only by key, proven firewall / K3s, accepted migration with recovery, authorized CI, green rollouts, SMART and OFF observed in all relevant pods, functional edge and LIGHT.**NO GO to remove v0.0.13 from Deploying or publish it:** P1 without resolution or without formal postponement, unapproved corpus, verdicts / unacceptable sources or evidence required in unaccredited [detail of v0.0.13](../../releases/v0.0.13.md).
 
-**[VM-KIND]** Ejecutar una campaña publicada LIGHT sobre el corpus oficial con credenciales de prueba, cuota y ventana autorizadas, siguiendo [evaluation.md](../../tests/evaluation.md); `--publish` consume proveedores. El runner documentado no implementa por sí mismo un certificado cliente mTLS, por lo que **no** usar `--no-verify-tls` como atajo de producción ni afirmar que una ejecución por túnel equivale a prueba del borde. Preparar un acceso de prueba que preserve TLS/mTLS o completar esa capacidad del runner antes de acreditar el E2E por el borde. Guardar SHA, imagen, hashes de casos, configuración de validadores, informe y errores sin secretos.
+<a id="7-fallo-y-reversión"></a>
+### 7. Fault and reversal
 
-Para afirmar que un modo supera al otro, ejecutar campañas frías y emparejadas en una revisión/configuración comparable, una por modo, y usar `evaluation.pipeline.compare_modes` según [el plan del motor](../../architecture/designs/evidence-retrieval-engine-plan.md#2026-10-28--subfase-4a-comparador-de-campañas). Fijar modelo, temperatura, versión de configuración y gold; comparar cobertura de fuentes citables, exactitud, rechazos/abstenciones, `freshness_status`, p50/p95, llamadas y coste. Las campañas locales del 31-10 y 01-11 son evidencia de una regresión observada, no una comparación causal cerrada. Con el ConfigMap actual `provider_extract` seguirá a cero; evaluarlo requiere un cambio versionado separado.
+If you fail before `skaffold deploy`, keep the state and diagnose realignment / gate; do not relaunch blind. If you fail later, identify what changed (MongoDB, images, mode, front, innings, Keycloak) before you reverse. Job `rollback` is not enough to restore all the change and its access to the cluster must be verified. Any change between SMART and DIRECT or images should be made with a versioned commit / configuration and the protected pipeline, unless exceptional recovery is authorized; **no** recover old collections on a new application without checking compatibility. Keep the lock if the edge is inconsistent and record the final state of mTLS / Cloudflare.
 
-**GO para despliegue controlado:** SHA limpio y artefactos correctos, backup MongoDB externo íntegro, snapshot del CX33 apagado disponible, actualización del host validada, acceso SSH solo por clave, firewall/K3s comprobados, migración aceptada con recuperación, CI autorizada, rollouts verdes, SMART y OFF observados en todos los pods pertinentes, borde y LIGHT funcionales. **NO GO para sacar v0.0.13 de Deploying o publicarla:** P1 sin resolver o sin aplazamiento formal, corpus no homologado, veredictos/fuentes no aceptables o pruebas requeridas en [detalle de v0.0.13](../../releases/v0.0.13.md) no acreditadas.
+Back to the previous tag / commit and restore **solo**MongoDB allows you to recover code, manifests and that base if there are also reconstructed images, Secrets and compatible configuration.**It does not reconstruct the entire**: Keycloak system by itself, using another PostgreSQL base with PVC, Kafka / IPFS and other components have their own status; certificates, credentials, Cloudflare rules, external configuration and content of other PVC are not in Git or in this file. For complete reconstruction, inventory and copies of these states, set version and a tested restore are needed in an isolated cluster. For a roll back of this release, keep the same temporary cut between code and data and validate the contracts between services before opening traffic.
 
-### 7. Fallo y reversión
-
-Si falla antes de `skaffold deploy`, conservar el estado y diagnosticar la realineación/gate; no relanzar a ciegas. Si falla después, identificar qué cambió (MongoDB, imágenes, modo, frontend, ingress, Keycloak) antes de revertir. El job `rollback` no basta para restaurar todo el cambio y debe verificarse su acceso al clúster. Cualquier cambio entre SMART y DIRECT o de imágenes debe hacerse con un commit/configuración versionados y el pipeline protegido, salvo recuperación excepcional autorizada; **no** recuperar colecciones antiguas sobre una aplicación nueva sin comprobar compatibilidad. Mantener el lock si el borde queda inconsistente y registrar el estado final de mTLS/Cloudflare.
-
-Volver al tag/commit anterior y restaurar **solo** MongoDB permite recuperar código, manifiestos y esa base si también existen imágenes reconstruibles, Secrets y configuración compatibles. **No reconstruye por sí solo todo el sistema**: Keycloak usa otra base PostgreSQL con PVC, Kafka/IPFS y otros componentes tienen estado propio; certificados, credenciales, reglas Cloudflare, configuración externa y contenido de otros PVC tampoco están en Git ni en este archivo. Para reconstrucción completa hacen falta inventario y copias de esos estados, versiones de imágenes fijadas y un restore ensayado en un clúster aislado. Para un rollback de esta release, conservar el mismo corte temporal entre código y datos y validar los contratos entre servicios antes de abrir el tráfico.
-
-Solo después de validar Hetzner y cumplir la puerta de salida de Deploying en [detalle de v0.0.13](../../releases/v0.0.13.md): actualizar la evidencia de [issues.md](../../issues.md), reconciliar `postTFM` con los commits exclusivos de `origin/main`, promover mediante PR/MR a `main` en ambos remotos y crear la etiqueta conforme a [gitlab-github-release-workflow.md](../../deploy/gitlab-github-release-workflow.md#6-release). El alcance documental está cerrado, pero no se etiqueta un commit de trabajo por el mero hecho de terminar el pipeline.
+Only after validating Hetzner and meeting the Deploying output gate in [detail of v0.0.13](../../releases/v0.0.13.md): update the [issues.md](../../issues.md) evidence, reconcile `postTFM` with `origin/main`'s exclusive commitments, promote by PR / MR to `main` in both remote and create the [gitlab-github-release-workflow.md](../../deploy/gitlab-github-release-workflow.md#6-release) label. The documentary scope is closed, but no work commission is labeled for the mere fact that the pipeline is finished.

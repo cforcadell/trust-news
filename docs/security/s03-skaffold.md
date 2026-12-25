@@ -1,22 +1,25 @@
-# S03 en los perfiles Skaffold
+<a id="s03-en-los-perfiles-skaffold"></a>
+# S03 in the Skaffold profiles
 
-Los perfiles `infra-basic`/`infra` y `apis-frontend` de kind, y `infra-prod`/`apis-frontend-prod` de Hetzner/K3s, aplican la misma configuración de ejecución S03: sidecar TLS en 9443, CA interna, identidad de cliente, URLs HTTPS internas, política por servicio y transporte HTTPS de Traefik al Gateway. Los perfiles `-prod` nombran la preproducción actual.
+`infra-basic` / `infra` and `apis-frontend` kind and `infra-prod` / `apis-frontend-prod` Hetzner / K3s profiles apply the same S03: TLS sidecar execution configuration in 9443, internal CA, client identity, internal HTTPS URLs, service policy and transport HTTPS from Traefik to Gateway. The `-prod` profiles name the current preproduction.
 
-El inventario [s03-local-services.json](s03-local-services.json) conserva nombres de Service, Deployment, puerto HTTP e identidad. `python3 scripts/security/render_s03_runtime.py` genera desde él los parches no sensibles de `k8s/s03/runtime/patches`; `--check` detecta desajustes. Los overlays locales y productivos consumen esos mismos parches. `k8s/s03/runtime/overlays/{local,prod}` solo cambia el issuer público. El sidecar usa el módulo existente `common.security.tls_proxy` de la imagen Gateway; por eso los perfiles de infraestructura también construyen esa imagen.
+The [s03-local-services.json](s03-local-services.json) inventory retains names of Service, Deployment, HTTP port and identity. `python3 scripts/security/render_s03_runtime.py` generates from it the non-sensitive patches of `k8s/s03/runtime/patches`; `--check` detects mismatches. Local and productive overlay consume the same patches. `k8s/s03/runtime/overlays/{local,prod}` only changes the public issue. The sidecar uses the existing `common.security.tls_proxy` module of the Gateway image; that's why the infrastructure profiles also build that image.
 
-## Contrato de Secrets
+<a id="contrato-de-secrets"></a>
+## contract of Secrets
 
-| Secret | Namespace | Claves | Preparación kind | Preparación Hetzner |
+| Secret | Namespace | Claves | kind preparation | Hetzner preparation |
 | --- | --- | --- | --- | --- |
-| `s03-client-<client>` | `apis` | `S03_CLIENT_ID`, `S03_CLIENT_SECRET` | `s03-client.env` ignorado en el overlay local de cada API; un Secret compartido para los tres validadores | Un Secret por client desde el `.env` privado externo |
-| `s03-internal-ca` | `infra`, `apis` | `ca.crt` | `secretGenerator` desde la PKI local externa | Secret manual desde la CA privada |
-| `s03-tls-<service>` | Namespace del Service | `tls.crt`, `tls.key` | `secretGenerator` desde la PKI local externa | Secret TLS manual por Service |
+| `s03-client-<client>` | `apis` | `S03_CLIENT_ID`, `S03_CLIENT_SECRET` | `s03-client.env` ignored in the local overlay of each API; a shared Secret for the three validators | A Customer Secret from the external private `.env` |
+| `s03-internal-ca` | `infra`, `apis` | `ca.crt` | `secretGenerator` from the local external PKI | Manual secret from the private CA |
+| `s03-tls-<service>` | Namespace of the Service | `tls.crt`, `tls.key` | `secretGenerator` from the local external PKI | Secret TLS manual by Service |
 
-Las rutas montadas son `/etc/s03-ca/ca.crt` y `/etc/s03-tls/tls.crt`/`tls.key` en ambos entornos. Las claves privadas y los `.env` no se versionan. `keycloak-tls-secret`, usado por otra configuración de Keycloak, no sustituye a `s03-tls-keycloak`.
+The mounted routs are `/etc/s03-ca/ca.crt` and `/etc/s03-tls/tls.crt` / `tls.key` in both environments. Private keys and `.env` are not versioned. `keycloak-tls-secret`, used by another Keycloak configuration, does not replace `s03-tls-keycloak`.
 
-## Primer despliegue y redespliegues en kind
+<a id="primer-despliegue-y-redespliegues-en-kind"></a>
+## First deployment and redeployments in kind
 
-Desde la raíz del repositorio, con contexto `kind-*`:
+From the root of the repository, with `kind-*` context:
 
 ```bash
 python3 scripts/security/s03_local_pki.py --output-dir /tmp/s03-kind-pki
@@ -27,17 +30,18 @@ python3 scripts/security/reconcile_s03_keycloak.py --kind-local --local-overlays
 python3 scripts/security/render_s03_runtime.py --check
 ```
 
-El generador de PKI reutiliza certificados existentes, crea los que faltan fuera del repositorio y prepara enlaces `pki` ignorados para los dos overlays locales de TLS. Skaffold genera los Secrets TLS. El reconciliador de clientes necesita Keycloak ya disponible y escribe los `s03-client.env` locales con permisos `0600`. Si esos archivos ya existen y las identidades y sus audiencias declaradas siguen siendo las mismas, un redespliegue ordinario solo necesita el perfil Skaffold correspondiente. Cuando cambie el contrato de llamadas internas, conciliar las audiencias antes del despliegue. Para actualizar exclusivamente las audiencias de los clientes existentes de generación y validación, sin exportar sus credenciales, usar:
+The PKI generator reuses existing certificates, creates missing ones outside the repository and prepares ignored `pki` links for the two TLS local overlay. Skaffold generates the TLS Secrets. The client conciliator needs Keycloak already available and writes the local `s03-client.env` with `0600` permissions. If these files already exist and the identities and their declared audiences remain the same, an ordinary redeployment only needs the corresponding Skaffold profile. When the internal call contract changes, reconcile the audiences before the deployment. To update only the audiences of existing generation and validation customers, without exporting their credentials, use:
 
 ```bash
 python3 scripts/security/reconcile_s03_keycloak.py --kind-local --audiences-only --service-client assermetry-generate --service-client assermetry-validator
 ```
 
-La consulta interna de elegibilidad de News Handler requiere su audiencia en ambos clientes. Una respuesta 401 provoca una renovación del token de servicio y un segundo intento; si persiste, se registra el error de autorización. `infra` despliega la misma configuración S03 que `infra-basic`.
+The internal News Handler eligibility consultation requires your audience in both customers. A 401 response causes a renewal of the service token and a second attempt; if it persists, the authorisation error is recorded. `infra` displays the same S03 configuration as `infra-basic`.
 
-## Provisión manual en Hetzner/K3s
+<a id="provisión-manual-en-hetznerk3s"></a>
+## Manual provision in Hetzner / K3s
 
-Comprobar primero el contexto K3s y preparar los certificados y los `.env` en `secrets/`, directorio privado del host Hetzner. Cada certificado de servicio debe verificar la CA interna, incluir `<service>.<namespace>.svc.cluster.local` en SAN, tener uso `serverAuth` y vigencia suficiente. Para los nombres y puertos, usar el inventario S03. Ejemplo parametrizado sin imprimir los valores:
+Check the context first K3s and to prepare the certificates and the `.env` in `secrets/`, private directory of the host Hetzner. Each service certificate must verify the internal CA, including `<service>.<namespace>.svc.cluster.local` in SAN, have use `serverAuth` and sufficient validity. For names and ports, use inventory S03. Parametrized example without printing the values:
 
 ```bash
 set -o pipefail
@@ -61,15 +65,17 @@ PY
 )
 ```
 
-Antes de `infra-prod`, ejecutar `bash scripts/check_configured_secrets.sh --phase infra`. Después desplegar `infra-prod` para iniciar Keycloak por HTTPS interno. Reconciliar los clients del realm con el procedimiento de [skaffold-server.md](../deploy/skaffold-server.md#33-identidad-tls-y-credenciales-s03), crear manualmente sus Secrets `s03-client-*` desde los `.env` privados y ejecutar `bash scripts/check_configured_secrets.sh --phase apis` antes de `apis-frontend-prod`. El motor delega en el verificador S03 existente y agrupa la comprobación de clientes, CA, vigencia, SAN, clave y cadena TLS con Kafka S07a y los Secrets de aplicación, sin mostrar valores. La CI ejecuta automáticamente la fase apropiada en preflight y la repite justo antes del despliegue. Los overlays de Hetzner consumen los Secrets existentes; no generan credenciales ni certificados locales. La activación real y la aceptación de Hetzner siguen pendientes.
+Before `infra-prod`, run `bash scripts/check_configured_secrets.sh --phase infra`. Then deploy `infra-prod` to start Keycloak by internal HTTPS. Reconciling the realm customers with the [skaffold-server.md](../deploy/skaffold-server.md#33-identidad-tls-y-credenciales-s03) procedure, manually creating their `s03-client-*` Secrets from private `.env` and running `bash scripts/check_configured_secrets.sh --phase apis` before `apis-frontend-prod`. The engine delegates to the existing S03 verifier and brings together the customer, CA, valid, SAN, key and TLS chain with Kafka S07a and the application secrets, without showing values. The CI automatically runs the appropriate phase in preflight and repeats it just before deployment. Hetzner overlay uses existing Secrets; they do not generate local credentials or certificates. The actual activation and acceptance of Hetzner are still pending.
 
-## Comprobaciones y rotación
+<a id="comprobaciones-y-rotación"></a>
+## Checks and rotation
 
-### Preflight común para kind y Hetzner/K3s
+<a id="preflight-común-para-kind-y-hetznerk3s"></a>
+### Common Preflight for kind and Hetzner / K3s
 
-`scripts/check_configured_secrets.sh` valida los objetos Secret del clúster indicado por el contexto activo de `kubectl`; no depende de que se hayan creado con los `secretGenerator` de los overlays locales o a mano en K3s. Ambos caminos deben mantener los nombres y claves del contrato de Secrets de este documento y de [S07a](s07a-kafka-tls.md). La fase `infra` comprueba el Secret Kafka del broker; `apis` comprueba también la copia de la CA creada por el overlay de APIs y que ambas CA coinciden. La identidad activa necesita permiso `get` sobre los Secrets inspeccionados. El motor muestra el contexto que consulta y diferencia Secret ausente, permiso insuficiente y error de conexión, para no confundir esos estados.
+`scripts/check_configured_secrets.sh` validates the Secret objects of the cluster indicated by the active context of `kubectl`; it does not depend on the creation of `secretGenerator` of the local overlay or by hand in K3s. Both roads must keep the names and keys of this document's Secret contract and [S07a](s07a-kafka-tls.md)'s. The `infra` phase checks the Secret Kafka of the broker; `apis` also checks the copy of the CA created by the APIs overlay and that both CA match. Active identity needs `get` permission on the inspected Secrets. The engine shows the context that consults and difference Secret absent, insufficient permission and error of connection, so as not to confuse those states.
 
-Para validar kind, comprobar primero que el contexto es el esperado y ejecutar ambas fases cuando infraestructura y APIs ya estén desplegadas:
+To validate kind, first check that the context is the expected one and run both phases when infrastructure and APIs are already deployed:
 
 ```bash
 kubectl config current-context
@@ -77,8 +83,8 @@ bash scripts/check_configured_secrets.sh --phase infra
 bash scripts/check_configured_secrets.sh --phase apis
 ```
 
-La misma secuencia sirve desde un checkout con acceso al Hetzner K3s. En GitLab, la CI prepara su túnel y kubeconfig efímero, y pasa la fase apropiada antes del despliegue. Si el E2E pasa pero el preflight informa de secretos ausentes, comparar el contexto impreso con el entorno probado antes de cambiar Secrets.
+The same sequence is used from a checkout with access to the Hetzner K3s. In GitLab, the CI prepares its tunnel and ephemeral kubeconfig, and passes the appropriate phase before deployment. If the E2E passes but the preflight reports missing secrets, compare the printed context to the tested environment before changing Secrets.
 
-Antes de desplegar, comprobar `render_s03_runtime.py --check`, la presencia y claves de todos los Secrets y que el issuer público corresponda al entorno. Después comprobar que Keycloak y las APIs están Ready, que JWKS responde por HTTPS con CA y hostname verificados, que Traefik alcanza Gateway por HTTPS y que las rutas autenticadas y denegadas conservan sus códigos esperados. Registrar por separado kind y Hetzner.
+Before deploying, check `render_s03_runtime.py --check`, the presence and keys of all Secrets and that the public issue corresponds to the environment. After checking that Keycloak and APIs are Ready, that JWKS responds for HTTPS with CA and hostname verified, that Traefik reaches Gateway for HTTPS and that the authenticated and denied routs retain their expected codes. Register kind and Hetzner separately.
 
-Los nombres de Secret son estables. El proxy TLS lee certificado y clave al arrancar: después de rotar CA o certificados hay que coordinar el reinicio de Keycloak, APIs y Traefik según el material cambiado. Rotar con solape de confianza y comprobar SAN, vigencia y cadena antes del corte.
+Secret's names are stable. The TLS proxy reads certified and key when starting: after rooting CA or certificates, the reboot of Keycloak, APIs and Traefik is coordinated according to the changed material. Rotate with confidence overlap and check SAN, validity and chain before cutting.

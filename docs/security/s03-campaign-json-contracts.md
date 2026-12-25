@@ -1,10 +1,12 @@
-# Contratos JSON de la campaña S03
+<a id="contratos-json-de-la-campaña-s03"></a>
+# JSON contracts of the S03 campaign
 
-Ejemplos **sanitizados** del esquema 1. Los valores entre `<...>` representan datos privados y no deben copiarse a informes. Los JSON privados de intercambio incluyen `schema`, `campaign_id` y `environment`; el ejecutor rechaza combinaciones incompatibles. Esos JSON son privados (`0600`) dentro de un directorio `0700`. El perfil versionado de PREPARE es un catálogo sin secretos y tiene un contrato propio.
+**sanitizados** of the 1 scheme. Values between `<...>` represent private data and should not be copied to reports. Private exchange JSON include `schema`, `campaign_id` and `environment`; the executor rejects incompatible combinations. These JSON are private (`0600`) within a `0700` directory. The PREPARE's versioned profile is a non-secret catalogue and has its own contract.
 
-## Perfil versionado de PREPARE
+<a id="perfil-versionado-de-prepare"></a>
+## PREPARE-versioned profile
 
-El [perfil de ejemplo](s03-campaign-example.json) es el catálogo de recursos desechables, sin secretos. Usa `schema=1`, `organizations` con alias único y `news_generation_limit`, e `identities` con alias único, `kind=gui|oauth`, organización y límite individual. Cada integración OAuth añade `expires_in_hours` y `actions`; el motor exige las acciones de creación y lectura utilizadas por TEST y las coteja con el catálogo de rutas. El perfil admite una o dos organizaciones y exige al menos una identidad GUI y una OAuth. Los alias no son convenciones de código: determinan los IDs desechables y los nombres del inventario. El límite blockchain es cero en el motor porque la campaña exige Blockchain OFF.
+The [example profile](s03-campaign-example.json) is the catalogue of disposable resources, without secrets. Use `schema=1`, `organizations` with unique alias and `news_generation_limit`, and `identities` with unique alias, `kind=gui|oauth`, organization and individual limit. Each OAuth integration adds `expires_in_hours` and `actions`; the engine requires the creation and reading actions used by TEST and the collates with the routing catalogue. The profile supports one or two organizations and requires at least one GUI identity and one OAuth. The aliases are not code conventions: they determine the disposable IDs and the inventory names. The blockchain limit is zero in the engine because the campaign demands Blockchain OFF.
 
 ## `manifest.json` — PREPARE → TEST
 
@@ -46,9 +48,10 @@ El [perfil de ejemplo](s03-campaign-example.json) es el catálogo de recursos de
 }
 ```
 
-No contiene kubeconfig, contraseñas de Keycloak Admin, credenciales MongoDB ni clave mTLS. El perfil de ejemplo cubre tres GUI y tres OAuth; otros perfiles determinan los alias concretos. El fichero solo se transfiere al host de TEST por el canal autorizado.
+It does not contain kubeconfig, Keycloak Admin passwords, MongoDB credentials, or mTLS key. The example profile covers three GUI and three OAuth; other profiles determine the specific aliases. The file is only transferred to the TEST host via the authorized channel.
 
-## `admin-state.json` — permanece en el host administrativo
+<a id="admin-statejson--permanece-en-el-host-administrativo"></a>
+## `admin-state.json` - remains in the administrative host
 
 ```json
 {
@@ -67,9 +70,10 @@ No contiene kubeconfig, contraseñas de Keycloak Admin, credenciales MongoDB ni 
 }
 ```
 
-Se actualiza tras cada alta; una creación parcial conserva los IDs conocidos. TEST no lee este fichero.
+It is updated after each discharge; a partial creation retains known IDs. TEST does not read this file.
 
-## `e2e-budget.json` y `test-results.json` — TEST
+<a id="e2e-budgetjson-y-test-resultsjson--test"></a>
+## `e2e-budget.json` and `test-results.json` — TEST
 
 ```json
 {
@@ -80,7 +84,7 @@ Se actualiza tras cada alta; una creación parcial conserva los IDs conocidos. T
 }
 ```
 
-La reserva anterior cuenta aunque el resultado sea incierto. TEST exporta aparte el resultado sanitizado:
+The previous reservation counts even if the result is uncertain. TEST exports the sanitized result apart:
 
 ```json
 {
@@ -97,10 +101,11 @@ La reserva anterior cuenta aunque el resultado sea incierto. TEST exporta aparte
 }
 ```
 
-`test-results.json` no contiene contraseñas, secretos OAuth ni JWT. CLEANUP verifica cada ID de orden contra el principal y la organización del inventario administrativo antes de borrarlo. Los resultados pueden estar incompletos tras una interrupción; CLEANUP también reconcilia órdenes por las identidades exactas de la campaña.
+`test-results.json` does not contain passwords, OAuth secrets or JWT secrets. CLEANUP verifies each order ID against the main and organization of the administrative inventory before deleting it. The results may be incomplete after a break; CLEANUP also reconciles orders for the exact identities of the campaign.
 
-## Intercambio de acciones administrativas durante TEST
+<a id="intercambio-de-acciones-administrativas-durante-test"></a>
+## Exchange of administrative actions during TEST
 
-Cuando TEST se detiene con `WAITING_ADMIN`, escribe `admin-request.json` con `schema`, `campaign_id`, `environment`, `alias`, `sequence` y `action` (`rotate`, `suspend` o `reactivate`). El host valida que el alias pertenezca a una integración desechable del inventario, ejecuta el provisionador S03 con plan/hash y devuelve `admin-response.json` con los mismos campos, `request_sha256` y `status=APPLIED`. La respuesta de rotación contiene la nueva credencial desechable y se transfiere exclusivamente por el canal privado a TEST. Ninguno de estos archivos contiene credenciales administrativas. `lifecycle-private.json`, con el JWT previo a la suspensión, permanece solo en TEST y se elimina al completar el ciclo. Un diario administrativo en estado `started` detiene reintentos automáticos de una operación incierta.
+When TEST stops with `WAITING_ADMIN`, it writes `admin-request.json` with `schema`, `campaign_id`, `environment`, `alias`, `sequence` and `action` (`rotate`, `suspend` or `reactivate`). The host validates that the alias belongs to a disposable integration of the inventory, runs the S03 with plan / hash and returns `admin-response.json` with the same fields, `request_sha256` and `status=APPLIED`. The rotation response contains the new disposable credential and is transferred exclusively through the private channel to TEST. None of these files contain administrative credentials. `lifecycle-private.json`, with the pre-suspension JWT, remains only in TEST and is eliminated when the cycle is completed. An administrative diary in `started` state stops automatic retracts of an uncertain operation.
 
-Los JSON `deployment-on.json` y `deployment-off.json` son evidencias privadas del despliegue externo. Su esquema se define en [run-s03-campaign.md](run-s03-campaign.md#contrato-de-evidencia-de-despliegue); no contienen credenciales ni son órdenes de despliegue.
+JSON `deployment-on.json` and `deployment-off.json` are private evidence of external deployment. Its scheme is defined in [run-s03-campaign.md](run-s03-campaign.md#contrato-de-evidencia-de-despliegue); they do not contain credentials or are orders of deployment.

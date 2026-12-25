@@ -23,14 +23,14 @@ Enter the secret without writing it in the shell history:
     export ASSERMETRY_KEYCLOAK_CLIENT_SECRET
     echo
 
-Para forzar el flujo `client_credentials`, no definas un token estático ni
-credenciales de usuario:
+To force the `client_credentials` flow, do not define a static token or
+User credentials:
 
     unset ASSERMETRY_ACCESS_TOKEN
     unset ASSERMETRY_USERNAME
     unset ASSERMETRY_PASSWORD
 
-El script solicita el token en el endpoint OpenID Connect con:
+The script requests the token in the OpenID Connect endpoint with:
 
     grant_type=client_credentials
     client_id=TrustNewsApi
@@ -98,7 +98,8 @@ To measure behavior without any cached responses, indicate the direct URL of Evi
 
 This option only cleans `evidence_search_cache_v2`. It does not remove domain profiles or modify `source_routes_v2`.
 
-## 6. Analizar resultados
+<a id="6-analizar-resultados"></a>
+## 6. Analyse results
 
 List of saved executions:
 
@@ -111,7 +112,7 @@ The reports are kept in:
     tests/data/benchmark/artifacts/<batch-id>/report.md
     tests/data/benchmark/artifacts/<batch-id>/summary.json
 
-Compara dos ejecuciones concretas:
+Compare two specific executions:
 
     python3 tests/llm-benchmark/llm-benchmark.py compare \
       --database tests/data/benchmark/artifacts/history.sqlite \

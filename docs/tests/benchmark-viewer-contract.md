@@ -1,89 +1,98 @@
-# Contrato de órdenes para el visor (`order-diagnostic-v1`)
+<a id="contrato-de-órdenes-para-el-visor-order-diagnostic-v1"></a>
+# contract of orders for the Viewer (`order-diagnostic-v1`)
 
-Este contrato define **un diagnóstico por orden y repetición guardadas**. El visor lee el diagnóstico como índice de navegación y usa los artefactos originales para abrir datos completos. No se aplica a ejecuciones directas sin `order_id`, ni transforma campañas antiguas.
+This contract defines **a diagnosis by order and resuscitation saved**. The Viewer reads the diagnosis as a navigation index and uses the original artifacts to open complete data. It does not apply to direct executions without `order_id`, nor does it transform old campaigns.
 
-Archivos de la fase 0:
+0 phase files:
 
-- Esquema: `tests/evaluation/viewer/order-diagnostic-v1.schema.json`.
-- Validación de identidades y referencias: `tests/evaluation/viewer_contract.py`.
-- Muestra autocontenida: `tests/data/evaluation/resources/viewer-fixtures/order-diagnostic-v1.json`.
+- Schemes: `tests/evaluation/viewer/order-diagnostic-v1.schema.json`.
+- Identity and reference validation: `tests/evaluation/viewer_contract.py`.
+- Self-contained sample: `tests/data/evaluation/resources/viewer-fixtures/order-diagnostic-v1.json`.
 
-Las ejecuciones `--publish` y las importaciones `--order` publican `<parent_run_id>-viewer.json` junto a `<parent_run_id>-order.json` y los `<run_id>.json` existentes. La ruta se resolverá **dentro de la carpeta de campaña**; `artifact_refs` contiene rutas relativas a esa carpeta. El builder `tests/evaluation/viewer/build.py` escribe el JSON mediante la utilidad atómica de artefactos. La fixture ilustra el contrato: sus rutas relativas son ejemplos y no corresponden a archivos de orden reales.
+Executions `--publish` and imports `--order` published `<parent_run_id>-viewer.json` with `<parent_run_id>-order.json` and `<run_id>.json` existing. The route will be solved **inside the campaign folder**; `artifact_refs` contains routs concerning that folder. `tests/evaluation/viewer/build.py` writes the JSON The fixture illustrates the contract: its relative routs are examples and do not correspond to real order files.
 
-## Identidad y cardinalidad
+<a id="identidad-y-cardinalidad"></a>
+## Identity and cardinality
 
-`identity` incluye `campaign_id`, `dataset_id`, `order_id` y `repetition` (desde 1). `parent_run_id` es opcional: existe en el flujo `--publish`, pero puede faltar al importar una orden local. `artifact_refs.order` señala la orden original y `artifact_refs.results` empareja cada `run_id` con su archivo de resultado.
+`identity` includes `campaign_id`, `dataset_id`, `order_id` and `repetition` (from 1). `parent_run_id` is optional: it exists in the `--publish` flow, but may not be available when importing a local order. `artifact_refs.order` points to the original order and `artifact_refs.results` sets each `run_id` with its result file.
 
-`order.generation` aparece **una vez por orden**. `order.assertions[]` contiene todas las afirmaciones generadas, incluidas las que no casan con el dataset. `validations[]` contiene una entrada por (`assertion_id`, `validator_id`), con `run_id` único; cada `run_id` debe figurar exactamente una vez en `artifact_refs.results`. Una afirmación sin validador sigue en `order.assertions[]` sin entrada en `validations[]`. Si la orden falla antes de generar afirmaciones, ambas listas pueden estar vacías y `order.generation` explica el fallo.
+`order.generation` appears **once by** order. `order.assertions[]` contains all the statements generated, including those that do not marry the dataset. `validations[]` contains one input per (`assertion_id`, `validator_id`), with unique `run_id`; each `run_id` must be shown exactly once in `artifact_refs.results`. An unvalidated claim remains in `order.assertions[]` without `validations[]` entry. If the order fails before generating statements, both lists may be empty and `order.generation` explains the failure.
 
-Los `source_id`, `chunk_id` y `context_id` viven **dentro de una validación**. Es válido que dos validaciones tengan `source-1`; no representan necesariamente la misma URL. Una cita se resuelve únicamente contra los contextos entregados en la misma validación. `checks[].observation_refs` usa punteros JSON absolutos al diagnóstico y sirve para saltar del hallazgo a la observación.
+`source_id`, `chunk_id` and `context_id` live **within a** validation. It is valid that two validations have `source-1`; they do not necessarily represent the same URL. A citation is only resolved against the contexts given in the same validation. `checks[].observation_refs` uses absolute JSON pointers to the diagnosis and serves to jump from finding to observation.
 
-## Etapas y estados
+<a id="etapas-y-estados"></a>
+## Stages and states
 
-Cada etapa tiene `execution_status`, `assessment`, `observations` y `checks`:
+Each stage has `execution_status`, `assessment`, `observations` and `checks`:
 
-| Campo | Valores | Significado |
+| Campo | Values | Meaning |
 | --- | --- | --- |
-| `execution_status` | `COMPLETED`, `FAILED`, `SKIPPED`, `NOT_RECORDED` | Qué ocurrió en la ejecución. Una lectura de caché puede estar `COMPLETED` aunque no se hiciera búsqueda nueva. |
-| `assessment` | `PASS`, `FAIL`, `PARTIAL`, `NOT_EVALUATED`, `SKIPPED` | Resultado de las comprobaciones disponibles. Controla el color del nodo. |
-| `missing_reason` | Texto obligatorio para `NOT_EVALUATED` y `SKIPPED` | Explica por qué no hay juicio o por qué se omitió la etapa. |
-| `observations` | Objeto | Datos realmente recogidos; su estructura depende de la etapa y puede crecer sin cambiar esta versión. |
-| `checks` | Lista de `{code,status,detail,observation_refs?}` | Juicios automáticos con fundamento en observaciones. Pueden coexistir comprobaciones superadas y fallidas. |
+| `execution_status` | `COMPLETED`, `FAILED`, `SKIPPED`, `NOT_RECORDED` | What happened in the execution. A cache reading may be `COMPLETED` even if no new search was made. |
+| `assessment` | `PASS`, `FAIL`, `PARTIAL`, `NOT_EVALUATED`, `SKIPPED` | The result of the available checks. Control the color of the node. |
+| `missing_reason` | Mandatory text for `NOT_EVALUATED` and `SKIPPED` | It explains why there is no trial or why the stage was omitted. |
+| `observations` | Subject matter | Data actually collected; its structure depends on the stage and can grow without changing this version. |
+| `checks` | List of `{code,status,detail,observation_refs?}` | Automatic trials based on observations. There may be overrun and failed checks. |
 
-`NOT_RECORDED` indica una laguna de captura. `SKIPPED` indica una etapa que deliberadamente no se ejecutó. `NOT_EVALUATED` permite mostrar observaciones sin afirmar su corrección. La falta de `acceptable_domains` deja la calidad del Router en `NOT_EVALUATED`, aunque se conozcan los dominios. Citar un par válido (`source_id`, `context_id`) prueba identidad y elegibilidad; la pertinencia o apoyo semántico exige referencias revisadas o anotación humana.
+`NOT_RECORDED` indicates a catch lagoon. `SKIPPED` indicates a stage that was deliberately not executed. `NOT_EVALUATED` allows to show observations without affirming its correction. The lack of `acceptable_domains` leaves the Router quality in `NOT_EVALUATED`, even if the domains are known. Citing a valid pair (`source_id`, `context_id`) test identity and eligibility; semantic relevance or support requires revised references or human notation.
 
-Las etapas de cada validación son `router`, `evidence_search`, `handoff`, `llm`, `citations` y `consensus`. Sus observaciones podrán incluir:
+The stages of each validation are `router`, `evidence_search`, `handoff`, `llm`, `citations` and `consensus`. Their comments may include:
 
-| Etapa | Observaciones previstas |
+| Etapa | Planned comments |
 | --- | --- |
-| Generate Assertions (`order.generation`) | Configuración, intentos/reparación, afirmaciones esperadas/generadas y emparejamiento. |
-| Router | Estado de ruta/caché, consultas de descubrimiento, URLs, candidatos, clasificaciones, descartes y desglose de puntuación. |
-| Evidence Search | Plan y consultas realmente ejecutadas, filtros, URLs, descargas, chunks completos, puntuación desglosada y contextos. |
-| Handoff | Hash recuperado y hash de entrada del validador. |
-| LLM | Configuración, tiempos, error resumido, veredicto original y efectivo. |
-| Citations | Pares citados, contexto entregado, elegibilidad y motivo del rechazo. |
-| Consensus | Votos, pesos, abstenciones, errores, veredicto y código de decisión. |
+| Generate Assertions (`order.generation`) | Configuration, attempts / repair, expected / generated statements and matching. |
+| Router | Root / cache status, discovery consultations, URLs, candidates, classifications, discards and score breakdown. |
+| Evidence Search | Plan and consultations actually executed, filters, URLs, downloads, full chunks, broken score and contexts. |
+| Handoff | Hash recovered and hash input of the validator. |
+| LLM | Configuration, times, summary error, original and effective verdict. |
+| Citations | The parties referred to above, the context given, eligibility and the reason for the rejection. |
+| Consensus | Votes, weights, abstentions, errors, verdict and decision code. |
 
-En una ruta `FRESH` se presenta la decisión cacheada y se marca que la consulta de descubrimiento **no se ejecutó en esa orden**. Lo mismo vale para Evidence Search con `cached=true`: la consulta del plan puede mostrarse, pero `executed=false`. Una URL o chunk descartado se registra con motivo; el texto de todos los chunks queda en la traza de evaluación, incluso si no se seleccionó.
+A `FRESH` route presents the cached decision and marks that the **discovery query was not executed in that** order. The same applies to Evidence Search with `cached=true`: the plan consultation may be shown, but `executed=false`. A deleted URL or chunk is recorded with motive; the text of all chunks is left in the evaluation track, even if it was not selected.
 
-## Observaciones, juicios y anotaciones
+<a id="observaciones-juicios-y-anotaciones"></a>
+## Observations, trials and annotations
 
-`observations` conserva lo visto; `checks` contiene conclusiones automáticas. No se escriben evaluaciones humanas en el artefacto original. Si se aprueban las anotaciones manuales, vivirán en un archivo lateral versionado, referido a `order_id`, `run_id` y un puntero JSON. Ese formato se decidirá en la fase 6.
+`observations` retains the view; `checks` contains automatic conclusions. No human assessments are written in the original artifact. If the manual notes are approved, they will live in a versioned side file, referring to `order_id`, `run_id` and a JSON pointer. This format will be decided in the 6 phase.
 
-Los artefactos de evaluación pueden contener texto de noticias y chunks. El visor los muestra como texto, nunca como HTML ejecutable. La captura detallada se activa solo en evaluación; el esquema no requiere prompts completos, respuestas crudas del proveedor ni credenciales. Los hashes y los códigos de error permiten diagnosticar la entrega y los fallos sin esos datos.
+The evaluation devices may contain news and chunks. The viewer shows them as text, never as executable HTML. The detailed capture is activated only in evaluation; the scheme does not require complete prompts, raw responses of the provider or credentials. Hashes and error codes allow for the diagnosis of delivery and failure without such data.
 
-## Validación de la muestra
+<a id="validación-de-la-muestra"></a>
+## Validation of the sample
 
-Desde la raíz del repositorio:
+From the root of the repository:
 
 ```bash
 PYTHONPATH=tests python3 -m pytest tests/evaluation/test_viewer_contract.py -q
 ```
 
-La muestra cubre dos afirmaciones y dos validadores, una ruta `FRESH` reutilizada, una descarga fallida, chunks elegidos y descartados, un resultado de Evidence Search cacheado, una cita a `source_id` inexistente y una etapa `NOT_EVALUATED`. Las pruebas comprueban también referencias cruzadas inválidas.
+The sample covers two statements and two validators, one reused `FRESH` route, one failed download, chosen and discarded chunks, a result of Caught Evidence Search, a non-existing `source_id` citation and a `NOT_EVALUATED` stage. The evidence also checks invalid cross-references.
 
-## Captura por orden
+<a id="captura-por-orden"></a>
+## Order capture
 
-La orden fija `evaluation` con versión `evaluation-context-v1`, nivel `OFF`, `SUMMARY` o `FULL`, caché `WARM` o `COLD` e identificador de ejecución. El predeterminado es `OFF`. La configuración viaja por las correlaciones y mensajes Kafka; `news-handler` rechaza una respuesta que declare una política distinta de la guardada. Un mensaje antiguo sin política se interpreta como `OFF`. La captura exige una identidad autorizada por el servidor; `FULL` exige `EVALUATION_ARTIFACT_ROOT` privado y disponible antes de aceptar la orden. La captura fallida no cambia el veredicto, y su manifiesto indica `NOT_CAPTURED`, `TRUNCATED` o `COMPLETE`.
+The `evaluation` order is fixed with `evaluation-context-v1` version, `OFF` level, `SUMMARY` or `FULL`, `WARM` or `COLD` cache and execution identifier. The default is `OFF`. The configuration travels through the Kafka correlations and messages; `news-handler` rejects a response that states a policy other than that of the saved. An old message without politics is interpreted as `OFF`. The capture requires an identity authorized by the server; `FULL` requires private and available `EVALUATION_ARTIFACT_ROOT` before accepting the order. The failed capture does not change the verdict, and its manifesto indicates `NOT_CAPTURED`, `TRUNCATED` or `COMPLETE`.
 
-Los datos funcionales conservan veredicto, estados, errores, evidencias recuperadas y usadas, citas verificadas, dominios seleccionados, política de búsqueda, modelo, uso LLM y tiempos visibles en los tres niveles. `OFF` elimina `evaluation_trace`, `evaluation_citation_trace`, `provider_trace`, `retrieval_summary`, `evaluation_chunks` y `chunks_metadata` de Kafka y de la persistencia ordinaria. `SUMMARY` conserva recuentos, estados y métricas compactas. `FULL` escribe el detalle en artefactos privados con hash SHA-256 y referencias verificables; Kafka y Mongo reciben un manifiesto, no el texto masivo. Los límites actuales son 8 MiB por artefacto, 32 MiB por validación y 128 MiB por orden, con retención declarada de 30 días. La disponibilidad del volumen compartido y su borrado deben verificarse operativamente antes de usar `FULL` en un entorno real.
+Functional data retain verdict, states, errors, evidence recovered and used, verified citations, selected domains, search policy, model, use LLM and visible times on all three levels. `OFF` eliminates `evaluation_trace`, `evaluation_citation_trace`, `provider_trace`, `retrieval_summary`, `evaluation_chunks` and `chunks_metadata` from Kafka and from ordinary persistence. `SUMMARY` retains compact counts, states and metrics. `FULL` writes the detail in private artifacts with SHA-256 hash and verifiable references; Kafka and Mongo receive a manifesto, not the mass text. The current limits are 8 MiB per artifact, 32 MiB per validation and 128 MiB per order, with 30 days declared retention. The availability of the volume sharing and its erasing should be checked operationally before using `FULL` in a real environment.
 
-Generate Assertions conserva metadatos de proveedor, modelo, temperatura, versión, duración, estado, tipo de error, número de afirmaciones, reparación y llamadas estructuradas cuando el nivel solicita captura. No registra prompts, respuestas crudas ni credenciales. Si la captura no estaba activa, el visor debe indicar que la traza no se registró.
+Generate Assertions retains metadata of provide, model, temperature, version, duration, state, type of error, number of statements, repair and structured calls when the level requests capture. No prompts, raw answers, or credentials. If the capture was not active, the viewer should indicate that the trace was not recorded.
 
-Las anotaciones adicionales de un caso pueden incluir `source_excerpt` (texto literal de `news`), `expected_topic_code`, `expected_evidence_kind` y `expected_context` con listas de nombres de entidades, lugares y valores temporales, más una jurisdicción parcial. El emparejamiento de afirmaciones y la detección de pérdidas léxicas son aproximaciones explícitas; no certifican fidelidad semántica.
+Additional entries in a case may include `source_excerpt` (`news` text), `expected_topic_code`, `expected_evidence_kind` and `expected_context` with lists of entity names, places and time values, plus a partial jurisdiction. The matching of claims and the detection of lexic losses are explicit approaches; they do not certify semantic fidelity.
 
-## Captura disponible desde la fase 4
+<a id="captura-disponible-desde-la-fase-4"></a>
+## Capture available from 4 phase
 
-Con `FULL` por orden, el validador envía el contexto de evaluación a Router y Evidence Search. En una respuesta fresca, `evaluation_trace.query_execution` registra plan/estado de cada petición, proveedor, filtros, URLs y decisión de deduplicación o límite; `policy_drops` identifica descartes por tipo oficial. `evidences[].evaluation_chunks` contiene los chunks extraídos, incluidos los no seleccionados, con texto, puntuación, posición, decisión y `context_ids`. Este detalle queda en el artefacto privado; la caché compartida no lo conserva.
+With `FULL` per order, the validator sends the evaluation context to Router and Evidence Search. In a fresh response, `evaluation_trace.query_execution` records plan / status of each request, provide, filters, URLs and decision on duplication or limit; `policy_drops` identifies discards by official type. `evidences[].evaluation_chunks` contains the chunks extracted, including those not selected, with text, score, position, decision and `context_ids`. This detail is left in the private artifact; the shared cache does not keep it.
 
-La captura de chunks exige búsqueda fresca y descarga de texto correcta. Con caché `WARM`, `chunk_detail=NOT_RECORDED_ON_CACHE_HIT` y `query_execution=[]`; los chunks descartados no se pueden reconstruir desde la caché compartida. La orden puede solicitar `COLD` si Router y Evidence Search tienen `EVALUATION_ALLOW_COLD=true`; para ejecuciones directas usar `--cache COLD`. Una descarga fallida conserva URL, estado, error y tipo de contenido cuando están disponibles. La puntuación no certifica apoyo semántico.
+The capture of chunks requires fresh search and correct text download. With cache `WARM`, `chunk_detail=NOT_RECORDED_ON_CACHE_HIT` and `query_execution=[]`; the discarded chunks cannot be rebuilt from the shared cache. The order can request `COLD` if Router and Evidence Search have `EVALUATION_ALLOW_COLD=true`; for direct executions use `--cache COLD`. A failed download retains URL, status, error and type of content when available. The score does not certify semantic support.
 
-## Citas y consenso (fase 5)
+<a id="citas-y-consenso-fase-5"></a>
+## citations and consensus (5 phase)
 
-Con `FULL`, el validador conserva `evaluation_citation_trace` como artefacto privado con los `source_id`, `context_id` y `supports` originales declarados por el LLM y los códigos de auditoría. El snapshot resuelve cada par contra los contextos entregados **en esa validación** y distingue fuente inexistente, contexto inexistente y contexto no citable. En órdenes sin traza usa las citas normalizadas y la auditoría disponible; una cita rechazada cuyo ID original no persiste puede quedar sin detalle individual. La etapa de consenso copia motivo, distribución y votos/pesos resumidos de `assertion_results`, sin replicar los textos completos de `details`.
+With `FULL`, the validator retains `evaluation_citation_trace` as a private device with the original `source_id`, `context_id` and `supports` declared by the LLM and audit codes. The snapshot resolves each pair against the contexts delivered **in that validation** and distinguishes non-existing source, non-existing context and non-citable context. In unprocessed orders use the standard citations and the available audit; a rejected citation whose original ID does not persist can be left without individual detail. The consensus stage copies `assertion_results`'s motive, distribution and summary votes / weights, without replicating the full `details` texts.
 
-## Traza detallada de Source Router (fase 3)
+<a id="traza-detallada-de-source-router-fase-3"></a>
+## Detailed track of Source Router (3 phase)
 
-`X-Evaluation-Run-ID` en las llamadas directas antiguas solicita `FULL` si no se declara otro nivel. La respuesta transporta `evaluation_capture`; el detalle de `evaluation_trace` se recupera del artefacto privado autorizado, sin alterar la ruta persistida. `cache_lookup` indica `FRESH`, `STALE`, `MISSING` o `BYPASSED_COLD`; `planned_queries[]` separa consulta prevista de consulta ejecutada y `query_execution[]` guarda por llamada proveedor, URL devuelta, dominio normalizado, decisión (`RETAINED`, `DUPLICATE_DOMAIN`, `EMPTY_URL`, `INVALID_DOMAIN`) y error tipado. `classification[]` conserva tipo, autoridad, jurisdicción, coincidencias, puntuación base exacta y por componentes, elegibilidad y motivos de exclusión. `ranking[]` enumera todos los candidatos de ruta con base, bonificación de idioma, puntuación final, rango o descarte (`RANK_LIMIT`, `PROFILE_MISSING`). `profile_fallback_candidates[]` informa por qué se reutilizó o rechazó cada perfil, y `preserved_domains[]` separa candidatos retenidos de una ruta previa.
+`X-Evaluation-Run-ID` identifies an execution and only retains `OFF`. Direct calls must explicitly declare `X-Evaluation-Level: SUMMARY` or `FULL` and have server authorization. Prod only supports OFF / WARM and rejects SUMMARY / FULL / COLD. The response carries `evaluation_capture`; the detail of `evaluation_trace` is recovered from the authorized private device, without altering the persistent route. `cache_lookup` indicates `FRESH`, `STALE`, `MISSING` or `BYPASSED_COLD`; `planned_queries[]` separates planned consultation run and `query_execution[]` saves by call provider, URL returned, standard domain, decision (`RETAINED`, `DUPLICATE_DOMAIN`, `EMPTY_URL`, `INVALID_DOMAIN`) and typed error. `classification[]` retains type, authority, jurisdiction, coincidences, exact and component base score, eligibility and reasons for exclusion. `ranking[]` lists all route candidates with base, language bonus, final score, range or discard (`RANK_LIMIT`, `PROFILE_MISSING`). `profile_fallback_candidates[]` reports why each profile was reused or rejected, and `preserved_domains[]` separates retained candidates from a previous route.
 
-Una ruta fresca de caché no ejecuta descubrimiento en esa orden: `execution_detail=NOT_EXECUTED_CACHE`, `query_execution=[]`. Las listas de diagnóstico guardadas se etiquetan `diagnostics_origin=stored_route`; sus URLs y motivos históricos individuales no se reconstruyen. El ranking mostrado se calcula con los perfiles actuales y conserva `classification_components=NOT_STORED_IN_ROUTE` para no presentar un desglose histórico inventado. Un fallo parcial de clasificación conserva el dominio con `NO_VALID_CLASSIFICATION`, sin atribuir una causa individual no observada al LLM.
+A fresh cache route does not make a discovery in that order: `execution_detail=NOT_EXECUTED_CACHE`, `query_execution=[]`. The stored diagnostic lists are labeled `diagnostics_origin=stored_route`; their individual URLs and historical motifs are not rebuilt. The ranking shown is calculated with current profiles and retains `classification_components=NOT_STORED_IN_ROUTE` to not present an invented historical breakdown. A partial classification failure retains the domain with `NO_VALID_CLASSIFICATION`, without attributing an individual cause not observed to LLM.

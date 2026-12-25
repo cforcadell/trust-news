@@ -1,19 +1,21 @@
 ---
 name: assermetry-e2e-chain
-description: Rastrear, implementar o probar la cadena completa de una orden Assermetry desde publicación hasta cierre LIGHT o BLOCKCHAIN, incluidos Kafka, evidencias, validadores y pruebas E2E.
+description: "Trace, implement, or test the complete Assermetry order chain from publication through LIGHT or BLOCKCHAIN closure, including Kafka, evidence, validators, and E2E tests."
 ---
 
-# Cadena E2E de órdenes
+<a id="cadena-e2e-de-órdenes"></a>
+# E2E Order Chain
 
-Usa `docs/architecture/kafka-messaging-and-use-cases.md` como mapa inicial y verifica cada salto en `api/news-handler/main.py`, `api/common/utils/kafka_contracts.py`, `api/common/models/async_models.py` y los workers. No presupongas que una secuencia histórica del documento coincide con el checkout actual.
+Use `docs/architecture/kafka-messaging-and-use-cases.md` as the initial map and verify each hop in `api/news-handler/main.py`, `api/common/utils/kafka_contracts.py`, `api/common/models/async_models.py`, and the workers. Do not assume that a historical sequence in the document matches the current checkout.
 
-## Recorrido que debe quedar trazable
+<a id="recorrido-que-debe-quedar-trazable"></a>
+## Path That Must Remain Traceable
 
-1. Publicación por Gateway → reserva de cuota → orden y `order_id` en News Handler → solicitud/respuesta de Generate Assertions.
-2. LIGHT: documento canónico, asignación de validadores, solicitudes/respuestas Kafka y evidencia obtenida por `validate-asertions` → Source Router → Evidence Search cuando la política lo requiere. No exige IPFS ni transacción blockchain.
-3. BLOCKCHAIN: documento a IPFS, registro por `news-chain`, asignaciones, validación e integridad en IPFS/contrato. Comprueba los eventos y solicitudes reales del código antes de afirmar cómo se despierta cada worker.
-4. En ambos modos, News Handler consolida respuestas, votos y estados. Revisa duplicados, respuestas tardías, cierres por plazo, `VALIDATED_AUTOMATICALLY`, errores y ausencia de validadores sin inventar votos. HTTP 202 sólo acredita aceptación inicial.
+1. Publication through Gateway → quota reservation → order and `order_id` in News Handler → Generate Assertions request/response.
+2. LIGHT: canonical document, validator assignment, Kafka requests/responses, and evidence obtained through `validate-asertions` → Source Router → Evidence Search when the policy requires it. This does not require IPFS or a blockchain transaction.
+3. BLOCKCHAIN: document in IPFS, registration through `news-chain`, assignments, validation, and integrity in IPFS/the contract. Check actual code events and requests before claiming how each worker is triggered.
+4. In both modes, News Handler consolidates responses, votes, and states. Review duplicates, late responses, deadline closure, `VALIDATED_AUTOMATICALLY`, errors, and missing validators without inventing votes. HTTP 202 proves only initial acceptance.
 
-Para pruebas, empieza por contratos y casos de `tests/api/`, luego `tests/frontend/e2e/run-regression.js --validate` para validar configuración; esa opción no ejecuta órdenes. La E2E real de `tests/frontend/e2e/README.md` y `scripts/security/run_s03_campaign.py` puede gastar cuota, LLM e infraestructura: usa sólo campaña y presupuesto autorizados, cuenta también escrituras fallidas o ambiguas y conserva `order_id`, diario y plan de limpieza. Distingue fixture local, kind y Hetzner/K3s; verifica estado terminal y evidencia de cada salto antes de declarar PASS.
+For tests, start with the contracts and cases in `tests/api/`, then use `tests/frontend/e2e/run-regression.js --validate` to validate configuration; that option does not execute orders. Real E2E tests in `tests/frontend/e2e/README.md` and `scripts/security/run_s03_campaign.py` can consume quota, LLM calls, and infrastructure: use only an authorized campaign and budget, count failed or ambiguous writes too, and retain `order_id`, the log, and the cleanup plan. Distinguish local fixtures, kind, and Hetzner/K3s; verify terminal state and evidence for each hop before declaring PASS.
 
-Un prompt E2E debe indicar modo, entorno, identidad, presupuesto, precondiciones, observables por salto, condición de parada, tratamiento de incertidumbre y limpieza exacta.
+An E2E prompt must specify mode, environment, identity, budget, prerequisites, observables per hop, stopping condition, uncertainty handling, and exact cleanup.

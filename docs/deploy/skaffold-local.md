@@ -4,15 +4,16 @@ Runbook of the local environment with Kind and non-productive profiles of Skaffo
 
 The shared procedures are in [`k8s-common.md`](k8s-common.md), the current version status in [`version.md`](../version.md) and the roadmap in [`next_releases.md`](../next_releases.md).
 
-## Guía rápida de la VM local
+<a id="guía-rápida-de-la-vm-local"></a>
+## Quick guide to local VM
 
-1. En la VM, comprobar `kubectl config current-context` (`kind-trust-news`). Solo si falta el clúster, crearlo con `kind create cluster --name trust-news --config kind-config.yaml`. Aplicar `./skaffold deploy -p setup`.
-2. Conservar la CA y los archivos privados existentes. En la primera instalación, preparar S03/S07a como en [infraestructura](#5-infraestructura-local). Ejecutar `./skaffold dev -p infra-basic` **o** `./skaffold dev -p infra`; esperar a Keycloak y MongoDB. Completar MongoDB y los clientes base y de servicio de Keycloak antes de las APIs.
-3. Ejecutar `./skaffold deploy -p traefik` y `./skaffold dev -p apis-frontend`. Mantener `BLOCKCHAIN_ENABLED=OFF` para LIGHT. Skaffold aplica los manifiestos S03/S07a con los insumos preparados.
-4. Para validar Secrets en kind, ejecutar `bash scripts/check_configured_secrets.sh --phase infra` tras desplegar infraestructura y `bash scripts/check_configured_secrets.sh --phase apis` tras desplegar APIs. La fase `infra` solo requiere el Secret del broker; `apis` comprueba además la CA que crea el overlay de APIs y que coincide con la del broker. Se puede repetir ambas comprobaciones cuando las dos fases estén desplegadas.
-5. Abrir Traefik en loopback de la VM, tunelizar `7443` por SSH desde el host y alinear el cliente web OIDC antes del primer login. Comprobar `https://localhost:7443/gui/` y las rutas autenticadas. La aceptación local del camino declarativo S03 quedó cerrada el 13-11-2026 según confirmación del operador; esta evidencia no acredita Hetzner/K3s.
+1. In the VM, check `kubectl config current-context` (`kind-trust-news`). Only if the cluster is missing, create it with `kind create cluster --name trust-news --config kind-config.yaml`. Apply `./skaffold deploy -p setup`.
+2. Keep the CA and existing private files. In the first installation, prepare S03 / S07a as in [infrastructure](#5-infraestructura-local). Run `./skaffold dev -p infra-basic` **o** `./skaffold dev -p infra`; wait for Keycloak and MongoDB. Complete MongoDB and Keycloak base and service customers before APIs.
+3. Run `./skaffold deploy -p traefik` and `./skaffold dev -p apis-frontend`. Keep `BLOCKCHAIN_ENABLED=OFF` for LIGHT. Skaffold applies the S03 / S07a manifests with the inputs prepared.
+4. To validate Secrets in kind, run `bash scripts/check_configured_secrets.sh --phase infra` after deploying infrastructure and `bash scripts/check_configured_secrets.sh --phase apis` after deploying APIs. Phase `infra` requires only the Broker Secret; `apis` also checks the CA that creates the APIs overlay and that matches the one of the broker. Both checks can be repeated when the two phases are deployed.
+5. Open Traefik in VM loopback, tuned `7443` by SSH from the host and aligned the OIDC web client before the first login. Check `https://localhost:7443/gui/` and authenticated routs. The local acceptance of the S03 declarative path was closed the 13-11-2026 according to the operator's confirmation; this evidence does not credit Hetzner / K3s.
 
-En un **clúster existente**, revisar contexto, PVC, CA y archivos locales; no recrear kind ni regenerar material criptográfico en un redespliegue normal. Las campañas [E2E](#92-functional-matrix) son opcionales y no acreditan K3s.
+In an existing **cluster**, review context, PVC, CA and local files; do not recreate kind or regenerate cryptographic material in a normal redeployment. [E2E](#92-functional-matrix) campaigns are optional and do not credit K3s.
 
 ---
 
@@ -21,22 +22,22 @@ En un **clúster existente**, revisar contexto, PVC, CA y archivos locales; no r
 | Scope | State in force |
 | --- | --- |
 | Cluster | Kind, name `trust-news` |
-| Entrada web | `https://localhost:7443/gui/`, preserving hostname by redirecting or tunneling from host |
+| Web entry | `https://localhost:7443/gui/`, preserving hostname by redirecting or tunneling from host |
 | Ingress | Overlay `k8s/ingress/overlays/local` with `host: localhost` |
-| TLS | Secret local `trustnews-origin-tls` generado desde `web_classic/certs/*` |
+| TLS | Local secret `trustnews-origin-tls` generated from `web_classic/certs/*` |
 | Identity | Keycloak with `https://localhost:7443/auth/realms/TrustNews` issuer |
 | APIs | Documentation available by local Skaffold port-forward |
 | Cloudflare | No local intervention |
 | mTLS | Cloudflare rules are not played in Kind |
 | Production | No `prod` or `prod-domain` overlays are deployed |
 
-Perfiles locales:
+Local profiles:
 
-| Perfil | Scope |
+| Profile | Scope |
 | --- | --- |
 | `traefik` | Traefik local, chart `41.0.2` |
-| `blockchain` | Manifiestos de la red privada Geth; inicia a cero réplicas |
-| `news-chain` | Integración blockchain; se aplica al activar el modo ON |
+| `blockchain` | Geth private network maneuvers; starts to zero replicas |
+| `news-chain` | Blockchain integration; applied when activating ON mode |
 | `infra-basic` | Basic infrastructure without monitoring |
 | `infra` | Complete infrastructure with Kafdrop, Fluent Bit, Loki and Grafana |
 | `apis-frontend` | APIs, Gateway, frontend e Ingress local |
@@ -69,30 +70,30 @@ Orden:
 
 1. Create or check the Kind cluster.
 2. Crear namespaces.
-3. Preparar la PKI local S03 y el material TLS Kafka S07a antes de Skaffold.
+3. Prepare the local PKI S03 and TLS Kafka S07a material before Skaffold.
 4. Choose `infra-basic` or `infra`.
-5. Run MongoDB bootstrap; con Keycloak listo, comprobar el realm y los clientes
-   base y reconciliar clientes de servicio S03 si aún no existen los
-   `s03-client.env` locales.
-6. Desplegar `traefik` y `apis-frontend` en LIGHT.
-7. Alinear el cliente web/issuer local y configurar cuotas y datos funcionales.
-8. Activar blockchain solo si se va a probar un flujo auditable; desplegar o
-   verificar el contrato entonces.
+5. Run MongoDB bootstrap; with Keycloak ready, check the realm and customers
+   and reconcile S03 service customers if there are not yet
+   Local `s03-client.env`.
+6. Unfold `traefik` and `apis-frontend` in LIGHT.
+7. Aligning the local web / issue client and setting up quotas and functional data.
+8. Activate lockchain only if an auditable flow is to be tested; deploy or
+   check the contract then.
 9. Run the local validation matrix.
 
-En redespliegues con CA y credenciales conservadas, los perfiles aplican S03/S07a sin activador posterior.
+In redeployments with CA and preserved credentials, the profiles apply S03 / S07a without later activator.
 
 ---
 
 ## 3. Cluster and namespaces
 
-Solo si falta el clúster, crearlo:
+Only if the cluster is missing, create it:
 
 ```bash
 kind create cluster --name trust-news --config kind-config.yaml
 ```
 
-Crear o comprobar namespaces con el perfil idempotente:
+Create or check namespaces with the idempotent profile:
 
 ```bash
 ./skaffold deploy -p setup
@@ -123,25 +124,25 @@ Additional cleaning of Docker images or volumes is executed separately and only 
 LIGHT starts without this profile. A direct Skaffold deployment of the
 blockchain profile leaves its StatefulSets at zero replicas.
 
-Tras tener `infra`/`infra-basic` y `apis-frontend` activos, habilita el modo:
+After having `infra` / `infra-basic` and `apis-frontend` active, enable the mode:
 
 ```bash
 BLOCKCHAIN_ENABLED=ON bash scripts/k8s/set-blockchain-mode.sh
 ```
 
-El script aplica `blockchain`, escala los tres StatefulSets de Geth, despliega
-`news-chain` y reinicia las APIs afectadas cuando la red está lista. Kafka,
-los workers LIGHT y `news-handler` siguen activos en ambos modos. Para volver
-a LIGHT, bloquea nuevas órdenes auditables, verifica que no queden órdenes
-BLOCKCHAIN en curso y escala los pods accesorios a cero:
+The script applies `blockchain`, scale the three Geth StatefulSet, unfold
+`news-chain` and restart the affected APIs when the network is ready. Kafka,
+workers LIGHT and `news-handler` are still active in both ways. To come back
+a LIGHT, blocks new auditable orders, checks that no orders remain
+BLOCKCHAIN in progress and scale the accessories pods to zero:
 
 ```bash
 BLOCKCHAIN_ENABLED=OFF bash scripts/k8s/set-blockchain-mode.sh
 ```
 
-No uses `skaffold dev -p blockchain` ni escalados manuales como cambio de
-modo: el perfil por diseño conserva Geth en cero réplicas hasta que el script
-lo active.
+Do not use `skaffold dev -p blockchain` or hand-scaled as a change of
+mode: the design profile keeps Geth in zero replicas until the script
+It's active.
 
 Check nodes and logs:
 
@@ -181,11 +182,12 @@ The second execution verifies the power and should not create duplicate categori
 
 ---
 
-## 5. Infraestructura local
+<a id="5-infraestructura-local"></a>
+## 5. Local infrastructure
 
-Antes de ejecutar `infra-basic` o `infra` en un kind nuevo, preparar la PKI
-S03 fuera del repositorio. El script crea los enlaces ignorados que necesitan
-los `secretGenerator` locales de Skaffold:
+Before running `infra-basic` or `infra` in a new kind, prepare the PKI
+S03 out of the repository. The script creates the ignored links you need
+the local `secretGenerator` of Skaffold:
 
 ```bash
 python3 scripts/security/s03_local_pki.py --output-dir /tmp/s03-kind-pki
@@ -193,7 +195,7 @@ python3 scripts/security/s07a_local_kafka_tls.py --pki-dir /tmp/s03-kind-pki
 python3 scripts/security/render_s03_runtime.py --check
 ```
 
-Conservar `/tmp/s03-kind-pki` y los archivos ignorados entre redespliegues. Si faltan, seguir [S03](../security/s03-skaffold.md) y [S07a](../security/s07a-kafka-tls.md) antes de continuar; no regenerar una CA o un PKCS12 por separado.
+Store `/tmp/s03-kind-pki` and the files ignored between redeployments. If missing, follow [S03](../security/s03-skaffold.md) and [S07a](../security/s07a-kafka-tls.md) before continuing; do not regenerate a separate CA or PKCS12.
 
 ### 5.1 Basic profile
 
@@ -209,7 +211,8 @@ Mongo Express is available at:
 http://localhost:8081
 ```
 
-### 5.2 Perfil completo
+<a id="52-perfil-completo"></a>
+### 5.2 Profile completo
 
 `infra` adds Kafdrop, Fluent Bit, Loki and Grafana:
 
@@ -238,7 +241,7 @@ With either of the two profiles, then run the common bootstrap:
 
 - [`k8s-common.md - MongoDB bootstrap`](k8s-common.md#7-mongodb-bootstrap).
 
-En la primera instalación, esperar a los servicios y completar el bootstrap:
+In the first installation, wait for the services and complete the bootstrap:
 
 ```bash
 kubectl rollout status deployment/keycloak -n infra
@@ -247,13 +250,13 @@ scripts/k8s/init-mongodb-server.sh
 scripts/k8s/realign-source-routing-mongodb.sh --check
 ```
 
-Skaffold no crea el realm `TrustNews` ni los clientes base `TrustNewsWeb` y `TrustNewsApi`. Restaurarlos o seguir la [configuración de Keycloak](k8s-common.md#8-keycloak-and-assessed-contributions) antes de reconciliar los clientes S03. Para el reconciliador local, abrir temporalmente en otra terminal de la VM:
+Skaffold does not create the `TrustNews` realm or the `TrustNewsWeb` and `TrustNewsApi` base customers. Restore or follow the [Keycloak configuration](k8s-common.md#8-keycloak-and-assessed-contributions) before reconciling the S03 customers. For the local conciliator, temporarily open in another VM terminal:
 
 ```bash
 kubectl port-forward --address 127.0.0.1 -n infra svc/keycloak 18080:8080
 ```
 
-Cerrar ese puerto al terminar la reconciliación.
+Close that port at the end of the reconciliation.
 
 ---
 
@@ -291,19 +294,19 @@ Then deploy APIs and frontends:
 ./skaffold dev -p apis-frontend
 ```
 
-Para el arranque LIGHT, después de aplicar las APIs:
+For LIGHT start, after applying APIs:
 
 ```bash
 BLOCKCHAIN_ENABLED=OFF bash scripts/k8s/set-blockchain-mode.sh
 ```
 
-Los perfiles Skaffold ya incluyen sidecars, TLS, Secrets y rutas S03 en sus
-manifiestos. Las credenciales locales `s03-client.env` siguen ignoradas por
-Git y son reutilizadas en los siguientes despliegues. No se ejecuta un
-activador después de Skaffold. Keycloak debe estar listo antes de reconciliar
-los clients; la CA y los certificados se conservan en `/tmp/s03-kind-pki`.
-El orden completo y el contrato de Secrets están en
-[S03 con Skaffold](../security/s03-skaffold.md).
+The Skaffold profiles already include sidecars, TLS, Secrets and S03 routes in their
+manifest. Local `s03-client.env` credentials remain ignored by
+Git and are reused in the following deploments. A
+Activator after Skaffold. Keycloak must be ready before reconciling
+the customers; CA and certificates are kept in `/tmp/s03-kind-pki`.
+The complete order and contract of Secrets are in
+[S03 with Skaffold](../security/s03-skaffold.md).
 
 Open the full entry:
 
@@ -312,9 +315,9 @@ kubectl port-forward --address 0.0.0.0 \
   -n kube-system svc/traefik 7443:443
 ```
 
-Desde el host, usar el túnel SSH de [1.1](#11-access-from-vm-host). Para otros puertos de diagnóstico, añadir `-L <puerto>:127.0.0.1:<puerto>` solo durante la operación.
+From the host, use the SSH tunnel of [1.1](#11-access-from-vm-host). For other diagnostic ports, add `-L <puerto>:127.0.0.1:<puerto>` only during operation.
 
-Rutas principales:
+main routes:
 
 ```text
 https://localhost:7443/gui/
@@ -322,17 +325,17 @@ https://localhost:7443/backend/docs
 https://localhost:7443/auth/admin/master/console/
 ```
 
-Antes de ejecutar un E2E que publique órdenes, comprobar la ruta OIDC:
+Before running an E2E that publishes orders, check the OIDC route:
 
 ```bash
 curl -k -sS -o /dev/null -w 'OIDC HTTP %{http_code}\n' \
   https://localhost:7443/auth/realms/TrustNews/.well-known/openid-configuration
 ```
 
-`Connection refused` en 7443 indica que falta el túnel. Un error local
-`[Errno 1] Operation not permitted` indica que el proceso no puede abrir
-conexiones desde su sandbox; no demuestra que el secreto del cliente sea
-incorrecto. OIDC 200 confirma la ruta, pero no valida las credenciales.
+`Connection refused` in 7443 indicates that the tunnel is missing. A local error
+`[Errno 1] Operation not permitted` indicates that the process cannot open
+connections from your sandbox; does not show that the customer's secret is
+Wrong. OIDC 200 confirms the route, but does not validate the credentials.
 
 Kind does not play Cloudflare Single Redirects: `/` must be routed and GUI tested directly in `/gui/`. Traefik's middleware removes that prefix before sending the request to the nginx frontend.
 
@@ -345,10 +348,10 @@ WEB_ORIGIN=https://localhost:7443 \
 ./scripts/k8s/infra/reconcile-keycloak-web-prod.sh
 ```
 
-Este mismo paso crea o verifica el client scope `trustnews-gateway-audience`
-y lo asigna por defecto a `TrustNewsWeb` y `TrustNewsApi`, de modo que los
-nuevos access tokens incluyan `aud=TrustNewsGateway`. Si ya había una sesión
-abierta, cerrar sesión y volver a iniciar para obtener un token nuevo.
+This same step creates or verifies the client scope `trustnews-gateway-audience`
+and assigns it by default to `TrustNewsWeb` and `TrustNewsApi`, so that the
+new access tokens include `aud=TrustNewsGateway`. If there was already a session
+open, log in and start again to get a new token.
 
 The browser can display a notice by the local certificate.
 
@@ -382,14 +385,14 @@ The frontend does not finish TLS or proxify `/backend` or `/auth`. Traefik publi
 
 The table uses `localhost` as a canonical reference. For frontend and Keycloak it is preserved by redirection or tunnel. A direct HTTP port-forward displayed by Skaffold can use the private IP of the VM. Services that Skaffold links only to loopback require an explicit tunnel or port-forward with the same network criterion of [1.1](#11-access-from-vm-host).
 
-| Service | URL | Perfil |
+| Service | URL | Profile |
 | --- | --- | --- |
 | Frontend | `https://localhost:7443/gui/` | `apis-frontend` |
 | Admin API Swagger | `http://localhost:8400/docs` | `apis-frontend` |
 | Gateway Swagger | `http://localhost:8500/docs` | `apis-frontend` |
 | Evidence Search Swagger | `http://localhost:8074/docs` | `apis-frontend` |
 | News Handler Swagger | `http://localhost:8072/docs` | `apis-frontend` |
-| News Chain Swagger | `http://localhost:8073/docs` | `news-chain`, solo con blockchain ON |
+| News Chain Swagger | `http://localhost:8073/docs` | `news-chain`, only with blockchain ON |
 | IPFS FastAPI Swagger | `http://localhost:8060/docs` | `apis-frontend` |
 | Assertion Generator Swagger | `http://localhost:8071/docs` | `apis-frontend` |
 | Validator Worker 1 Swagger | `http://localhost:8070/docs` | `apis-frontend` |
@@ -408,10 +411,10 @@ Local validates application and manifests without playing out the external contr
 
 ### 9.1 Render
 
-El Ingress local usa el certificado de `web_classic/certs`. Si se regenera, el
-nombre DNS debe coincidir con `localhost`; el generador reutiliza la clave
-existente y emite un certificado con SAN. Aplicar después el overlay local para
-actualizar `trustnews-origin-tls` en kind:
+The local Ingress uses the `web_classic/certs` certificate. If it regenerates, the
+DNS name should match `localhost`; the generator reuses the key
+existing and issue a certificate with SAN. Apply the local overlay to
+update `trustnews-origin-tls` to kind:
 
 ```bash
 bash web_classic/certs/create_certs.sh localhost
@@ -421,9 +424,9 @@ kubectl kustomize --load-restrictor=LoadRestrictionsNone \
   k8s/ingress/overlays/local | kubectl apply -f -
 ```
 
-En el navegador del host, confiar explícitamente en este certificado local
-autofirmado antes de usar la GUI; en comandos `curl`, pasar `--cacert` como en
-las comprobaciones siguientes. No usar este certificado ni su clave en K3s.
+In the host browser, explicitly rely on this local certificate
+self-signed before using the GUI; in `curl` commands, pass `--cacert` as in
+the following checks. Do not use this certificate or your key in K3s.
 
 ```bash
 kubectl kustomize --load-restrictor=LoadRestrictionsNone \
@@ -466,27 +469,28 @@ Validation should cover:
 
 Expected results of technical checks:
 
-| Caso | Outcome |
+| Case | Outcome |
 | --- | --- |
-| API protegida sin token | `401` or `403` according to layer |
+| Protected API without a token | `401` or `403` according to layer |
 | Method not permitted | `405` |
-| Cuerpo superior a 5 MiB | `413` |
+| Body exceeding 5 MiB | `413` |
 | Local documentation | Accesible |
 | Rate limiting Cloudflare | No aplica |
 | mTLS Cloudflare | No aplica |
 
 When they change Gateway, Traefik or his manifests repeat this matrix before deploying in Hetzner.
 
-### 9.3 E2E y viewer opcionales
+<a id="93-e2e-y-viewer-opcionales"></a>
+### 9.3 E2E and optional viewer
 
-Estas campañas pueden consumir cuotas y proveedores; fijar identidad de prueba y presupuesto antes de ejecutarlas. Con el túnel `7443` activo, el smoke LIGHT usa `ASSERMETRY_USERNAME` y `ASSERMETRY_PASSWORD` cargados solo en la sesión:
+These campaigns can consume quotas and providers; set test and budget identity before they are implemented. With the active `7443` tunnel, the LIGHT Smoke uses `ASSERMETRY_USERNAME` and `ASSERMETRY_PASSWORD` loaded only in the session:
 
 ```bash
 ASSERMETRY_CASE_FILE=tests/data/frontend-e2e/resources/cases/light.json \
   node tests/frontend/e2e/ui-smoke-test.js
 ```
 
-Para una campaña de evaluación publicada, cargar `ASSERMETRY_KEYCLOAK_CLIENT_ID` y `ASSERMETRY_KEYCLOAK_CLIENT_SECRET` solo en la sesión; el proceso puede llamar proveedores externos. Ejecutar con el túnel `7443` activo:
+For a published evaluation campaign, load `ASSERMETRY_KEYCLOAK_CLIENT_ID` and `ASSERMETRY_KEYCLOAK_CLIENT_SECRET` only in the session; the process may call external providers. Run with the active `7443` tunnel:
 
 ```bash
 PYTHONPATH=tests:api .venv/bin/python -m evaluation.pipeline \
@@ -496,18 +500,19 @@ PYTHONPATH=tests:api .venv/bin/python -m evaluation.pipeline \
 unset ASSERMETRY_KEYCLOAK_CLIENT_SECRET
 ```
 
-Solo `phase=campaign.complete` acredita el fin de la campaña; revisar `execution_failures` si aparece `COMPLETED_WITH_ERRORS`. La regresión completa se documenta en [E2E frontend](../../tests/frontend/e2e/README.md). No forma parte del arranque rutinario. Para leer los artefactos ya generados, iniciar en la VM:
+Only `phase=campaign.complete` credits the end of the campaign; check `execution_failures` if `COMPLETED_WITH_ERRORS` appears. The complete regression is documented in [E2E frontend](../../tests/frontend/e2e/README.md). It's not part of the routine start. To read the artifacts already generated, start in the VM:
 
 ```bash
 PYTHONPATH=tests:api .venv/bin/python -m evaluation.viewer.server \
   --artifacts-root tests/data/evaluation/artifacts --host 127.0.0.1 --port 8765
 ```
 
-Desde el host se accede con `ssh -L 8765:127.0.0.1:8765 <usuario-vm>@<ip-privada-vm>` y `http://127.0.0.1:8765/`. Al terminar, detener viewer, túneles y procesos `skaffold dev` con `Ctrl+C`; el clúster y sus volúmenes permanecen.
+From the host you can access `ssh -L 8765:127.0.0.1:8765 <usuario-vm>@<ip-privada-vm>` and `http://127.0.0.1:8765/`. When you finish, stop Viewer, tunnels and `skaffold dev` processes with `Ctrl+C`; the cluster and its volumes remain.
 
 ---
 
-## 10. Mantenimiento local
+<a id="10-mantenimiento-local"></a>
+## 10. Local maintenance
 
 Status and consumption:
 
@@ -589,7 +594,7 @@ kubectl get pvc -n blockchain
   firma.
 - Demonstrate isolation between organizations.
 - Repeat three consecutive internal demos with the same initialization and
-  limpieza.
+  cleaning.
 
 ### Subsequent versions
 
@@ -600,6 +605,7 @@ kubectl get pvc -n blockchain
 
 The detail and output criteria are maintained in [`next_releases.md`](../next_releases.md).
 
-### Mensajería Kafka
+<a id="mensajería-kafka"></a>
+### Kafka messaging
 
-Los overlays desa y prod ya no declaran los PVC de entrega de mensajes. La recuperación depende de Kafka y las transiciones funcionales. Los PVC de evaluación e infraestructura permanecen. Antes de desplegar este candidato, conciliar las audiencias S03 con el procedimiento existente de Keycloak. Para clientes ya provisionados, ejecutar `python3 scripts/security/reconcile_s03_keycloak.py --kind-local --audiences-only --service-client assermetry-generate --service-client assermetry-validator`. Generate Assertions y Validator necesitan la audiencia News Handler para consultar elegibilidad de ejecución de una orden; no es una ruta de Gateway. Véase [el contrato de mensajería](../architecture/kafka-messaging-and-use-cases.md#entrega-at-least-once-y-reintentos).
+The overlay development and prod no longer declare the PVC message delivery. Recovery depends on Kafka and functional transitions. The PVC of evaluation and infrastructure remain. Before deploying this candidate, reconcile the S03 audiences with the existing Keycloak procedure. For already provided customers, run `python3 scripts/security/reconcile_s03_keycloak.py --kind-local --audiences-only --service-client assermetry-generate --service-client assermetry-validator`. Generate Assertions and Validator need the News Handler audience to consult the execution eligibility of an order; it is not a Gateway route. See [the contract of courier](../architecture/kafka-messaging-and-use-cases.md#entrega-at-least-once-y-reintentos).

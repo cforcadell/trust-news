@@ -1,10 +1,11 @@
-# Casos históricos anteriores a Official Gold v0
+<a id="casos-históricos-anteriores-a-official-gold-v0"></a>
+# Historical cases prior to Official Gold v0
 
-Estos seis recursos son la línea base encontrada en `postTFM`/`b9003cf`. Se conservaron sin alterar al introducir `official-gold-v0` el 15 de octubre de 2026.
+These six resources are the base line found in `postTFM` / `b9003cf`. They were preserved without altering when `official-gold-v0` was introduced on 15 October of 2026.
 
-No deben incluirse en métricas de aceptación factual: contienen casos sintéticos, versiones solapadas, afirmaciones sin fuentes y anotaciones cuyo alcance temporal o implicación semántica necesita revisión. Siguen siendo útiles para reproducir campañas antiguas y pruebas de compatibilidad.
+They should not be included in factual acceptance metrics: they contain synthetic cases, overlapping versions, statements without sources and annotations whose temporary scope or semantic involvement needs to be reviewed. They remain useful for the reproduction of old campaigns and compatibility tests.
 
-Para validarlos expresamente:
+To validate them expressly:
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=tests:api .venv/bin/python \

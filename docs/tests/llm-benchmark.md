@@ -1,8 +1,12 @@
 # Historical LLM Configuration Benchmark
 
+SQLite in this guide is the offline benchmark history index. v0.0.14 removed
+SQLite from runtime Kafka delivery, not from this tool. Model experiments and
+FULL/COLD are development evaluation capabilities; prod remains OFF/WARM.
+
 `tests/llm-benchmark/llm-benchmark.py` compares complete OpenRouter LLM configurations through the existing LIGHT order flow. It temporarily applies a profile, publishes a news item, stores immutable JSON artifacts, indexes results in SQLite, and restores the initial configuration. Do not run it against production: it changes the effective local configuration and consumes generation and validation quota.
 
-The default case is the historical fixture `tests/data/benchmark/resources/cases/historical/pre-gold-v0/eu-news-2025-v2.json`. It measures assertion extraction and matching, category accuracy, aggregate and per-validator verdicts, RAG evidence use, completed responses, latency, and estimated module and total cost. The sample has four assertions; it is useful for regression checks, not for factual acceptance or statistical conclusions. The active factual suite is `cases/official-gold-v0/` and is executed with the shared evaluation runners described in `docs/working.md`. Run at least three repetitions, preferably five, and version a case rather than changing historical expectations. The `v1` resources are retained below `cases/v_comptability/` for historical reproduction and are not loaded by default.
+The default case is the historical fixture `tests/data/benchmark/resources/cases/historical/pre-gold-v0/eu-news-2025-v2.json`. It measures assertion extraction and matching, category accuracy, aggregate and per-validator verdicts, RAG evidence use, completed responses, latency, and estimated module and total cost. The sample has four assertions; it is useful for regression checks, not for factual acceptance or statistical conclusions. The active factual suite is `cases/official-gold-v0/` and is executed with the shared evaluation runners described in [the evaluation guide](evaluation.md). Run at least three repetitions, preferably five, and version a case rather than changing historical expectations. The `v1` resources are retained below `cases/v_comptability/` for historical reproduction and are not loaded by default.
 
 ## Requirements and authentication
 

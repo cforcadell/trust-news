@@ -1,118 +1,121 @@
-# S03 — gestión de usuarios GUI e integraciones API
+<a id="s03--gestión-de-usuarios-gui-e-integraciones-api"></a>
+# S03 - GUI user management and API integrations
 
-`scripts/security/provision_s03_gui_user.py` gestiona el alta de una identidad humana en
-el realm configurado en `apis/gateway-config`. **Todos los usuarios GUI usan
-`TrustNewsWeb`**: el script comprueba ese cliente y sus audiencias, pero no crea
-ni modifica clientes Keycloak. No concede roles administrativos.
+`scripts/security/provision_s03_gui_user.py` manages the discharge of a human identity in
+the realm configured in `apis/gateway-config`. **All GUI users use
+`TrustNewsWeb`**: the script checks that client and his audiences, but does not create
+or modify Keycloak customers. It does not grant administrative roles.
 
-El motor crea el usuario deshabilitado en Keycloak, le asigna una contraseña temporal con
-`UPDATE_PASSWORD`, crea su membresía S03 y su cuota de aplicación con la clave `user_<sub>` y solo
-entonces habilita el usuario.
-Las altas nuevas guardan un registro privado de procedencia para que la baja
-individual pueda comprobarla sin conservar la contraseña temporal. La baja usa el
-mismo módulo con `--operation delete`, plan de solo lectura y hash revisado.
+The engine creates the user disabled in Keycloak, assigns you a temporary password with
+`UPDATE_PASSWORD`, create your S03 membership and your application quota with the `user_<sub>` key and only
+then enable the user.
+The high-level news keep a private record of origin for the low
+individual can check without keeping the temporary password. The low uses the
+same module with `--operation delete`, read-only plan and revised hash.
 
-La alta comprende la identidad y credenciales iniciales,
-la membresía/organización y el registro de cuota; no debe considerarse completa si
-cualquiera de estos pasos falla. En el dry-run se deben indicar límites explícitos
-para `news_generation` y `blockchain_validation`; ambos forman parte del hash
-revisado. Crea una cuota activa con consumo inicial cero y no cambia cuotas
-existentes. El gestor genera un UUID aleatorio para el `org_id` de cada alta
-OpenID antes de crear al usuario en Keycloak; el identificador no depende del
-`sub`. Las altas CLI que no pasan `--org-id` usan un UUIDv5 de la aplicación y
-el username para mantener estable el plan dry-run/apply. Las membresías
-existentes conservan su `org_id`; no se recalcula ni migra. Antes de escribir,
-rechaza nombres existentes ajenos al motor, membresías inactivas o conflictivas
-y configuración S03/Web incompleta. Si se interrumpe con una membresía S03
-válida y procedencia verificable, el usuario deshabilitado puede reanudarse y recibirá una nueva
-contraseña temporal. Si el proceso se corta antes de crear la membresía, solo
-se puede reanudar con `--resume-unmarked-disabled`, tras confirmar que ese
-usuario fue creado por el intento fallido. El plan exige además que siga
-deshabilitado y requiera `UPDATE_PASSWORD`. Una cuenta habilitada no se vuelve a
-provisionar ni se le cambia la contraseña. Si tiene una membresía activa válida
-pero carece de cuota, se permite únicamente el modo `ADD_QUOTA_ONLY` descrito
-más abajo. El motor no depende de atributos personalizados del perfil Keycloak.
+The discharge includes the initial identity and credentials,
+membership / organisation and registration of a coupon; it should not be considered complete if
+Any of these steps fail. The dryrun should indicate explicit limits
+for `news_generation` and `blockchain_validation`; both are part of the hash
+Revised. Create an active quota with zero initial consumption and do not change quotas
+existing. The manager generates a random UUID for the `org_id` of each discharge
+OpenID before creating the user in Keycloak; the identifier does not depend on
+`sub`. High CLI that do not pass `--org-id` use an UUIDv5 of the application and
+the username to keep the dry-run / apply plan stable. The membres
+their `org_id` is preserved; it is not recalculated or migrated. Before I write,
+rejects existing names outside the machine, inactive or conflicting membranes
+and S03 / Web configuration incomplete. If interrupted with a S03 membership
+valid and verifiable source, the disabled user can resume and receive a new
+temporary password. If the process is cut before creating membership, alone
+can be resumed with `--resume-unmarked-disabled`, after confirming that
+user was created by the failed attempt. The plan also requires that it continue
+disabled and required `UPDATE_PASSWORD`. An enabled account is not returned to
+provide and not change your password. If you have a valid active membership
+but without a quota, only the `ADD_QUOTA_ONLY` mode described is allowed
+down. The engine does not depend on custom attributes of the Keycloak profile.
 
-La contraseña y la clave de cuotas se guardan en
-`secrets/clients/gui-<username>.json`, directorio privado `0700` y archivo
-`0600`, excluidos de Git y de la sincronización CI. No se imprimen la
-contraseña, el `sub`, el `org_id` ni la clave `user_<sub>` en los logs.
+The password and the quotas key are saved in
+`secrets/clients/gui-<username>.json`, private `0700` directory and file
+`0600`, excluding Git and CI synchronization. Do not print the
+password, `sub`, `org_id` or `user_<sub>` key in the log.
 
-## Publicación en Hetzner
+<a id="publicación-en-hetzner"></a>
+## publication in Hetzner
 
-Tras revisar y publicar un SHA autorizado, usar en GitLab un pipeline web con
-`PIPELINE_ACTION=sync-scripts` y `PROFILE=scripts-hetzner`. Ejecutar el job
-manual `sync_operations_scripts` y comprobar que instaló desde ese SHA el
+After reviewing and publishing an authorized SHA, use a web pipeline with GitLab
+`PIPELINE_ACTION=sync-scripts` and `PROFILE=scripts-hetzner`. Run the Job
+`sync_operations_scripts` manual and check that you installed from that SHA
 `manage_s03.py`, `inspect_s03.py`, `provision_s03_gui_user.py`,
-`provision_s03_integration.py`, `provision_s03_organization.py`, sus motores
-compartidos y los ficheros de
-soporte de `docs/security/` y `api/common/security/`. El job copia solo ficheros
-versionados; no crea cuentas ni transporta credenciales. No iniciar un
-despliegue de APIs para el alta GUI: el runtime S03 existente ya acepta usuarios
+`provision_s03_integration.py`, `provision_s03_organization.py`, its fogs
+shared and the files of
+`docs/security/` and `api/common/security/` support. The Job only copies files
+versioned; does not create accounts or carry credentials. Do not start a
+APIs deployment for high GUI: existing S03 runtime already accepts users
 de `TrustNewsWeb`.
 
-## Ejecución
+<a id="ejecución"></a>
+## Implementation
 
-Para gestionar usuarios GUI e integraciones OAuth desde un menú de texto
-ASCII, ejecutar en el host:
+To manage GUI users and OAuth integrations from a text menu
+ASCII, run in the host:
 
 ```bash
 cd ~/trust-news
 "$HOME/trust-news-ops-venv/bin/python" -m scripts.security.manage_s03
 ```
 
-El gestor ofrece opciones numeradas, selección por número y `q` para volver; no
-depende de flechas, marcos Unicode ni colores. También puede ejecutarse con
-otro Python que tenga `httpx` y `pymongo`; selecciona el entorno operativo
-disponible para sus motores. Para cada operación consulta
-`kubectl config current-context` y lo propone como contexto predeterminado;
-Enter lo acepta y se puede escribir una alternativa explícita.
+The manager offers numbered options, number selection and `q` to return; no
+It depends on arrows, Unicode frames, or colors. You can also run with
+another Python that has `httpx` and `pymongo`; selects the operating environment
+available for your cheats. For each operation consult
+`kubectl config current-context` and proposes it as a default context;
+Enter accepts it and you can write an explicit alternative.
 
-En el alta OpenID propone el primer username libre `user-NNN` y crea un UUID
-aleatorio de aplicación para el `org_id`, antes de aprovisionar en Keycloak.
-Las cuotas sugeridas son `9999` para generación y `9999` para validación;
-pueden cambiarse antes de revisar el plan.
-En el alta OAuth propone el primer `integration-NNN` libre; la sugerencia
-contrasta IDs existentes en Keycloak y en las asociaciones/cuotas para evitar
-colisiones, pero no usa IDs internos de Keycloak. El `org_id` OAuth debe ser
-una organización existente con membresía activa: el gestor no inventa uno para
-esa asociación.
+In the high OpenID proposes the first free username `user-NNN` and creates a UUID
+application random for `org_id`, before supply in Keycloak.
+Suggested quotas are `9999` for generation and `9999` for validation;
+can be changed before reviewing the plan.
+In the high OAuth proposes the first free `integration-NNN`; the suggestion
+contrasts existing IDs in Keycloak and in associations / quotas to avoid
+collisions, but does not use Keycloak internal IDs. The `org_id` OAuth must be
+an existing organisation with active membership: the manager does not invent one for
+That association.
 
-El menú de usuarios GUI incluye alta/reanudación y listado/consulta.
-El listado de usuarios web consulta Keycloak y cruza los usuarios con las
-membresías `s03_memberships` y cuotas `clients_quotas`; muestra username, estado
-de cuenta, estado de membresía/cuota y límites/consumo, pero nunca contraseña,
-tokens, `sub`, `org_id` ni claves internas de cuota. Debe paginar el listado y
-dejar buscar por username, sin volcar datos personales innecesarios.
+The GUI user menu includes high / restart and listing / query.
+The web user list is available to Keycloak and crosses users with the
+`s03_memberships` and `clients_quotas` quotas; username, status
+account, membership status / coupon and limits / consumption, but never password,
+tokens, `sub`, `org_id` or internal quotas keys. You must pay the list and
+let search for username, without turning down unnecessary personal data.
 
-El menú de integraciones API incluye alta/listado de integraciones, alta/listado
-de organizaciones, cambiar límites, rotar secreto, suspender, reactivar y
-retirar. El listado de integraciones cruza
-los clientes administrados `tnapi-*` de Keycloak con `s03_integrations` y
-`s03_organizations.integrations`; muestra ID de integración, estado de cliente
-y asociación, acciones, expiración y límites/consumo de integración y
-organización. No muestra secretos, tokens, `sub`, UUID de Keycloak ni IDs
-internos. Debe paginar y permitir búsqueda por ID. El listado de organizaciones
-muestra su UUID de aplicación, estado, límites, consumo, reservas y número de
-integraciones para poder elegir el `org_id` al crear clientes API. La creación
-de organizaciones es independiente de Keycloak y deja las cuotas inicializadas
-en cero.
+The API integration menu includes high / list of integrations, high / list
+of organizations, change limits, rotate secret, suspend, reactivate and
+withdraw. The list of integrations crosses
+`tnapi-*` Keycloak with `s03_integrations` and
+`s03_organizations.integrations`; integration ID sample, client status
+and association, actions, expiry and limits / consumption of integration and
+organization. It shows no secrets, tokens, `sub`, Keycloak UUID or IDs
+Internal. You must pay and allow ID search. The list of organizations
+shows your UUID application, status, limits, consumption, reserves and number of
+integration to be able to choose the `org_id` when creating API customers. The creation
+of organizations is independent of Keycloak and leaves the initialized quotas
+at zero.
 
-Ambos listados son de solo lectura: no cambian Keycloak, membresías ni cuotas.
-La TUI debe obtenerlos del mismo contexto explícito que el operador elige y
-fallar cerrada si no puede leer cualquiera de las fuentes necesarias; no debe
-presentar un resultado parcial como inventario completo. El alta y las demás
-operaciones de escritura guían los campos, ejecutan primero el motor existente
-en modo de lectura y solo aplican tras revisar el plan y escribir `APLICAR`.
-Para usuarios GUI, Keycloak y la cuota de uso de la aplicación forman una única
-alta lógica. Para API, el alta incluye el cliente confidencial, cuenta de
-servicio, audiencias mínimas, asociación y cuotas de integración/organización.
-Los motores CLI siguen disponibles para automatización y operación sin TUI.
+Both listings are read only: do not change Keycloak, membres or quotas.
+The TUI must obtain them from the same explicit context as the operator chooses and
+fail closed if you cannot read any of the necessary sources; you must not
+present a partial result as a complete inventory. The discharge and other
+writing operations guide the fields, first run the existing engine
+in reading mode and only apply after reviewing the plan and writing `APLICAR`.
+For GUI users, Keycloak and the application use quota form a single
+High logic. For API, discharge includes the confidential client, account
+service, minimum audiences, association and integration / organization fees.
+CLI fogs are still available for automation and operation without TUI.
 
-Mantener el maintenance lock activo durante el alta. Desactivarlo solo durante
-la ventana autorizada de pruebas de navegador que lo necesiten y restaurar
-después el estado operativo acordado. Desde el host operativo, con `kubectl`
-hacia el destino y el entorno Python que tenga `httpx` y `pymongo`:
+Keep the maintenance lock active during discharge. Disable only during
+the authorized browser test window that needs it and restore it
+then the agreed operating status. From the operating host, with `kubectl`
+towards the destination and Python environment that has `httpx` and `pymongo`:
 
 ```bash
 cd ~/trust-news
@@ -123,20 +126,20 @@ kubectl config current-context
   --news-generation-limit 10 --blockchain-validation-limit 10
 ```
 
-El modo inicial solo consulta Keycloak, ConfigMaps y MongoDB. Comprobar que el
-plan indica `client=TrustNewsWeb`, `state=NEW`, `s03_gui_provision=DRY_RUN`, los
-dos límites elegidos y un `plan_sha256`. Sustituir los valores de ejemplo por
-topes aprobados para la cuenta; no reutilizar automáticamente los límites de
-otro cliente. Para un realm que exige verificación de correo, añadir
-`--email <correo>` en ambos comandos. Si el estado es `BLOCKED`, no aplicar.
+The initial mode only applies Keycloak, ConfigMaps and MongoDB. Check that the
+plan indicates `client=TrustNewsWeb`, `state=NEW`, `s03_gui_provision=DRY_RUN`,
+two chosen limits and a `plan_sha256`. Replace the example values with
+approved account caps; do not automatically reuse the limits of
+another client. For a realm that requires mail verification, add
+`--email <correo>` on both commands. If the state is `BLOCKED`, do not apply.
 
-Para reanudar un usuario deshabilitado sin membresía tras un intento fallido
-confirmado, incluir `--resume-unmarked-disabled` en el dry-run. Revisar que el
-estado sea `RESUME_UNMARKED_DISABLED` y que el usuario sea el esperado; usar la
-misma opción y el hash nuevo al aplicar. Esta opción no sirve para adoptar
-usuarios deshabilitados preexistentes.
+To resume a disabled user without membership after a failed attempt
+confirmed, include `--resume-unmarked-disabled` in the dry-run. Check that
+status is `RESUME_UNMARKED_DISABLED` and the user is the expected; use the
+same option and new hash when applying. This option is not used to adopt
+pre-existing disabled users.
 
-Con el plan exacto revisado:
+With the exact revised plan:
 
 ```bash
 "$HOME/trust-news-ops-venv/bin/python" -m scripts.security.provision_s03_gui_user \
@@ -145,64 +148,65 @@ Con el plan exacto revisado:
   --apply --confirm-context default --confirm-plan '<SHA256 revisado>'
 ```
 
-El motor vuelve a leer el destino y rechaza un plan que haya cambiado. La
-salida correcta termina con `s03_gui_provision=APPLIED`,
-`client=TrustNewsWeb`, `membership=active` y `quota=active`, mostrando los topes
-aplicados. Si falla a mitad, consultar el estado del usuario en Keycloak. Solo
-reanudar una cuenta sin membresía cuando la procedencia del intento fallido
-esté confirmada y el nuevo plan `RESUME_UNMARKED_DISABLED` haya sido revisado.
+The engine rereads the fate and rejects a plan that has changed. The
+correct output ends with `s03_gui_provision=APPLIED`,
+`client=TrustNewsWeb`, `membership=active` and `quota=active`, showing the caps
+applied. If you fail in half, check the user's status on Keycloak. Alone
+resume an account without membership when the source of the failed attempt
+is confirmed and the new `RESUME_UNMARKED_DISABLED` plan has been reviewed.
 
-Para una cuenta ya habilitada con una membresía S03 válida pero sin cuota, el
-plan puede indicar `state=ADD_QUOTA_ONLY`. Revisar los dos límites y el hash;
-el apply de ese plan crea únicamente la cuota y no cambia la cuenta, contraseña,
-roles ni membresía. Si la cuota ya existe con límites distintos o está inactiva,
-el plan queda bloqueado; este motor no ajusta cuotas existentes. Al aplicar,
-confirmar `mode=quota_only quota=active`; después se puede verificar en
-`clients_quotas` que `status=Active`, los límites coinciden y el consumo inicial
-es cero, sin imprimir el `client_id`.
+For an account already enabled with a valid but unquoted S03 membership, the
+plan may indicate `state=ADD_QUOTA_ONLY`. Check the two limits and hash;
+the application of that plan creates only the quota and does not change the account, password,
+roles and membership. If the quota already exists with different limits or is inactive,
+the plan is blocked; this engine does not adjust existing quotas. When implementing,
+confirm `mode=quota_only quota=active`; then it can be verified in
+`clients_quotas` that `status=Active`, the limits match and the initial consumption
+is zero, without printing the `client_id`.
 
-Entregar la contraseña temporal al titular por un canal privado y retirar el
-archivo de credenciales del host cuando haya cambiado la contraseña. El motor
-conserva por separado `secrets/clients/gui-<username>.provenance.json` (modo
-0600), que vincula issuer, usuario, subject y organización y permite una baja
-posterior sin depender del perfil de atributos de Keycloak. No retirar este
-registro hasta que la baja termine. Aunque
-el alta establezca límites, S05 sigue pendiente: usar solo topes aprobados y
-mantener supervisión de gasto en las pruebas.
-Para la prueba S03, iniciar sesión con cada cuenta y buscar por ID una orden de
-la otra. Registrar el código y el cuerpo sin tokens ni secretos. Una respuesta
-`403 Resource denied` en las dos direcciones confirma la denegación de esas
-consultas cruzadas; no sustituye las demás pruebas de borde ni la aceptación
-integral. Devolver el maintenance lock al estado operativo acordado al terminar
-la ventana.
+Deliver the temporary password to the holder by a private channel and remove the
+host credentials file when you have changed the password. The Engine
+Store `secrets/clients/gui-<username>.provenance.json` separately (mode
+0600), which links issue, user, subject and organization and allows a low
+back without depending on the Keycloak attribute profile. Do not remove this
+I'll check until the drop is over. Although
+the discharge set limits, S05 remains pending: use only approved and
+maintain monitoring of testing expenditure.
+For the S03 test, log in with each account and search for an ID order of
+The other. Record the code and body without tokens or secrets. A response
+`403 Resource denied` in both directions confirms the refusal of these
+cross-consultation; does not replace other border tests and acceptance
+integral. Return maintenance lock to the agreed operating status at the end
+The window.
 
-### Baja individual verificada (kind y Hetzner)
+<a id="baja-individual-verificada-kind-y-hetzner"></a>
+### Individual verified low (kind and Hetzner)
 
-El menú **Web users → Delete managed user** usa el mismo motor que la CLI. Pide
-el username exacto y si deben borrarse sus órdenes terminales. La campaña S03
-reutiliza la eliminación de identidad; su diario aporta la procedencia de
-cuentas de campañas anteriores. Para un alta parcial hecha con la versión que
-dependía de una marca Keycloak, el motor acepta el archivo privado de
-credenciales solo si la cuenta está deshabilitada y el username y alias de cuota
-coinciden exactamente. Antes de borrar ese archivo, crea el registro de
-procedencia duradero. Si faltan ambos, la baja queda bloqueada.
+The **Web users → Delete managed user** menu uses the same engine as the CLI. Requests
+the exact username and if your terminal orders should be deleted. The S03 campaign
+reuses the elimination of identity; its diary provides the source of
+accounts of previous campaigns. For a partial discharge made with the version that
+depended on a Keycloak mark, the engine accepts the private file of
+credentials only if the account is disabled and the username and alias of the coua
+They match exactly. Before deleting that file, create the log of
+sustainable origin. If both are missing, the low is blocked.
 
-Mantener el lock de mantenimiento activo durante la baja. Usar `default` en
-Hetzner o `kind-trust-news` en kind; en ambos casos el contexto se pasa
-explícitamente. Desde `~/trust-news` en Hetzner, o la raíz del checkout en kind:
+Keep the maintenance lock active during the downfall. Use `default` in
+Hetzner or `kind-trust-news` in kind; in both cases the context is passed
+explicitly. From `~/trust-news` in Hetzner, or the root of the checkout in kind:
 
 ```bash
 "$HOME/trust-news-ops-venv/bin/python" -m scripts.security.provision_s03_gui_user \
   --context default --username usuario_de_prueba --operation delete --delete-orders
 ```
 
-En kind, sustituir el Python por el entorno local con `httpx` y `pymongo` y
-`default` por `kind-trust-news`. Omitir `--delete-orders` si la cuenta solo se
-usó para login y lecturas. El dry-run muestra estado `READY`, número de órdenes
-terminales y `plan_sha256`; no imprime `sub`, UUID interno ni datos de órdenes.
-Si aparecen órdenes y falta `--delete-orders`, el plan se bloquea. También se
-bloquea si alguna orden aún está activa: esperar su estado final y repetir el
-dry-run, sin reintentar la creación.
+In kind, replace Python with local environment with `httpx` and `pymongo` and
+`default` by `kind-trust-news`. To allow `--delete-orders` if the account only is
+used for login and reading. The dry-run shows state `READY`, number of orders
+terminals and `plan_sha256`; do not print `sub`, internal UUID or order data.
+If orders appear and `--delete-orders` is missing, the plan is blocked. It also
+block if any orders are still active: wait for their final state and repeat the
+dry-run, without retrying to create.
 
 ```bash
 "$HOME/trust-news-ops-venv/bin/python" -m scripts.security.provision_s03_gui_user \
@@ -210,72 +214,75 @@ dry-run, sin reintentar la creación.
   --apply --confirm-context default --confirm-plan '<SHA256 revisado>'
 ```
 
-El motor lee de `apis/news-handler-config` los nombres efectivos de las
-colecciones de órdenes, eventos y validaciones, y los incluye en el hash del
-plan. Así consulta la misma colección que News Handler (por ejemplo, `news`)
-en kind y Hetzner. Deshabilita primero al usuario y vuelve a comprobar las órdenes. Si
-se autorizó `--delete-orders`, elimina por ID exacto sus registros de MongoDB
-en las colecciones de órdenes, eventos y validaciones configuradas (por ejemplo,
-`news`, `events` y `validations`); después elimina membresía, cuota, usuario
-Keycloak, el archivo privado de contraseña si aún existe y el registro de
-procedencia. Comprueba ausencia
-antes de comunicar `s03_gui_delete=APPLIED`. Un fallo intermedio deja la cuenta
-deshabilitada y requiere un nuevo dry-run para reanudar; no se reutiliza el
-hash anterior. Los mensajes Kafka, logs y objetos externos siguen su propia
-retención y no forman parte de esta baja de identidad y órdenes MongoDB.
+The engine reads of `apis/news-handler-config` the effective names of the
+and validations, and includes them in the hash of the
+plan. So you can see the same collection as News Handler (e.g., `news`)
+in kind and Hetzner. Disable the user first and re-check the orders. Yes
+`--delete-orders` was authorized, it eliminates your MongoDB records by exact ID
+in the collections of orders, events and validated configured (e.g.,
+`news`, `events` and `validations`); then delete membership, quota, user
+Keycloak, the private password file if it still exists and the log of
+origin. No proof
+before reporting `s03_gui_delete=APPLIED`. An intermediate failure leaves the account
+disable and requires a new dry-run to resume; the
+previous hash. Kafka messages, logs and external objects follow their own
+and are not part of this MongoDB identity and orders.
 
-## Registro Hetzner/K3s — 2026-11-15
+<a id="registro-hetznerk3s--2026-11-15"></a>
+## Hetzner / K3s - 2026-11-15
 
-El operador reanudó y habilitó `s03_test_02` con `TrustNewsWeb`. Tras detectar
-que faltaba su cuota, el plan `ADD_QUOTA_ONLY` se aplicó sin tocar Keycloak ni la
-membresía. MongoDB confirmó `status=Active`, consumo inicial cero y estos
-límites: `news_generation=99999999999`,
-`blockchain_validation=9999999999999`. El operador confirma que el E2E B ya
-funciona con esta cuenta. La prueba cruzada de acceso entre las dos cuentas se
-completó: desde `cforcadellm` se
-buscó una orden de `s03_test_02`, y desde `s03_test_02` una orden de
-`cforcadellm`; ambas consultas devolvieron HTTP 403 con `Resource denied` en la
-GUI. Esto confirma el aislamiento de esas dos consultas directas. El operador
-confirmó la reactivación del maintenance lock y el bloqueo de la consola en una
-ventana privada. La aceptación integral de S03 en Hetzner continúa pendiente.
+The operator resumed and enabled `s03_test_02` with `TrustNewsWeb`. After detection
+missing his quota, the `ADD_QUOTA_ONLY` plan was applied without touching Keycloak and the
+Membership. MongoDB confirmed `status=Active`, initial consumption zero and these
+limits: `news_generation=99999999999`,
+`blockchain_validation=9999999999999`. The operator confirms that the E2E B already
+It works on this account. The cross-test of access between the two accounts is
+completed: from `cforcadellm`
+He looked for an order of `s03_test_02`and from `s03_test_02` a
+`cforcadellm`; both of these consultations returned HTTP 403 with `Resource denied` in the
+GUI. This confirms the isolation of these two direct consultations. The operator
+confirmed the reactivation of the maintenance lock and the blocking of the console in a
+private window. The full acceptance of S03 in Hetzner remains pending.
 
-## Pruebas de borde S11-D — 2026-11-15
+<a id="pruebas-de-borde-s11-d--2026-11-15"></a>
+## S11-D - 2026-11-15 border tests
 
-En una ventana posterior, el operador desactivó temporalmente el maintenance
-lock. Sin certificado cliente, cookies ni sesión, se probaron mediante GET
+In a later window, the operator temporarily deactivated the maintenance
+lock. No customer certificate, cookies or session were tested by GET
 `/gui/`, `/backend/orders/list`,
-`/auth/realms/TrustNews/.well-known/openid-configuration` y
-`/auth/admin/realms/master`; las cuatro rutas respondieron `403 text/html`.
-Para `/gui/`, la respuesta incluyó `server: cloudflare` y
-`cf-ray=a5ae0000dd2a1ec4-MAD`, consistente con el gate del borde. Sin consultar
-los eventos de Cloudflare no se atribuye cada 403 a una regla concreta. No se
-probó el acceso positivo con certificado/sesión. Después se solicitó reactivar el maintenance lock y el operador mostró la GUI
-bloqueada por Cloudflare; la captura no identifica la regla concreta que produjo el bloqueo.
+`/auth/realms/TrustNews/.well-known/openid-configuration` and
+`/auth/admin/realms/master`; the four routes responded `403 text/html`.
+For `/gui/`, the response included `server: cloudflare` and
+`cf-ray=a5ae0000dd2a1ec4-MAD`, consistent with the edge gate. Not consulted
+Cloudflare events are not attributed each 403 to a specific rule. I don't know.
+tested positive access with certificate / session. Then the maintenance lock was reactivated and the operator showed the GUI
+Cloudflare-blocked; the capture does not identify the specific rule that caused the lock.
 
-## Comprobación externa tras desactivar maintenance — 2026-11-15
+<a id="comprobación-externa-tras-desactivar-maintenance--2026-11-15"></a>
+## External check after maintenance disable - 2026-11-15
 
-El operador confirma que deshabilitó `custom maintenance`. Desde una salida de
-red exterior al clúster, sin certificado cliente, cookies ni token, se hicieron
-solicitudes de solo lectura; la comprobación terminó a las 17:43 UTC. No se
-usaron credenciales ni se enviaron cuerpos. Resultados observados:
+The operator confirms that it disable `custom maintenance`. From an output of
+outside the cluster, without customer certificate, cookies or token, were made
+only reading requests; the check ended at 17:43 UTC. I don't know.
+They used credentials and no bodies were sent. Results observed:
 
-| Comprobación | Resultado |
+| Verification | Result |
 | --- | --- |
-| TLS del dominio | Cadena y hostname verificados por el cliente; TLS 1.3; certificado observado con caducidad 2026-12-31. |
-| `GET /` por HTTP y HTTPS, `GET /gui` por HTTPS | `302` a `https://assermetry.com/gui/`. |
-| `GET /gui/`, `/backend/orders/list`, descubrimiento OIDC del realm y `/auth/admin/realms/master` por HTTPS | `403`, respuesta servida por Cloudflare. |
-| `GET /backend/openapi.json`, `/.git/config` y ruta inexistente por HTTPS | `403`, respuesta servida por Cloudflare. |
-| Siete variantes de path con doble barra, caracteres codificados o segmento `..` bajo Admin/Backend | `403`, respuesta servida por Cloudflare. |
-| `HEAD` y `OPTIONS` con Origin externo en `/backend/orders/list` | `403`; no se observó `Access-Control-Allow-Origin`. |
-| `TRACE /backend/orders/list` | `405`, respuesta servida por Cloudflare. |
-| `GET /gui/`, `/backend/orders/list` y `/auth/admin/realms/master` por HTTP | `403`, sin contenido de aplicación. |
-| `GET /gui/` forzando IPv4 | `403`, con TLS verificado. |
-| `GET /gui/` forzando IPv6 | La salida de pruebas no pudo establecer conexión; resultado no concluyente sobre IPv6 del servicio. |
+| TLS of the domain | Customer-verified chain and hostel; TLS 1.3; certificate observed with expiry 2026-12-31. |
+| `GET /` by HTTP and HTTPS, `GET /gui` by HTTPS | `302` a `https://assermetry.com/gui/`. |
+| `GET /gui/`, `/backend/orders/list`, OIDC discovery of the realm and `/auth/admin/realms/master` by HTTPS | `403`, response served by Cloudflare. |
+| `GET /backend/openapi.json`, `/.git/config` and HTTPS-non-existent route | `403`, response served by Cloudflare. |
+| Seven path variants with double bar, encoded characters or `..` segment under Admin / Backend | `403`, response served by Cloudflare. |
+| `HEAD` and `OPTIONS` with external `/backend/orders/list` origin | `403`; `Access-Control-Allow-Origin` was not observed. |
+| `TRACE /backend/orders/list` | `405`, response served by Cloudflare. |
+| `GET /gui/`, `/backend/orders/list` and `/auth/admin/realms/master` by HTTP | `403`, no application content. |
+| `GET /gui/` forcing IPv4 | `403`, with TLS checked. |
+| `GET /gui/` forcing IPv6 | The test output could not establish connection; non-conclusive result on IPv6 of the service. |
 
-No se observó `Strict-Transport-Security` en las respuestas HTTPS de redirección
-y bloqueo muestreadas; revisar su configuración en Cloudflare. Los `403` prueban
-denegación desde esta posición anónima, pero no identifican qué regla concreta
-actuó; para atribuirlos hay que consultar Security Events sin copiar IP ni Ray
-ID. No se probaron entrada positiva con certificado, autenticación, permisos
-por rol, revocación, origen directo ni rutas con sesiones. Esta comprobación no
-cierra S11-D ni constituye un pentest completo del runtime.
+No `Strict-Transport-Security` was observed in redirection HTTPS responses
+and sampled lock; review your Cloudflare configuration. `403` test
+denial from this anonymous position, but do not identify which specific rule
+acted; to attribute them, you have to consult Security Events without copying IP or Ray
+ID. No positive entry with certificate, authentication, permissions
+by role, revocation, direct origin or routing with sessions. This check does not
+S11-D is not a complete pentest of the runtime.

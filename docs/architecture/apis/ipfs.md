@@ -16,7 +16,7 @@
 
 ## Initialisation
 
-Load `.env`, configures logging, IPFS URLs and Kafka topics. In `startup` launches Kafka consumer in the background. Consumers retry connecting to Kafka to `MAX_RETRIES` with `RETRY_DELAY` wait.
+Load `.env`, configures logging, IPFS URLs and Kafka topics. In `startup` launches Kafka consumer in the background. Kafka processing and reconnection use the shared at-least-once engine, acknowledged output and successful-prefix offset commits; there is no SQLite message journal. See [messaging](../kafka-messaging-and-use-cases.md).
 
 ## Environment variables
 
@@ -28,7 +28,4 @@ Load `.env`, configures logging, IPFS URLs and Kafka topics. In `startup` launch
 - `IPFS_API_ADD`: IPFS `/api/v0/add` endpoint URL.
 - `IPFS_API_CAT`: IPFS `/api/v0/cat` endpoint URL.
 
-Constantes internas:
-
-- `MAX_RETRIES`: number of Kafka connection re-attempts.
-- `RETRY_DELAY`: wait between retryings.
+Message processing retries use `KAFKA_MAX_RETRIES` (default 3 additional retries) in the shared delivery engine.

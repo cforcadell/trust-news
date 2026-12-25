@@ -1,154 +1,136 @@
-# Plan de implementación: visor local de órdenes de evaluación
+<a id="plan-de-implementación-visor-local-de-órdenes-de-evaluación"></a>
+# Implementation plan: local viewer of evaluation orders
 
-**Actualizado:** 2026-10-01
+**Historical Plan in phases, not current acceptance status.**The current contract is in [benchmark-viewer-contract.md](../../tests/benchmark-viewer-contract.md); kind control of 22-12 and pending development work are in [v0.0.14](../../releases/v0.0.14.md). Prod follows OFF / WARM.**Updated:**2026-10-01**Global status:**implemented 0–6 phases; comprehensive verification with external services still pending.**Next operational step:** generate a new campaign with external services and capture COLD to review real data; human annotations remain to be decided.
 
-**Estado global:** fases 0–6 implementadas; verificación integral con servicios externos aún pendiente.
+<a id="objetivo-y-decisiones-cerradas"></a>
+## Objective and closed decisions
 
-**Siguiente paso operativo:** generar una campaña nueva con servicios externos y captura COLD para revisar datos reales; las anotaciones humanas siguen pendientes de decisión.
+Build a `web_classic` independent front to visually diagnose **orders already saved** by `llm_benchmark` / `evaluation.pipeline` evaluation. Navigation: → campaign replay / order → Generate Assertions → assertion → validator → Source Router → Evidence Search → delivery of → evidence LLM / → citations consensus. Each module opens a table and allows you to reach the original observation.
 
-## Objetivo y decisiones cerradas
+- Only new artifacts that comply with the contract defined in the 0 phase shall be allowed. The historical lots and the SQLite index shall not be migrated.
+- The viewer will read of completed or saved orders, without live follow-up, publication of orders or calls to suppliers.
+- Future evaluation traces will save the **all** text from chunks, including those discarded. This capture shall be limited to the evaluation mode and the format shall be versioned.
+- No authentication or user management for this local / tunnel view.
+- Automatic checks will never present an inference as fact: `PASS`, `FAIL`, `PARTIAL`, `NOT_EVALUATED` and `SKIPPED` must keep different meanings. Valid citation means identity / eligibility, not semantic support.
+- An order may have several statements and validators; Generate Assertions is a **stage by**order. Router and subsequent stages are represented by assertion / validator, as observed.**Architecture chosen:** independent front with HTML / CSS and native JavaScript modules, served by a small local Python server of reading only to indexe campaigns and deliver views by order. A front-end unit installation is avoided and the viewer works without a network. The server will read files under a set-up device root, without altering manifest, orders or results. `analysis.json` can be used as a derivative summary, but the detail will be built from the versioned artifacts. Any human notation, if incorporated, will be kept apart from the original artifacts.
 
-Construir un frontend independiente de `web_classic` para diagnosticar visualmente **órdenes ya guardadas** por la evaluación de `llm_benchmark`/`evaluation.pipeline`. Navegación: campaña → repetición/orden → Generate Assertions → afirmación → validador → Source Router → Evidence Search → entrega de evidencias → LLM/citas → consenso. Cada módulo abre una tabla y permite llegar a la observación original.
+<a id="contrato-visual-y-reglas-comunes"></a>
+## Visual contract and common rules
 
-- Solo se admitirán artefactos nuevos que cumplan el contrato definido en la fase 0. No se migrarán los lotes históricos ni el índice SQLite.
-- El visor será de lectura de órdenes finalizadas o guardadas, sin seguimiento en vivo, publicación de órdenes ni llamadas a proveedores.
-- Las futuras trazas de evaluación guardarán el texto de **todos** los chunks, incluidos los descartados. Se limitará esta captura al modo de evaluación y se versionará el formato.
-- Sin autenticación ni gestión de usuarios para este visor local/por túnel.
-- Las comprobaciones automáticas nunca presentarán una inferencia como hecho: `PASS`, `FAIL`, `PARTIAL`, `NOT_EVALUATED` y `SKIPPED` deben conservar significados distintos. Cita válida significa identidad/elegibilidad, no apoyo semántico.
-- Una orden puede tener varias afirmaciones y validadores; Generate Assertions es una etapa **por orden**. Router y las etapas posteriores se representan por afirmación/validador, según lo observado.
+The chain must show state, count of findings and observed cause of each node. Colors: green `PASS`; red `FAIL`; amber `PARTIAL`; grey `NOT_EVALUATED` / `SKIPPED`. The color will be accompanied by text and icon. A one-stage failure does not automatically color as a failure all subsequent stages: the dependence and the state of each one is shown.
 
-**Arquitectura elegida:** frontend independiente con HTML/CSS y módulos JavaScript nativos, servido por un pequeño servidor Python local de solo lectura para indexar campañas y entregar vistas por orden. Se evita una instalación de dependencias frontend y el visor funciona sin red. El servidor leerá archivos bajo una raíz de artefactos configurada, sin alterar manifest, órdenes o resultados. `analysis.json` se podrá usar como resumen derivado, pero el detalle se construirá a partir de los artefactos versionados. Cualquier anotación humana, si se incorpora, se guardará aparte de los artefactos originales.
+The links between views will use campaign, order, assertion, validator, `run_id`, query, URL, `source_id`, `chunk_id` and `context_id`. Source IDs are local to each response: different validation sources will never be joined just by matching in `source-1`.
 
-## Contrato visual y reglas comunes
+A search served from cache will show the plan and the result cached with **not tag run in this** order. Router `FRESH`, `STALE` and `MISSING`, reused route, injected routes and omitted search should be distinguished. The view will not rebuild missing results from logs or invent applied consultations.
 
-La cadena debe mostrar estado, recuento de hallazgos y causa observada de cada nodo. Colores: verde `PASS`; rojo `FAIL`; ámbar `PARTIAL`; gris `NOT_EVALUATED`/`SKIPPED`. El color irá acompañado de texto e icono. Un fallo de una etapa no colorea automáticamente como fallo todas las etapas posteriores: se muestra la dependencia y el estado propio de cada una.
+<a id="fases-y-criterios-de-cierre"></a>
+## Closing factors and criteria
 
-Los enlaces entre vistas utilizarán identificadores de campaña, orden, afirmación, validador, `run_id`, consulta, URL, `source_id`, `chunk_id` y `context_id`. Los IDs de fuentes son locales a cada respuesta: nunca se unirán fuentes de validaciones diferentes solo por coincidir en `source-1`.
+<a id="fase-0--contrato-y-caso-de-referencia--completada"></a>
+### 0 phase - Contract and case reference · Completed
 
-Una búsqueda servida desde caché mostrará el plan y el resultado cacheado con etiqueta **no ejecutada en esta orden**. Router `FRESH`, `STALE` y `MISSING`, ruta reutilizada, rutas inyectadas y búsqueda omitida deben distinguirse. La vista no reconstruirá resultados ausentes a partir de logs ni inventará consultas ejecutadas.
+- [x] Define a versioned scheme for the order diagnostic trail, linked to the existing `evaluation-result-v1` or its successor. Include identity, provenance, stages, status, observations and `missing_reason`.
+- [x] Define campaign / repetition / order / assertion / validator ratio and how incomplete or error orders are represented.
+- [x] Separate observation, automatic check and human notation. Specify which fields are mandatory, optional and `NOT_EVALUATED`.
+- [x] Prepare a small order fixture with two statements, two validators, a cached route, a download failure, selected / discarded chunks and an invalid quote.
+- [x] Document the contract and update this plan with final routes, version and decisions made.
 
-## Fases y criterios de cierre
+**Close:** an example device is valid against the contract and allows to travel the entire chain, including data gaps, without consulting services.
 
-### Fase 0 — Contrato y caso de referencia · Completada
+<a id="fase-1--índice-local-y-primera-navegación--completada"></a>
+### 1 phase - Local index and first navigation · Completed
 
-- [x] Definir un esquema versionado para la traza de diagnóstico por orden, enlazado al `evaluation-result-v1` existente o a su sucesor. Incluir identidad, procedencia, etapas, estado, observaciones y `missing_reason`.
-- [x] Definir la relación campaña/repetición/orden/afirmación/validador y cómo se representan órdenes incompletas o con errores.
-- [x] Separar observación, comprobación automática y anotación humana. Especificar qué campos son obligatorios, opcionales y `NOT_EVALUATED`.
-- [x] Preparar una fixture pequeña de orden con dos afirmaciones, dos validadores, una ruta cacheada, un fallo de descarga, chunks seleccionados/descartados y una cita inválida.
-- [x] Documentar el contrato y actualizar este plan con rutas finales, versión y decisiones adoptadas.
+- [x] Create the project separate from the front and your local artifact reading server.
+- [x] List campaigns, orders saved and repetitions; show status, date, dataset, number of claims, validations and errors.
+- [x] Open → order by asserting → validator and draw the chain of modules with existing states; open the JSON of each stage from your panel.
+- [x] Read files on demand; show format errors or broken references without tumbling the entire campaign.
 
-**Cierre:** un artefacto de ejemplo se valida contra el contrato y permite recorrer toda la cadena, incluidos huecos de datos, sin consultar servicios.
+**Close:**the 0 phase fixture mounted as a new campaign is run through HTTP without external services. The viewer does not modify artifacts.**Implemented:**`tests/evaluation/viewer/server.py` indexes campaign folders and serves diagnostics and devices on demand; `static/index.html`, `app.js` and `style.css` allow you to select campaign, order, assertion, validator and stage, see states, checks and JSON. A poorly formed diagnostic file appears as a mistake without hiding the other orders. A reference to an absent device shows error when opening it.**Verified:** 9 contract / server tests pass; `node --check` and Python syntactic compilation pass. Current limitation: the interface has not yet been tested in real browser and the runner does not yet issue `order-diagnostic-v1` diagnoses; the 2 phase will begin that integration. Local command: `PYTHONPATH=tests python3 -m evaluation.viewer.server --artifacts-root tests/data/evaluation/artifacts`.
 
-### Fase 1 — Índice local y primera navegación · Completada
+<a id="fase-2--diagnóstico-de-generate-assertions--completada"></a>
+### 2 phase - Generate Assertions Diagnosis · Completed
 
-- [x] Crear el proyecto separado del frontend y su servidor local de lectura de artefactos.
-- [x] Listar campañas, órdenes guardadas y repeticiones; mostrar estado, fecha, dataset, número de afirmaciones, validaciones y errores.
-- [x] Abrir orden → afirmación → validador y dibujar la cadena de módulos con estados existentes; abrir el JSON de cada etapa desde su panel.
-- [x] Leer archivos bajo demanda; mostrar errores de formato o referencias rotas sin tumbar toda la campaña.
+- [x] Capture in the evaluation trail, by order, original text, effective generator configuration, times, number of attempts, scheme repairs, structured result and summary errors; do not save raw response from the supplier.
+- [x] To represent all expected and generated claims, including omissions, duplicates and extra claims. Record matching and score as *heuristica*.
+- [x] Extend the revised dataset annotations to allow for the fragment of origin and, if there are, category, theme, type of evidence and expected context.
+- [x] The original text / statement table is divided. Text detail, `categoryId`, `topic_code`, `evidence_kind`, entities, places, jurisdiction, time, `origin`, trust and `search_hints`.
+- [x] Determinist checks of the presence of dates / figures / negations / entities and correspondence of annotated fields. Semantic fidelity remains `NOT_EVALUATED` without human review.
 
-**Cierre:** la fixture de fase 0 montada como campaña nueva se recorre por HTTP sin servicios externos. El visor no modifica artefactos.
+**Close:**is detected an omitted statement, an extra one and a loss of temporal context in the fixture of evidence, and each finding links to its observation. The stage is shown only once in order.**Implemented:**`tests/evaluation/viewer/build.py` creates `<parent_run_id>-viewer.json` for `--publish` and `--order`; the latter copies the order to the campaign directory. The builder retains all the statements generated, intertwined with an explicit heuristic and compares figures, dates, negations, category, theme, type of evidence and annotated context. `api/generate-asertions/main.py` encloses model metadata, temperature, structured attempts, repair, duration and typed error when `EVALUATION_CAPTURE_GENERATION=true`; `api/news-handler/main.py` keeps them out of the published document. `datasets.py` supports `source_excerpt`, `expected_topic_code`, `expected_evidence_kind` and `expected_context`. The interface adds expected / generated table and context detail / queries.**Verified:**focused tests of builder and worker pass; offline import of a saved order issued a valid diagnosis with 3 statements and 9 validations. The runner ended with 1 code for technical errors present in that order, not by the viewer.**Limit:** recorded attempts count initial structured calls / repair; internal transport reattempts are not exposed. Without the capture variable, model comes from the document and the times / attempts remain `null`. Semantic fidelity requires review.
 
-**Implementado:** `tests/evaluation/viewer/server.py` indexa carpetas de campaña y sirve diagnósticos y artefactos bajo demanda; `static/index.html`, `app.js` y `style.css` permiten seleccionar campaña, orden, afirmación, validador y etapa, ver estados, comprobaciones y JSON. Un archivo de diagnóstico mal formado aparece como error sin ocultar las demás órdenes. Una referencia a un artefacto ausente muestra error al abrirla.
+<a id="fase-3--diagnóstico-de-source-router--completada"></a>
+### Phase 3 - Source Router Diagnosis · Completed
 
-**Verificado:** 9 pruebas de contrato/servidor pasan; `node --check` y compilación sintáctica Python pasan. Limitación actual: la interfaz no se ha probado aún en navegador real y el runner todavía no emite diagnósticos `order-diagnostic-v1`; la fase 2 empezará esa integración. Comando local: `PYTHONPATH=tests python3 -m evaluation.viewer.server --artifacts-root tests/data/evaluation/artifacts`.
+- [x] Instrument the evaluation mode to keep search of discovery, supplier, URLs returned, deduplicated domains, classified, rejected and selected candidates, with individual motive of each discards.
+- [x] Save cache status and provenance, previous / recalculated route and rating score breakdown for each candidate. In cache, distinguish current decision of historical diagnosis stored.
+- [x] Table by domain with type, authority, jurisdiction, score, position, motif and comparison with `acceptable_domains` when they exist.
+- [x] Present `NOT_EVALUATED` for domain correction without revised notation; show separately the absence of domains and classification failures.
 
-### Fase 2 — Diagnóstico de Generate Assertions · Completada
+**Close:**an order allows to explain what was sought, what domain was recovered, why it entered or left and if a route was reused.**Implemented:**after user authorization, `api/source-router/app/service.py` adds optional observation without replacing the algorithm: each search records query, supplier, URLs and discards via empty URL, invalid or duplicate domain; the classification retains its fields, eligibility, individual motif and score terms. `evaluation_trace.py` calculates explanations of eligibility and ranking only reading (base, language bonus, limit and absence of profile). The fallback informs if the profile is missing, expired, does not fit into theme / type or does not exceed eligibility; preserved candidates from an earlier route and the type of soda error are recorded. `source_routes.py` only links this trace with `X-Evaluation-Run-ID` and distinguishes planned, executed, fresh route, failed refreshment and historical origin of diagnoses. The view shows URLs tables, classifications, components and ranking, in addition to the domains noted as acceptable. If an observation function fails, Router retains the decision and records `trace_error_type`.**Verified:**30 Router tests pass, including search / deduplication, rejection by jurisdiction, score, fresh cache, ranking limit, absent profile, fallback and observer failure. 17 validator tests pass, including evaluation header only in LIGHT. The integrated Router suite, validator, Evidence Search and viewer adds 83 approved tests; `node --check` and `git diff --check` pass. Chrome headless opened the Router panel with six tables, URL and `SELECTED` decision, without rendering error. The fixed versions of `pycountry`, `web3` and `base58` were installed in the `.venv` to run the tests; `hexbytes` came as a dependence on `web3`.**Limits:** a `FRESH` route does not run new discovery and the cached document does not retain URLs or historical motives per candidate; the interface shows `NOT_EXECUTED_CACHE` and only the recalculated ranking on current profiles. A domain without valid classification has `NO_VALID_CLASSIFICATION` motive, no individual semantic cause of LLM. No new campaign against external suppliers has been launched from this environment.
 
-- [x] Capturar en la traza de evaluación, por orden, texto original, configuración efectiva del generador, tiempos, número de intentos, reparaciones de esquema, resultado estructurado y errores resumidos; no guardar respuesta cruda del proveedor.
-- [x] Representar todas las afirmaciones esperadas y generadas, incluidas omisiones, duplicados y afirmaciones extra. Registrar emparejamiento y puntuación como *heurística*.
-- [x] Extender las anotaciones revisadas del dataset para permitir fragmento de origen y, si existen, categoría, tema, tipo de evidencia y contexto esperado.
-- [x] Vista dividida texto original/tabla de afirmaciones. Detalle de texto, `categoryId`, `topic_code`, `evidence_kind`, entidades, lugares, jurisdicción, tiempo, `origin`, confianza y `search_hints`.
-- [x] Comprobaciones deterministas de presencia de fechas/cifras/negaciones/entidades y correspondencia de campos anotados. La fidelidad semántica queda `NOT_EVALUATED` sin revisión humana.
+<a id="fase-4--diagnóstico-de-evidence-search-y-chunks--completada"></a>
+### Phase 4 - Diagnosis of Evidence Search and Chunks · Completed
 
-**Cierre:** se detectan una afirmación omitida, otra extra y una pérdida de contexto temporal en la fixture de pruebas, y cada hallazgo enlaza a su observación. La etapa se muestra una sola vez por orden.
+- [x] Save by query **really realized** supplier, mode, filters, URLs received, duplicates, discards by policy / limit and error or empty result. To point out plans not implemented by limit or cache.
+- [x] Save by URL download, `fetch_status`, length, document type, relationship to origin, number of chunks and contexts; keep URL even if download fails.
+- [x] Save in evaluation artifacts the text of all chunks and the breakdown of score (lexic value and each bonus), position, signs, selection, reason for discards and resulting context. Keep the chunk → context → source ratio.
+- [x] URLs table; when opening a URL, adjustable chunk table with expansible and highlighted text from the selected. Indicate limits per source / global, overlapping windows and non-citable fragments.
+- [x] Show the data reference evidence next to what is recovered when it exists; do not declare semantic support from lexic coincidence.
 
-**Implementado:** `tests/evaluation/viewer/build.py` crea `<parent_run_id>-viewer.json` para `--publish` y `--order`; este último copia la orden al directorio de campaña. El builder conserva todas las afirmaciones generadas, empareja con una heurística explícita y compara cifras, fechas, negaciones, categoría, tema, tipo de evidencia y contexto anotado. `api/generate-asertions/main.py` adjunta metadatos de modelo, temperatura, intentos estructurados, reparación, duración y error tipado cuando `EVALUATION_CAPTURE_GENERATION=true`; `api/news-handler/main.py` los guarda fuera del documento publicado. `datasets.py` admite `source_excerpt`, `expected_topic_code`, `expected_evidence_kind` y `expected_context`. La interfaz añade tabla esperada/generada y detalle de contexto/consultas.
+**Close:**for any recovered source can explain which queries and filters brought it, how many chunks produced and why the contexts delivered were selected.**Implemented:**`api/evidence-search/main.py` records in evaluation the actually executed consultations, supplier / filters, URLs returned, duplication / limit, policy discards, typed errors, empty results, cache status, effective limits, download, content type and failure. `chunk_ranker.py` retains lexic score and signal bonuses; `chunker.py` records the decision of each window (selection, overlap, minimum length, limit). Each `evaluation_chunks` includes full text, index, range, signals, breakdown, selection and `context_ids`. The validator spreads the evaluation ID to Evidence Search with `EVALUATION_CAPTURE_PIPELINE=true`. The IU has queries / URLs, downloads, chunk-table and text / expansible contexts; it shows the references entered in the dataset.**Verified:**16 Evidence Search tests pass, including capture of selected and discarded chunks, context relationship, evaluation header, cached result and exclusion of the extra text from the shared cache; 10 tests of the viewer pass and one is omitted due to lack of `jsonschema` in `.venv`; validated JS syntax.**Limits:** a cached response cannot rebuild discarded chunks, so `NOT_RECORDED_ON_CACHE_HIT` indicates; to analyze them you have to activate `EVALUATION_CAPTURE_COLD=true` on the validator and `EVALUATION_ALLOW_COLD=true` on Router and Evidence Search. The page chunks whose download fails or is disabled do not exist; URL and cause is preserved. The bonuses explain ranking, not semantic relevance.
 
-**Verificado:** pruebas focalizadas de builder y worker pasan; importación offline de una orden guardada emitió un diagnóstico válido con 3 afirmaciones y 9 validaciones. El runner terminó con código 1 por errores técnicos presentes en esa orden, no por el visor. **Límite:** los intentos registrados cuentan llamadas estructuradas inicial/reparación; los reintentos internos de transporte no se exponen. Sin la variable de captura, modelo procede del documento y los tiempos/intentos quedan `null`. La fidelidad semántica requiere revisión.
+<a id="fase-5--entrega-llm-citas-y-consenso--completada"></a>
+### Phase 5 - Delivery, LLM, citations and consensus · Completed
 
-### Fase 3 — Diagnóstico de Source Router · Completada
+- [x] Compare registered hash recovery and input of the validator; represent absence of hash as `NOT_EVALUATED`.
+- [x] Join the **evidence of that** validation by (`source_id`, `context_id`), showing contexts delivered, cited and rejected. Distinguish non-existing ID, non-citable context, no valid quote and quote.
+- [x] Show model, version, original / effective verdict, errors, time, grounding and degradation motive to `UNKNOWN`.
+- [x] Show votes, abstentions, errors, weights and reason for consensus against the expected result.
+- [x] Add filters by stage, finding code, case, repetition and validator; comparison of repetitions of the same claim.
 
-- [x] Instrumentar el modo evaluación para guardar consulta de descubrimiento, proveedor, URLs devueltas, dominios deduplicados, candidatos clasificados, rechazados y seleccionados, con motivo individual de cada descarte.
-- [x] Guardar estado y procedencia de caché, ruta anterior/recalculada y desglose de puntuación de clasificación/ranking para cada candidato. En caché, distinguir decisión actual de diagnóstico histórico almacenado.
-- [x] Tabla por dominio con tipo, autoridad, jurisdicción, puntuación, posición, motivo y comparación con `acceptable_domains` cuando existan.
-- [x] Presentar `NOT_EVALUATED` para corrección de dominio sin anotación revisada; mostrar por separado la ausencia de dominios y los fallos de clasificación.
+**Close:**an invalid quote is located in the correct text / context and can be followed up to the verdict and consensus.**Implemented:**`build.py` compares recovery / delivery hashes and emits only `PASS` when both exist and match. The diagnosis of citations uses only the contexts given in this validation; it distinguishes non-existing source, non-existing context, non-citable context and eligible quotation, and retains the reasons for the audit. With `EVALUATION_CAPTURE_PIPELINE=true`, `validate-asertions` sends Kafka the original IDs declared by LLM as `evaluation_citation_trace`; `news-handler` keeps them in the order and `orders.py` passes them to the snapshot. This trace does not change grounding or the public document. The LLM view shows supplier / model, configuration, time, original / effective verdict, grounding and errors. Consensus is summarized from `assertion_results`: vote, weight, abstentions, errors, reason and distribution; it does not duplicate the long texts of `details` in the snapshot. Case, repeat, validator, module and code filters; comparison on demand of the same case / validator between campaign orders.**Verified:**4 building tests cover invalid quote by source / context, non-citable context, `UNKNOWN` degradation, original IDs and vote summary. The offline import of a real order issued 9 validations and three votes for a consensus; it ended `COMPLETED_WITH_ERRORS` by existing validation errors (CLI code 1). Syntax JS / Python validated.**Limits:** the previous orders or without the capture option may lack original IDs rejected; the viewer uses the audit available and declares the hole. Citation identity does not show semantic support. The comparison uses the case heuristically matched and does not group unmatched statements.
 
-**Cierre:** una orden permite explicar qué se buscó, qué dominio se recuperó, por qué entró o salió y si se reutilizó una ruta.
+<a id="fase-6--revisión-final-y-operación--completada-alcance-disponible"></a>
+### Phase 6 - Final review and operation · Completed (available scope)
 
-**Implementado:** tras la autorización del usuario, `api/source-router/app/service.py` añade observación opcional sin sustituir el algoritmo: cada búsqueda registra consulta, proveedor, URLs y descarte por URL vacía, dominio inválido o duplicado; la clasificación conserva sus campos, elegibilidad, motivos individuales y términos de puntuación. `evaluation_trace.py` calcula explicaciones de solo lectura de elegibilidad y ranking (base, bonificación de idioma, límite y ausencia de perfil). El fallback informa si el perfil falta, caducó, no encaja en tema/tipo o no supera elegibilidad; se registran candidatos preservados de una ruta anterior y el tipo de error de refresco. `source_routes.py` solo adjunta esa traza con `X-Evaluation-Run-ID` y distingue consulta planificada, ejecutada, ruta fresca, refresco fallido y origen histórico de diagnósticos. El visor muestra tablas de URLs, clasificaciones, componentes y ranking, además de los dominios anotados como aceptables. Si una función de observación falla, Router conserva la decisión y registra `trace_error_type`.
+- [x] Valid a complete campaign and a technical failure order; review `SKIPPED`, `NOT_EVALUATED`, cache and partial results.
+- [x] Documenting start command, artifacts structure, diagnostic limits and how to regenerate a campaign with detailed traces.
+- [x] Check extensive tables, keyboard navigation, state contrast and long text display.
+- [x] Decide on human annotations: your writing is different until the user confirms it; no original artifact is modified. The proposed format maintains order, author / date, label, note and exact reference.
+- [x] Update this plan and `docs/tests/evaluation.md` with routes, executed checks and real limitations.
 
-**Verificado:** 30 pruebas de Router pasan, incluidas búsqueda/deduplicación, rechazo por jurisdicción, puntuación, caché fresca, límite de ranking, perfil ausente, fallback y fallo del observador. 17 pruebas del validador pasan, incluida cabecera de evaluación solo en LIGHT. La suite integrada de Router, validador, Evidence Search y visor suma 83 pruebas aprobadas; `node --check` y `git diff --check` pasan. Chrome headless abrió el panel de Router con seis tablas, URL y decisión `SELECTED`, sin error de renderizado. Se instalaron en la `.venv` las versiones fijadas de `pycountry`, `web3` y `base58` para ejecutar las pruebas; `hexbytes` llegó como dependencia de `web3`.
+**Close:**the viewer starts locally with a documented command and allows to complete a order review without going to service logs.**Review and operation:**`docs/tests/evaluation.md` documents boot, order import, capture variables and limits. Chrome headless opened a campaign generated by offline import of a real order with 9 validations, sailed by Evidence Search, Dates and Consensus and loaded the comparison. The presence of 3 summary votes was found and the case remains technical failures in the report; the import process returns 1 code by `COMPLETED_WITH_ERRORS`, but the snapshot was issued and the viewer opened it. The interface clears the loop of observations and chunk texts to expand them, adds symbol and text to the state color and visible focus on controls.**Verified:**at the initial closure of this phase passed 35 focused tests and one was omitted due to the absence of `jsonschema`; `node --check` and Chrome headless confirmed no errors. The Router / Validator units were then installed, phase 3 was completed and integrated verification achieved 83 approved tests.**Existing limits:** has not been implemented a new campaign against external services. The writing of human notes differs until confirmation is available. The browser with screen reader has not been manually tested.
 
-**Límites:** una ruta `FRESH` no ejecuta descubrimiento nuevo y el documento cacheado no conserva URLs ni motivos históricos por candidato; la interfaz muestra `NOT_EXECUTED_CACHE` y solo el ranking recalculado sobre los perfiles actuales. Un dominio sin clasificación válida tiene motivo `NO_VALID_CLASSIFICATION`, sin causa semántica individual del LLM. No se ha lanzado una campaña nueva contra proveedores externos desde este entorno.
+<a id="decisión-pendiente-que-no-bloquea-las-fases-06"></a>
+## Unbound decision not to block 0–6 phases
 
-### Fase 4 — Diagnóstico de Evidence Search y chunks · Completada
+**Manual Annotations:** recommended for marking incorrect extraction, invented context or irrelevant evidence when gold data are missing. It has not yet been confirmed if the user wants to write these notes. The interface and contract will distinguish from the beginning automatic observations and human judgment; writing will be a further extension if approved.
 
-- [x] Guardar por consulta **realmente realizada** proveedor, modo, filtros, URLs recibidas, duplicados, descartes por política/límite y error o resultado vacío. Señalar planes no ejecutados por límite o caché.
-- [x] Guardar por URL descarga, `fetch_status`, longitud, tipo de documento, relación con origen, número de chunks y contextos; conservar URL aun si falla la descarga.
-- [x] Guardar en artefactos de evaluación el texto de todos los chunks y el desglose de puntuación (valor léxico y cada bonificación), posición, señales, selección, motivo de descarte y contexto resultante. Conservar la relación chunk → contexto → fuente.
-- [x] Tabla de URLs; al abrir una URL, tabla ordenable de chunks con texto expandible y resaltado de los seleccionados. Indicar límites por fuente/global, ventanas solapadas y fragmentos no citables.
-- [x] Mostrar la evidencia de referencia del dataset junto a lo recuperado cuando exista; no declarar apoyo semántico a partir de coincidencia léxica.
+<a id="registro-de-avance"></a>
+## Progress record
 
-**Cierre:** para cualquier fuente recuperada se puede explicar qué consultas y filtros la trajeron, cuántos chunks produjo y por qué se seleccionaron los contextos entregados.
+Update this section **when each phase is completed or when a** decision is changed. Do not mark a complete phase until you meet your closing criteria. In each update record date, files touched, check run, limits and next step. Keep the original artifacts immutable.
 
-**Implementado:** `api/evidence-search/main.py` registra en evaluación las consultas realmente ejecutadas, proveedor/filtros, URLs devueltas, deduplicación/límite, descartes de política, errores tipados, resultados vacíos, estado de caché, límites efectivos, descarga, tipo de contenido y fallo. `chunk_ranker.py` conserva puntuación léxica y bonificaciones por señal; `chunker.py` registra la decisión de cada ventana (selección, solape, longitud mínima, límite). Cada `evaluation_chunks` incluye texto completo, índice, rango, señales, desglose, selección y `context_ids`. El validador propaga el ID de evaluación a Evidence Search con `EVALUATION_CAPTURE_PIPELINE=true`. La UI presenta consultas/URLs, descargas, tabla ordenable de chunks y texto/contextos expandibles; muestra las referencias anotadas en el dataset.
-
-**Verificado:** 16 pruebas de Evidence Search pasan, incluidas captura de chunks seleccionados y descartados, relación con contextos, cabecera de evaluación, resultado cacheado y exclusión del texto extra de la caché compartida; 10 pruebas del visor pasan y una se omite por falta de `jsonschema` en `.venv`; sintaxis JS validada. **Límites:** una respuesta cacheada no puede reconstruir chunks descartados, por lo que indica `NOT_RECORDED_ON_CACHE_HIT`; para analizarlos hay que activar `EVALUATION_CAPTURE_COLD=true` en el validador y `EVALUATION_ALLOW_COLD=true` en Router y Evidence Search. Los chunks de páginas cuya descarga falla o está desactivada no existen; se conserva URL y causa. Las bonificaciones explican ranking, no pertinencia semántica.
-
-### Fase 5 — Entrega, LLM, citas y consenso · Completada
-
-- [x] Comparar hashes registrados de recuperación y entrada del validador; representar ausencia de hash como `NOT_EVALUATED`.
-- [x] Unir citas a la evidencia **de esa validación** por (`source_id`, `context_id`), mostrando contextos entregados, citados y rechazados. Distinguir ID inexistente, contexto no citable, ninguna cita y cita válida.
-- [x] Mostrar modelo, versión, veredicto original/efectivo, errores, tiempo, grounding y motivo de degradación a `UNKNOWN`.
-- [x] Mostrar votos, abstenciones, errores, pesos y motivo del consenso frente al resultado esperado.
-- [x] Añadir filtros por etapa, código de hallazgo, caso, repetición y validador; comparación entre repeticiones de la misma afirmación.
-
-**Cierre:** una cita inválida se localiza en el texto/contexto correcto y se puede seguir su efecto hasta el veredicto y el consenso.
-
-**Implementado:** `build.py` compara hashes de recuperación/entrega y solo emite `PASS` cuando ambos existen y coinciden. El diagnóstico de citas usa únicamente los contextos entregados en esa validación; distingue fuente inexistente, contexto inexistente, contexto no citable y cita elegible, y conserva los motivos de la auditoría. Con `EVALUATION_CAPTURE_PIPELINE=true`, `validate-asertions` envía por Kafka los IDs originales declarados por el LLM como `evaluation_citation_trace`; `news-handler` los guarda en la orden y `orders.py` los pasa al snapshot. Esta traza no cambia grounding ni el documento público. La vista LLM muestra proveedor/modelo, configuración, tiempo, veredicto original/efectivo, grounding y errores. Consenso se resume desde `assertion_results`: voto, peso, abstenciones, errores, razón y distribución; no duplica en el snapshot los textos largos de `details`. Filtros de caso, repetición, validador, módulo y código; comparación bajo demanda del mismo caso/validador entre órdenes de la campaña.
-
-**Verificado:** 4 pruebas del builder cubren cita inválida por fuente/contexto, contexto no citable, degradación a `UNKNOWN`, IDs originales y resumen de votos. La importación offline de una orden real emitió 9 validaciones y tres votos para un consenso; terminó `COMPLETED_WITH_ERRORS` por errores de validación existentes (código CLI 1). Sintaxis JS/Python validada. **Límites:** las órdenes previas o sin la opción de captura pueden carecer de IDs originales rechazados; el visor usa la auditoría disponible y declara el hueco. Identidad de cita no demuestra apoyo semántico. La comparación usa el caso emparejado heurísticamente y no agrupa afirmaciones sin pareja.
-
-### Fase 6 — Revisión final y operación · Completada (alcance disponible)
-
-- [x] Validar una campaña completa recién generada y una orden con fallos técnicos; revisar estados `SKIPPED`, `NOT_EVALUATED`, caché y resultados parciales.
-- [x] Documentar comando de arranque, estructura de artefactos, límites del diagnóstico y cómo regenerar una campaña con trazas detalladas.
-- [x] Comprobar tablas extensas, navegación con teclado, contraste de estados y visualización de texto largo.
-- [x] Decidir sobre anotaciones humanas: se difiere su escritura hasta que el usuario la confirme; no se modifica ningún artefacto original. El formato propuesto mantiene orden, autor/fecha, etiqueta, nota y referencia exacta.
-- [x] Actualizar este plan y `docs/tests/evaluation.md` con rutas, comprobaciones ejecutadas y limitaciones reales.
-
-**Cierre:** el visor se arranca localmente con un comando documentado y permite terminar una revisión de orden sin acudir a logs de servicios.
-
-**Revisión y operación:** `docs/tests/evaluation.md` documenta arranque, importación de orden, variables de captura y límites. Chrome headless abrió una campaña generada por importación offline de una orden real con 9 validaciones, navegó por Evidence Search, Citas y Consenso y cargó la comparación. Se comprobó la presencia de 3 votos resumidos y que el caso conserva fallos técnicos en el informe; el proceso de importación devuelve código 1 por `COMPLETED_WITH_ERRORS`, pero el snapshot se emitió y el visor lo abrió. La interfaz aplaza el volcado de observaciones y textos de chunks hasta expandirlos, añade símbolo y texto al color de estado y foco visible en controles.
-
-**Verificado:** en el cierre inicial de esta fase pasaron 35 pruebas focalizadas y una se omitió por ausencia de `jsonschema`; `node --check` y Chrome headless confirmaron navegación sin errores. Después se instalaron las dependencias de Router/validador, se completó la fase 3 y la verificación integrada alcanzó 83 pruebas aprobadas. **Límites vigentes:** no se ha ejecutado una campaña nueva contra los servicios externos. La escritura de anotaciones humanas se difiere hasta contar con confirmación. No se ha probado manualmente el navegador con lector de pantalla.
-
-## Decisión pendiente que no bloquea las fases 0–6
-
-**Anotaciones manuales:** recomendadas para marcar extracción incorrecta, contexto inventado o evidencia irrelevante cuando faltan datos gold. No se ha confirmado aún si el usuario quiere escritura de estas anotaciones. La interfaz y el contrato distinguirán desde el principio observaciones automáticas y juicio humano; la escritura será una ampliación posterior si se aprueba.
-
-## Registro de avance
-
-Actualizar esta sección **al terminar cada fase o al cambiar una decisión**. No marcar una fase completa hasta cumplir su criterio de cierre. En cada actualización registrar fecha, archivos tocados, verificación ejecutada, límites y siguiente paso. Mantener los artefactos originales inmutables.
-
-| Fecha | Fase | Estado | Cambios y verificación | Siguiente paso |
+| Date | Phase | Status | Changes and verification | Next step |
 | --- | --- | --- | --- | --- |
-| 2026-10-01 | Plan | Completado | Propuesta dividida en fases; sin implementación. | Fase 0: contrato y fixture. |
-| 2026-10-01 | 0 | Completada | `order-diagnostic-v1` documentado en `docs/tests/benchmark-viewer-contract.md`; esquema, validador de referencias y fixture en `tests/evaluation/viewer/`. 7 pruebas focalizadas pasan. El runner todavía no emite este artefacto. | Fase 1: servidor local e interfaz de navegación para diagnósticos guardados. |
-| 2026-10-01 | 1 | Completada | Servidor Python y UI independiente sin dependencias frontend; navegación y JSON bajo demanda. 9 pruebas focalizadas y sintaxis JS/Python pasan. Sin prueba de navegador real todavía. | Fase 2: capturar y diagnosticar Generate Assertions. |
-| 2026-10-01 | 2 | Completada | Snapshot emitido por `--order`/`--publish`; traza opcional del worker, anotaciones gold y tabla de generación. 10 pruebas focalizadas pasan; importación offline real generó snapshot válido (3 afirmaciones, 9 validaciones). | Fase 3: registrar y mostrar decisiones de Source Router. |
-| 2026-10-01 | 3 | En progreso | Traza aditiva y tabla de dominios; falta instrumentación interna de descubrimiento/ranking. Revisión automática rechazó reemplazar `resolve`; tests del Router/validador bloqueados por `pycountry`/`hexbytes` ausentes en `.venv`. | Completar fases independientes y revisar alternativa concreta para Router. |
-| 2026-10-01 | 4 | Completada | Captura optativa de consultas reales, URLs, descargas, todos los chunks y decisiones de ventana; UI con tabla ordenable y contexto expandible. 16 tests de Evidence Search y 10 del visor pasan; una prueba opcional omite `jsonschema`. | Fase 5: entrega, citas, LLM y consenso. |
-| 2026-10-01 | 5 | Completada | Citas enlazadas por validación, traza optativa de IDs originales, hashes, LLM, consenso resumido, filtros y comparación entre repeticiones. 4 tests de builder y smoke offline real (9 validaciones, 3 votos) pasan; CLI devuelve 1 por errores previos de la orden. | Fase 6: operación y revisión final. |
-| 2026-10-01 | 6 | Completada en alcance disponible | Guía en `docs/tests/evaluation.md`, foco y texto junto al color, render diferido de textos largos. 35 pruebas focalizadas pasan (1 omitida); Chrome headless navegó una campaña real importada y la comparación. Anotaciones humanas diferidas por falta de confirmación. | Resolver fase 3 de Router y verificar campaña fresca con servicios disponibles. |
-| 2026-10-01 | 3 | Completada | Tras autorización: traza aditiva de consultas/URLs, clasificación, rechazo, ranking, caché y fallback. 30 pruebas Router, 17 validador y 83 integradas pasan; Chrome headless muestra nuevas tablas. | Generar campaña nueva con servicios externos y captura COLD; anotaciones manuales pendientes de decisión. |
+| 2026-10-01 | Plan | Completed | Proposal divided into phases; no implementation. | Phase 0: contract and fixture. |
+| 2026-10-01 | 0 | Completada | `order-diagnostic-v1` documented in `docs/tests/benchmark-viewer-contract.md`; scheme, reference validator and fixture in `tests/evaluation/viewer/`. 7 focused tests pass. The runner still doesn't emit this artifact. | Phase 1: local server and navigation interface for saved diagnoses. |
+| 2026-10-01 | 1 | Completada | Python and independent IU server without front dependencies; navigation and JSON on demand. 9 focused tests and syntax JS / Python pass. No real browser test yet. | Phase 2: capture and diagnose Generate Assertions. |
+| 2026-10-01 | 2 | Completada | Snapshot issued by `--order` / `--publish`; optional worker trail, gold notes and generation table. 10 focused tests pass; real offline import generated valid snapshot (3 claims, 9 validations). | Phase 3: record and show decisions of Source Router. |
+| 2026-10-01 | 3 | In progress | Aditive race and domain table; lack of internal instrumentation of discovery / ranking. Automatic review refused to replace `resolve`; Router / Validator tests blocked by `pycountry` / `hexbytes` absent in `.venv`. | Complete independent phases and review specific alternative for Router. |
+| 2026-10-01 | 4 | Completada | Optional capture of actual queries, URLs, downloads, all chunks and window decisions; IU with adjustable table and expansible context. 16 tests of Evidence Search and 10 of the viewer pass; an optional test omits `jsonschema`. | Phase 5: delivery, citation, LLM and consensus. |
+| 2026-10-01 | 5 | Completada | Validation-linked dates, optional trace of original IDs, hashes, LLM, summary consensus, filters and comparison between repetitions. 4 build and smoke offline real tests (9 validations, 3 votes) pass; CLI returns 1 for previous order errors. | Phase 6: operation and final review. |
+| 2026-10-01 | 6 | Completed in available scope | Guide in `docs/tests/evaluation.md`, focus and text next to color, long text render. 35 focused tests pass (1 omitted); Chrome headless sailed a real imported campaign and comparison. Human notes deferred due to lack of confirmation. | Resolve Router 3 phase and check fresh campaign with available services. |
+| 2026-10-01 | 3 | Completada | After authorisation: additive contact / URLs, classification, rejection, ranking, cache and fallback. 30 Router, 17 validator and 83 integrated tests pass; Chrome headless shows new tables. | Generate new campaign with external services and COLD capture; manual notes pending decision. |
 
-## Puntos de partida en el repositorio
+<a id="puntos-de-partida-en-el-repositorio"></a>
+## Starting points in the repository
 
-- `docs/tests/evaluation.md`: modos, artefactos, métricas y análisis offline existentes.
-- `tests/evaluation/core/models.py`, `orders.py`, `artifacts.py`: envoltura por validación, importación de orden y persistencia.
-- `tests/evaluation/pipeline/analyze.py`: comprobaciones y estados actuales.
-- `api/generate-asertions/main.py`, `api/common/models/protocol_models.py`: generación y campos de afirmaciones.
-- `api/source-router/app/service.py`, `ranking.py`, `models.py`: consultas, caché, clasificación y ranking.
-- `api/evidence-search/main.py`, `app/chunk_ranker.py`, `app/chunker.py`: búsquedas, descargas, ranking, ventanas y metadatos de chunks.
-- `docs/tests/benchmark-viewer-contract.md`, `tests/evaluation/viewer/order-diagnostic-v1.schema.json`, `tests/evaluation/viewer_contract.py`: contrato formal, reglas de referencias y fixture para el visor.
+- `docs/tests/evaluation.md`: existing modes, artifacts, metrics and offline analysis.
+- `tests/evaluation/core/models.py`, `orders.py`, `artifacts.py`: Validation, order import and persistence.
+- `tests/evaluation/pipeline/analyze.py`: current checks and states.
+- `api/generate-asertions/main.py`, `api/common/models/protocol_models.py`: generation and fields of claims.
+- `api/source-router/app/service.py`, `ranking.py`, `models.py`: queries, cache, classification and ranking.
+- `api/evidence-search/main.py`, `app/chunk_ranker.py`, `app/chunker.py`: search, download, ranking, windows and chunk metadata.
+- `docs/tests/benchmark-viewer-contract.md`, `tests/evaluation/viewer/order-diagnostic-v1.schema.json`, `tests/evaluation/viewer_contract.py`: formal contract, reference rules and fixture for the viewer.

@@ -26,11 +26,11 @@ When loading the module validates the Web3 connection with `RPC_URL`, load the A
 ## Environment variables
 
 - `RPC_URL`: endpoint RPC Ethereum.
-- `PRIVATE_KEY`: clave privada usada para firmar transacciones.
-- `ACCOUNT_ADDRESS`: cuenta emisora.
+- `PRIVATE_KEY`: private key used to sign transactions.
+- `ACCOUNT_ADDRESS`: emitting account.
 - `CONTRACT_ADDRESS`: address of TrustNews contract.
 - `CONTRACT_ABI_PATH`: route to ABI of the contract.
 - `KAFKA_BOOTSTRAP`: bootstrap Kafka.
 - `KAFKA_REQUEST_TOPIC`: Topical blockchain registration requests.
 - `KAFKA_RESPONSE_TOPIC`: topic of answers.
-- `IPFS_FASTAPI_URL`: IPFS service URL to recover documentos/configuraciones.
+- `IPFS_FASTAPI_URL`: IPFS service URL to collect documents / configurations.

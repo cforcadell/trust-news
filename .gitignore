@@ -76,5 +76,7 @@ api/validate-asertions/__pycache__/main.cpython-312.pyc
 api/validate-asertions/__pycache__/main.cpython-312.pyc
 clean_fs.sh
 working.md
-
+*.crt
+*.key
 tests/llm-benchmark/results/*
+docs/security/*

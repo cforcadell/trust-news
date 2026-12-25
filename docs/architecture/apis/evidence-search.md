@@ -2,21 +2,27 @@
 
 `api/evidence-search` recovers specific documents for RAG validators. It does not uncover authorities, does not classify domains, and does not consult `source-router`.
 
+Prod capture is OFF/WARM. Detailed evaluation traces are private, authorized
+development artifacts rather than ordinary production response promises.
+The code default for acquisition is DIRECT; the current Kubernetes ConfigMap
+selects SMART. Runtime settings and per-response extraction policy determine
+what was actually used. [Evaluation contract](../../tests/benchmark-viewer-contract.md).
+
 ## Contract v2
 
-`POST /search/evidence` recibe:
+`POST /search/evidence` receives:
 
 - `assertion`: Full `assertions-document-v2` assertion.
-- `origin_document`: URL/dominio of the news, or both to `null` if unknown.
+- `origin_document`: URL/domain of the news, or both to `null` if unknown.
 - `search_policy`: A RAG strategy, boundaries and `preferred_sources`.
 
 There are only three strategies:
 
-| Estrategia | Dominios | Plan |
+| Strategy | Dominions | Plan |
 |---|---|---|
 | `LOCAL` | Required `preferred_sources` produced by Source Router | Restricted search and refill within those same domains |
-| `EXT_OFFICIAL_FIRST` | No acepta `preferred_sources` | Preferential official request and then general search |
-| `EXT_ONLY_OFFICIAL` | No acepta `preferred_sources` | Official single request and subsequent deterministic filter by `source_type` |
+| `EXT_OFFICIAL_FIRST` | Do not accept `preferred_sources` | Preferential official request and then general search |
+| `EXT_ONLY_OFFICIAL` | Do not accept `preferred_sources` | Official single request and subsequent deterministic filter by `source_type` |
 
 `NONE` does not exist. The autonomous web search is already represented by `LLM_SEARCH_VALIDATION` and does not go through this service.
 

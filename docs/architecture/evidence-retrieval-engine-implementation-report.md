@@ -1,149 +1,158 @@
-# Informe de implementación del motor de obtención de evidencias
+<a id="informe-de-implementación-del-motor-de-obtención-de-evidencias"></a>
+# report of implementation of the evidence-gathering engine
 
-**Fecha:** 28 de octubre de 2026.
-**Ámbito:** cambios locales de Evidence Search, adaptadores de búsqueda, cadena de citas, viewers y evaluación desarrollados en este hilo.
-**Estado:** implementación y pruebas locales completadas; activación de SMART y validación integral en despliegue pendientes.
+**Date:**28 October 2026.**Scope:**local changes from Evidence Search, search adapters, citations chain, views and evaluation developed in this thread.**Status:**implementation and local tests completed; SMART activation and integral validation in outstanding deployment.**Note of validity:** this report retains the photo of the 28-10-2026. The
+later configuration selects SMART for the current version; its status
+environment acceptance is maintained in [the tab v0.0.14](../releases/v0.0.14.md). Do not use
+Temporary statements of the report to infer effective configuration.
 
-**Nota de vigencia:** este informe conserva la fotografía del 28-10-2026. La
-configuración posterior selecciona SMART para la versión actual; su estado de
-aceptación por entorno se mantiene en [version.md](../version.md). No usar las
-afirmaciones temporales del informe para inferir la configuración efectiva.
+<a id="resumen-ejecutivo"></a>
+## Executive summary
 
-## Resumen ejecutivo
+Evidence Search now has a configurable search engine that takes the URL discovered by a search provider and can get the document text by three ways: full text included in the search, direct HTTP and removal of a URL by the provider. The decision is expressed through policies `DIRECT`, `PROVIDER` and `SMART`. The ConfigMap retains `DIRECT` as an active policy and has the additional extraction by provider deactivated.
 
-Evidence Search dispone ahora de un motor de obtención configurable que toma las URL descubiertas por un proveedor de búsqueda y puede conseguir el texto del documento por tres vías: texto completo incluido en la búsqueda, HTTP directo y extracción de una URL mediante el proveedor. La decisión se expresa mediante las políticas `DIRECT`, `PROVIDER` y `SMART`. El ConfigMap conserva `DIRECT` como política activa y tiene desactivada la extracción adicional por proveedor.
+All the routes that produce a usable document are in the **same chunker, Ranker and Cipples** context builder. The source accompanies evidence to the validator, the audit of citations, the viewers and the evaluators. Change is a generic engine: it does not introduce special decisions by assertion, domain or site; the particularities of Exa and Tavily remain in its adapters.
 
-Todas las vías que producen un documento utilizable confluyen en el **mismo chunker, ranker y constructor de contextos citables**. La procedencia acompaña a la evidencia hasta el validador, la auditoría de citas, los viewers y los evaluadores. El cambio es un motor genérico: no introduce decisiones especiales por aserción, dominio o sitio; las particularidades de Exa y Tavily quedan en sus adaptadores.
+The most important functional result is to be able to recover evidence when the direct download fails, for example in the face of an 403, without concealing that failure or presenting a copy of an unknown validity as a current reading. The real improvement of coverage, quality, latency and cost compared to `DIRECT` still requires two comparable E2E campaigns on the service deployed.
 
-El resultado funcional más importante es poder recuperar una evidencia cuando la descarga directa falla, por ejemplo ante un 403, sin ocultar ese fallo ni presentar una copia de vigencia desconocida como una lectura actual. La mejora real de cobertura, calidad, latencia y coste frente a `DIRECT` aún requiere dos campañas E2E comparables sobre el servicio desplegado.
-
-## Alcance funcional extremo a extremo
+<a id="alcance-funcional-extremo-a-extremo"></a>
+## extreme to extreme functional scope
 
 ```mermaid
 flowchart LR
-    A[Consulta y política de fuentes] --> B[Search Provider: candidatos y metadatos]
-    B --> C[Planificador progresivo]
-    C --> D[Política de obtención: DIRECT / PROVIDER / SMART]
-    D --> E[Texto completo y procedencia]
-    E --> F[Controles de calidad y vigencia]
-    F --> G[Chunker y ranker comunes]
-    G --> H[Contextos citables]
-    H --> I[Validador RAG y auditoría de citas]
-    I --> J[Respuesta pública y viewers]
-    H --> K[Evaluadores y comparador de campañas]
-    D --> L[Instantáneas documentales y diagnósticos]
+    A[Consultation and policy of sources] --> B[Search Provider: candidates and metadata]
+    B --> C[Progressive planner]
+    C --> D[Obtaining policy: DIRECT / PROVIDER / SMART]
+    D --> E[Full text and source]
+    E --> F[Quality and validity controls]
+    F --> G[Chunker and common ranking]
+    G --> H[Citable Contexts]
+    H --> I[RAG validator and citations audit]
+    I --> J[Public response and views]
+    H --> K[Campaign evaluators and comparator]
+    D --> L[Documentary and diagnostic snapshots]
     L --> J
     L --> K
 ```
 
-| Etapa | Capacidad implementada | Efecto funcional |
+| Etapa | Capacity implemented | Functional effect |
 | --- | --- | --- |
-| Descubrimiento | Exa y Tavily normalizan resultados y conservan `raw_content` separado de `content`, snippets y highlights. | Un resumen de búsqueda sirve para seleccionar candidatos, pero no se cita como si fuera el documento completo. |
-| Planificación | Primera tanda configurable, por defecto de dos candidatos; reserva de resultados ya recibidos; reposición y escalada de búsqueda cuando faltan fuentes citables. | Se evita procesar todos los resultados cuando el objetivo ya está cubierto y se intenta recuperar cobertura antes de dar la búsqueda por fallida. |
-| Obtención | Política genérica con texto de Search, descarga HTTP, copia documental opcional y extracción por URL del proveedor. | Se puede elegir el compromiso entre control directo, disponibilidad y dependencia del proveedor. |
-| Validación del documento | URL HTTP pública para extracción externa, longitud mínima, detección de páginas de bloqueo y política de vigencia. | Una respuesta HTTP 200 o un texto cualquiera no bastan para producir una fuente citable. |
-| Contextualización | Texto admitido por cualquier vía entra al mismo particionado, ranking y selección de ventanas. | Los validadores reciben el mismo contrato de contextos con independencia del método de obtención. |
-| Citas y handoff | Contextos con ID, hash, elegibilidad y origen; hash del bundle v2 con procedencia; auditoría sobre el corpus canónico. | Una cita publicada puede vincularse al contexto realmente entregado y a la procedencia declarada. |
-| Presentación y evaluación | Viewers muestran método y vigencia; métricas y ledger separan búsqueda, HTTP, extracción y caché. | Se puede inspeccionar por qué una fuente fue usable y medir el coste y el efecto de cada ruta. |
+| Discovery | Exa and Tavily normalize results and keep `raw_content` separate from `content`, snippets and highlights. | A search summary serves to select candidates, but is not cited as the full document. |
+| Planning | First set-up, by default of two candidates; reserve of results already received; replacements and climbing of search when citable sources are missing. | It avoids processing all the results when the target is already covered and attempts to recover coverage before giving the search for failure. |
+| Obtaining | Generic policy with Search text, download HTTP, optional documentary copy and URL removal of the provider. | You can choose the commitment between direct control, availability and dependence of the provider. |
+| Validation of the document | Public HTTP URL for external extraction, minimum length, blocking page detection and policy of validity. | A HTTP 200 response or any text is not enough to produce a citable source. |
+| Contextualization | Text admitted by any way enters the same partitioning, ranking and selection of windows. | Validators receive the same contract of contexts regardless of the method of obtaining. |
+| citations and handoff | Contexts with ID, hash, eligibility and origin; hash of the v2 bundle with provenance; audit of the canon corpus. | A published citation can be linked to the context actually delivered and to the declared provenance. |
+| Presentation and evaluation | Viewers show method and validity; metrics and ledger separate search, HTTP, extraction and cache. | You can inspect why a source was usable and measure the cost and effect of each route. |
 
-### Semántica de las políticas
+<a id="semántica-de-las-políticas"></a>
+### Policy semantics
 
-| Política | Orden de obtención para una URL | Uso previsto |
+| Policy | order for a URL | Uso previsto |
 | --- | --- | --- |
-| `DIRECT` | Copia documental si se activa su reutilización; en otro caso, descarga HTTP propia. | Comportamiento activo: lectura directa de la URL, con diagnóstico y reintentos del descargador existente. |
-| `PROVIDER` | Texto completo incluido en Search; si se permite extracción externa, copia documental reutilizable y después extracción por URL. No abre un nuevo HTTP propio a la fuente. | Entornos donde se prefiere delegar la obtención al proveedor, aceptando sus límites de cobertura, coste y vigencia. |
-| `SMART` | Texto completo de Search válido; después copia documental opcional; después HTTP propio; si falla, extracción externa opcional. | Política híbrida que usa material ya obtenido, mantiene una ruta directa y recupera fallos con un servicio externo. |
+| `DIRECT` | Documentary copy if your reuse is activated; otherwise, download HTTP itself. | Active behavior: direct reading of the URL, with diagnosis and retracts of the existing download. |
+| `PROVIDER` | Full text included in Search; if external extraction is allowed, reusable documentary copy and then URL extraction. It does not open a new HTTP of its own to the source. | The area where it is preferred to delegate the acquisition to the provider, accepting its limits of coverage, cost and validity. |
+| `SMART` | Full text of Search valid; then optional documentary copy; then own HTTP; if it fails, optional external extraction. | Hybrid policy that uses material already obtained, maintains a direct route and recovers failures with an external service. |
 
-`PROVIDER` y `SMART` solo aceptan `raw_content` como texto completo de Search. Si está ausente, es demasiado corto, parece una página de bloqueo o se exige vigencia conocida, se rechaza. El texto de Search no aporta aquí una fecha de rastreo verificable: recibe `freshness_status=UNKNOWN`. La fecha en que nuestro servicio lo recibe no se usa como fecha de captura de la fuente.
+`PROVIDER` and `SMART` only accept `raw_content` as full Search text. If it is absent, it is too short, it looks like a blocking page or it is required to be known, it is rejected. Search text does not provide a verifiable tracking date here: it receives `freshness_status=UNKNOWN`. The date our service receives is not used as the date of capture of the source.
 
-La descarga directa aceptada se marca `OBSERVED_NOW`. La extracción por URL solo recibe esa marca cuando el adaptador comunica una lectura en vivo. Si se exige vigencia conocida, Exa solicita `maxAgeHours=0` y exige `source=live` para la URL concreta; Tavily declara que esa garantía no está soportada en su extracción y la política estricta no acepta la respuesta. Estas reglas expresan lo que valida el código, no una prueba independiente de autenticidad del contenido remoto.
+The accepted direct download is marked `OBSERVED_NOW`. The URL extraction only receives that mark when the adapter communicates a live reading. If known, Exa requests `maxAgeHours=0` and `source=live` for the specific URL; Tavily states that this guarantee is not supported in its extraction and strict policy does not accept the response. These rules express what the code is worth, not an independent test of the authenticity of the remote content.
 
-### Por qué se diseñó así
+<a id="por-qué-se-diseñó-así"></a>
+### Why it was designed like this
 
-Buscar y descargar son operaciones distintas. El buscador encuentra URL relevantes, pero su snippet puede omitir datos decisivos. Descargar directamente permite aplicar nuestros límites, inspeccionar errores y saber que hicimos una lectura en ese momento; también puede fallar por 403, CAPTCHA, límites de tráfico, formatos difíciles o problemas de red. Delegar la descarga puede rescatar esas URL y aprovechar texto que el proveedor ya obtuvo, a cambio de coste adicional, posible antigüedad desconocida y dependencia de su API.
+Search and download are different operations. The search engine finds relevant URL, but its snippet can omit decisive data. Download directly allows you to apply our limits, inspect errors and know that we did a reading at that time; you can also fail for 403, CAPTCHA, traffic limits, difficult formats or network problems. To delegate the download can rescue those URL and take advantage of text that the provider already obtained, in exchange for additional cost, possible unknown antiquity and dependence on its API.
 
-La política híbrida mantiene esas diferencias visibles. Un 403 directo seguido de extracción válida produce una evidencia utilizable, **pero el 403 sigue registrado** como fallo de HTTP directo. La fuente citable queda identificada como `provider_extract`; el historial negativo de URL sigue describiendo únicamente el acceso HTTP propio. Así, la recuperación no falsea las métricas ni borra la causa original. La elección operativa entre `DIRECT` y `SMART` se reserva para datos de campañas comparables.
+Hybrid policy keeps these differences visible. 403 direct followed by valid extraction produces usable evidence, **but the 403 is still registered** as a failure of HTTP The citable source is identified as `provider_extract`; the negative URL history continues to describe only the access HTTP The recovery does not fail the metrics or erase the original cause. The operational choice between `DIRECT` and `SMART` is reserved for comparable campaign data.
 
-## Planificación, presupuestos y recuperación
+<a id="planificación-presupuestos-y-recuperación"></a>
+## Planning, budgets and recovery
 
-El planificador diversifica los resultados y procesa inicialmente hasta `EVIDENCE_INITIAL_BATCH_SIZE` candidatos, respetando el objetivo de fuentes citables. Si no llega a ese objetivo, consume primero candidatos de reserva de la misma respuesta del proveedor. Cada URL se procesa como candidato una vez; sustituir una URL fallida por otra no es un reintento de la primera. Después puede ejecutar rondas de búsqueda adicionales y, para Exa, pasar del perfil Lite al Auto según la utilidad de los resultados. Las restricciones de fuentes de la estrategia activa siguen aplicándose en la reposición.
+The planner diversifies the results and initially processes up to `EVIDENCE_INITIAL_BATCH_SIZE` candidates, respecting the objective of citable sources. If it does not reach this objective, it first consumes reserve candidates from the same response of the provider. Each URL is processed as a candidate once; replacing a failed URL with another is not a retraction of the first. Then you can run additional search rounds and, for Exa, move from Lite to Auto profile according to the utility of the results. The restrictions on the active strategy sources continue to be applied in the replenishment.
 
-La extracción externa por URL es una capacidad opcional de `SearchProvider.extract`, con resultado tipado y un presupuesto compartido entre tanda inicial, reserva y escaladas. El valor configurado es `EVIDENCE_MAX_PROVIDER_EXTRACT_CALLS=2` por petición. Antes de enviar una URL al proveedor se valida que sea HTTP pública mediante el validador del descargador. Se comprueba el resultado **de esa URL** dentro de la respuesta: en Exa, `results` y `statuses`; en Tavily, `results` y `failed_results`. Un HTTP 200 del endpoint de extracción no equivale a documento adquirido.
+The external removal per URL is an optional `SearchProvider.extract` capacity, with a tipid result and a shared budget between initial, reserve and scalated tanda. The set value is `EVIDENCE_MAX_PROVIDER_EXTRACT_CALLS=2` on request. Before sending a URL to the provider it is valid that it is public HTTP by the download validator. The **outcome of that URL** is checked within the response: in Exa, `results` and `statuses`; in Tavily, `results` and `failed_results`. An HTTP 200 of the extraction endpoint does not amount to an acquired document.
 
-La decisión citable requiere texto admitido por la política y al menos un contexto producido por el ranking. Si falla la obtención o no hay contextos adecuados, la URL y su diagnóstico pueden quedar en la respuesta, con `citation_status=unavailable`; no se inventa un contexto. `citation_eligible=true` significa que el contexto pasó estos controles de recuperación. La compatibilidad semántica de la cita con la aserción sigue siendo responsabilidad de la auditoría y del validador.
+The citable decision requires text accepted by the policy and at least a context produced by the ranking. If the obtaining fails or there are no appropriate contexts, the URL and its diagnosis can be left in the response, with `citation_status=unavailable`; no context is invented. `citation_eligible=true` means that the context passed these recovery controls. The semantic compatibility of the subpoena with the assertion remains the responsibility of the audit and the validator.
 
-## Persistencia, vigencia y trazabilidad
+<a id="persistencia-vigencia-y-trazabilidad"></a>
+## Persistence, validity and traceability
 
-Cada evidencia incorpora `document_provenance`: método, proveedor cuando aplica, URL solicitada y resuelta, fecha de recepción, fecha de captura conocida cuando existe, estado de vigencia, SHA-256 del texto, identificador de petición del proveedor y referencia a instantánea. `acquisition_attempts` conserva la secuencia de decisiones y los intentos de extracción, con duración, resultado y coste/uso cuando el proveedor lo comunica. La traza de llamadas de Search permanece separada. `retrieval_summary` ofrece contadores de documentos por método, solicitudes HTTP, extracciones externas, texto rechazado, vigencia desconocida y fallos directos recuperados.
+Each evidence incorporates `document_provenance`: method, provide when applying, requested and resolved URL, date of receipt, date of capture known when it exists, status of validity, SHA-256 of the text, request identifier of the provider and reference to instant. `acquisition_attempts` retains the sequence of decisions and attempts to extract, with duration, result and cost / use when the provider communicates it. Search's call track remains separate. `retrieval_summary` offers document meters by method, HTTP requests, external extractions, rejected text, unknown validity and recovered direct failures.
 
-El almacén `evidence_document_snapshots_v1` guarda instantáneas de texto por URL normalizada, método, proveedor y hash de contenido. Una versión nueva del texto obtiene otra identidad. La retención configurada es de siete días; se omite el texto superior a 8 MiB y en ese caso `snapshot_id` queda vacío. La escritura o lectura fallida de Mongo no detiene la obtención normal. Al leer una instantánea se verifica su identidad y hash antes de reutilizarla.
+The `evidence_document_snapshots_v1` store keeps text snapshots per standard URL, method, provider and content hash. A new version of the text gets another identity. The set-up retention is seven days; the text above 8 MiB is omitted and in that case `snapshot_id` is empty. Mongo's failed writing or reading does not stop the normal obtaining. When reading a snapshot, you check your identity and hash before reusing it.
 
-La reutilización está **desactivada por defecto** (`EVIDENCE_DOCUMENT_REUSE_MAX_AGE_SECONDS=0`). Con una edad máxima positiva, el motor puede leer una copia antes de hacer HTTP o extracción por URL; la etiqueta es `document_cache` y la vigencia `CACHED_KNOWN_AGE`. Se conserva la fecha de la lectura original. La política estricta solo permite reutilizar una copia originalmente observada en vivo y dentro del plazo fijado. La caché de respuestas por aserción sigue siendo distinta de este almacén documental; la política de extracción participa en su clave y las respuestas negativas tienen TTL según su carácter transitorio o permanente.
+The reuse is **deactivated by defective** (`EVIDENCE_DOCUMENT_REUSE_MAX_AGE_SECONDS=0`). With a maximum positive age, the engine can read a copy before making HTTP or extracting per URL; the label is `document_cache` and the `CACHED_KNOWN_AGE`. The date of the original reading is retained. Strict policy only allows for the re-use of a copy originally observed live and within the fixed Deadline. The response cache by assertion remains different from this documentary warehouse; the extraction policy is involved in its key and the negative responses have TTL according to its transitional or permanent character.
 
-Hay un límite puntual en la secuencia actual: en `PROVIDER`, si el texto de Search no sirve y `allow_provider_extract=false`, se devuelve fallo antes de consultar una instantánea aunque la reutilización documental estuviera activada. No afecta a la configuración actual, donde reutilización y extracción externa están desactivadas, pero conviene eliminar ese retorno anticipado antes de combinar `PROVIDER` con reutilización sin extracción externa.
+There is a point limit in the current sequence: in `PROVIDER`, if the Search text is not used and `allow_provider_extract=false`, a failure is returned before a snapshot is consulted even if the document re-use is activated. It does not affect the current configuration, where the reuse and external extraction are disabled, but it is appropriate to remove this early return before combining `PROVIDER` with non-external reuse.
 
-El bundle de evidencias v1 sigue disponible para artefactos históricos. El nuevo `evidence_bundle_hash_v2` incluye el texto canónico de los contextos y la procedencia declarada, incluidos hash del documento, ID de instantánea e identificadores de proveedor. El validador conserva ambos hashes en el handoff y el replay/evaluador comprueba v2 cuando está presente. `evidence_used` se construye a partir de los contextos canónicos recuperados, no de enlaces inventados por el modelo, y transmite su procedencia. Este encadenamiento detecta alteraciones del material entregado o de su declaración de origen; **no demuestra por sí solo que el sitio original publicó ese texto**. La auditoría posterior del documento íntegro depende de que exista una instantánea retenida.
+The evidence bundle v1 remains available for historical artifacts. `evidence_bundle_hash_v2` includes the canonical text of the contexts and the declared provenance, including hash of the document, snapshot ID and supplier identifiers. The validator keeps both hashes in the handoff and the replay / evaluator checks v2 when he's present. `evidence_used` is built from the recovered canon contexts, not from links invented by the model, and transmits its provenance. This encapsulation detects alterations of the material delivered or its declaration of origin; **does not in itself demonstrate that the original site published that text**The subsequent audit of the full document depends on the existence of a retained snapshot.
 
-## Viewers, evaluación y coste
+<a id="viewers-evaluación-y-coste"></a>
+## Viewers, evaluation and cost
 
-El viewer web presenta el método de obtención y la vigencia en las evidencias: texto extraído por proveedor, lectura directa o copia documental, con estados desconocido, observado ahora y copia de antigüedad conocida. El viewer diagnóstico conserva la procedencia junto a los contextos y el estado de citas. Los contratos son aditivos, de modo que artefactos anteriores sin estos campos siguen siendo legibles.
+The web viewer presents the method of obtaining and the validity of the evidence: text extracted by providing, direct reading or documentary copy, with unknown states, now observed and a copy of known antiquity. The diagnostic viewer retains the provenance along with the contexts and the state of citations. The contracts are additives, so that earlier artifacts without these fields remain legible.
 
-El evaluador de Retrieval expone documentos por método, fuentes citables, cobertura de referencia, intentos HTTP, extracciones por proveedor, fallos recuperados y vigencia desconocida. Las métricas existentes de citas, ranking, veredicto y latencia siguen disponibles. El ledger de costes registra un evento por llamada real de extracción y separa ese componente de Search. Una respuesta servida desde caché no vuelve a cargar llamadas históricas. El importe `costDollars.total` de Exa se etiqueta como estimación del proveedor; los créditos de Tavily se convierten a USD solo si la campaña declara una tarifa por crédito, o se utiliza una tarifa explícita por llamada. Cuando falta precio o una llamada falla sin información de facturación, el coste se mantiene desconocido; no se convierte silenciosamente en cero.
+The Retrieval evaluator exposes documents by method, citable sources, reference coverage, HTTP attempts, extractions by provider, recovered failures and unknown validity. Existing metrics of citations, ranking, verdict and latency are still available. The cost ledger records an event per real extraction call and separates that component from Search. A response served from cache does not again load historical calls. Exa `costDollars.total` is labeled as a provider's estimate; Tavily's credits are converted to USD only if the campaign declares a credit fee, or an explicit call rate is used. When a price is missing or a call fails without billing information, the cost remains unknown; it does not become silently zero.
 
-`evaluation.pipeline.compare_modes` compara dos campañas guardadas `DIRECT` y `SMART`. Empareja dataset, caso, texto de aserción, ID y versión de validador, estrategia y número de repeticiones. Marca `INCOMPLETE` si difieren los grupos, hay hits de caché de respuesta, tarifas distintas o modos no declarados. Para campañas comparables calcula diferencias de fuentes citables, cobertura, corrección de veredicto, citas, latencia, llamadas HTTP/Search/Extract, coste informado, vigencia y recuperaciones, e incluye los totales del viewer. El comparador está probado con datos sintéticos; **todavía no existe una comparación real DIRECT frente a SMART** en los artefactos de este hilo.
+`evaluation.pipeline.compare_modes` compares two campaigns saved `DIRECT` and `SMART`. Set dataset, case, text of assertion, ID and validator version, strategy and number of repetitions. Mark `INCOMPLETE` if different groups, there are response cache hits, different rates or undeclared modes. For comparable campaigns, it calculates differences in citable sources, coverage, verdict correction, citations, latency, called HTTP / Search / Extract, informed cost, validity and recoveries, and includes the total of the viewer. The comparator is tested with synthetic data; **there is still no real comparison DIRECT against SMART** in the artifacts of this thread.
 
-## Configuración activa y límites operativos
+<a id="configuración-activa-y-límites-operativos"></a>
+## Active configuration and operating limits
 
-| Configuración del ConfigMap | Valor | Consecuencia actual |
+| ConfigMap Configuration | Value | Current consequence |
 | --- | --- | --- |
-| `EVIDENCE_FETCH_FULL_TEXT` | `true` | Se intenta obtener texto y construir contextos citables. |
-| `EVIDENCE_EXTRACTION_MODE` | `DIRECT` | La ruta híbrida está implementada, pero no se usa en el despliegue configurado. |
-| `EVIDENCE_ALLOW_PROVIDER_EXTRACT` | `false` | No se hacen llamadas adicionales de extracción por URL. |
-| `EVIDENCE_MAX_PROVIDER_EXTRACT_CALLS` | `2` | Límite preparado para cuando se habilite esa capacidad. |
-| `EVIDENCE_REQUIRE_KNOWN_FRESHNESS` | `false` | La política puede admitir copias de vigencia desconocida al activar `SMART` o `PROVIDER`. |
-| `EVIDENCE_DOCUMENT_REUSE_MAX_AGE_SECONDS` | `0` | Se guardan instantáneas, pero no se reutilizan para nuevas peticiones. |
-| `EVIDENCE_DOCUMENT_SNAPSHOT_TTL_SECONDS` | `604800` | Retención de siete días del texto almacenado. |
-| `EVIDENCE_INITIAL_BATCH_SIZE` | `2` | La planificación progresiva sí modifica la tanda inicial también en `DIRECT`. |
+| `EVIDENCE_FETCH_FULL_TEXT` | `true` | It is an attempt to obtain text and build ciable contexts. |
+| `EVIDENCE_EXTRACTION_MODE` | `DIRECT` | The hybrid route is implemented, but is not used in the configured deployment. |
+| `EVIDENCE_ALLOW_PROVIDER_EXTRACT` | `false` | No additional URL extraction calls are made. |
+| `EVIDENCE_MAX_PROVIDER_EXTRACT_CALLS` | `2` | Limit prepared for when that capacity is enabled. |
+| `EVIDENCE_REQUIRE_KNOWN_FRESHNESS` | `false` | The policy can admit copies of unknown validity when you activate `SMART` or `PROVIDER`. |
+| `EVIDENCE_DOCUMENT_REUSE_MAX_AGE_SECONDS` | `0` | They are kept instantaneous, but are not reused for new requests. |
+| `EVIDENCE_DOCUMENT_SNAPSHOT_TTL_SECONDS` | `604800` | Seven days of the stored text. |
+| `EVIDENCE_INITIAL_BATCH_SIZE` | `2` | The progressive planning does change the initial tanda also in `DIRECT`. |
 
-Los perfiles de proveedor y la cantidad de resultados siguen configurables. Añadir otro proveedor requiere un adaptador que normalice los resultados y, si ofrece extracción por URL, implemente la capacidad opcional `extract`; el motor no necesita reglas de negocio para ese proveedor.
+The provider profiles and the amount of results remain configurable. Add another provider requires an adapter that normalizes the results and, if it offers URL extraction, implement the optional `extract` capacity; the engine does not need business rules for that provider.
 
-## Escenarios funcionales verificables
+<a id="escenarios-funcionales-verificables"></a>
+## Vergible functional scenarios
 
-| Situación | Resultado previsto |
+| Status | Expected outcome |
 | --- | --- |
-| Search devuelve documento íntegro válido en `SMART` | Se usa `provider_search_text`, se etiqueta vigencia desconocida y se pasa al pipeline común sin HTTP directo. |
-| Search devuelve solo snippet o highlight | Se descarta como documento; se intenta la siguiente vía permitida. |
-| La fuente bloquea el HTTP propio y el extractor externo obtiene texto válido | Se conserva el fallo directo, se cita la copia `provider_extract` y se contabiliza una recuperación. |
-| El endpoint externo responde 200, pero la URL concreta falla | La extracción queda fallida; no se crea contexto citable. |
-| Se exige vigencia conocida y Search aporta copia sin fecha verificable | Se rechaza la copia; se prueba una ruta capaz de acreditar lectura actual. |
-| Hay una instantánea reutilizable dentro de la edad configurada | Se usa `document_cache` con fecha original y hash verificado; no se factura otra extracción. |
-| Ninguna ruta entrega texto o el ranking no crea contextos | La fuente sigue siendo diagnosticable, pero no citable. |
+| Search returns valid full document in `SMART` | `provider_search_text` is used, it is labelled as unknown and passed to the common pipeline without direct HTTP. |
+| Search returns only snippet or highlight | It is discarded as a document; the following permitted route is tried. |
+| The source blocks the HTTP itself and the external extractor gets valid text | The direct failure is kept, the `provider_extract` copy is quoted and a recovery is recorded. |
+| The external endpoint responds 200, but the specific URL fails | The extraction is failed; no citable context is created. |
+| Known validity required and Search provides no verifiable date copy | The copy is rejected; a route capable of crediting current reading is tested. |
+| There is a reusable snapshot within the set age | `document_cache` is used with original date and hash verified; no other extraction is charged. |
+| No route delivers text or ranking does not create contexts | The source is still diagnosed, but not ctable. |
 
-## Verificación realizada y alcance de sus conclusiones
+<a id="verificación-realizada-y-alcance-de-sus-conclusiones"></a>
+## Verification and scope of its findings
 
-- En la última tanda local registrada en la [bitácora de implementación](designs/evidence-retrieval-engine-plan.md) pasaron **165 pruebas Python** de las áreas afectadas; **18 quedaron excluidas**. Diecisiete corresponden a divergencias preexistentes entre dobles de prueba y el descargador/validador de URL; una a una expectativa previa de costes que cuenta dos validadores aunque el fixture contiene tres. Las exclusiones no equivalen a pruebas superadas.
-- Pasaron **20 pruebas del viewer web**. También pasaron la comprobación de sintaxis de los dos módulos JS editados, la compilación Python de los módulos nuevos y `git diff --check`. Estas comprobaciones avalan contratos y escenarios locales; no miden calidad real de evidencias en producción.
-- El intento E2E guardado en [el informe de campaña](../../tests/data/evaluation/artifacts/e2e-20261028-201350/report.md) terminó con 33 fallos técnicos en `AUTHENTICATION`, todos antes de Retrieval. La causa observada fue `Operation not permitted` al abrir sockets desde el sandbox, no un rechazo 401/403 de credenciales. En pruebas localizadas fuera de ese límite, OIDC y los servicios respondieron, el proveedor de tokens obtuvo un token y una llamada autenticada llegó a la aplicación. El túnel local 7443 necesario para ese recorrido ya se cerró. Ese E2E **no valida el motor nuevo** y los servicios desplegados deben incorporar primero el código local para poder medirlo.
+- In the last local band registered at the [work log implementation](designs/evidence-retrieval-engine-plan.md) passed **165 Python tests**of the affected areas;**18 were excluded**. Seventeen correspond to pre-existing differences between test doubles and the URL download / validator; one to a prior cost expectation that counts two validators although the fixture contains three. Exclusions do not amount to overruns.
+- **20 tests were passed on to the web** Viewer. They also passed the syntax check of the two edited JS modules, the Python compilation of the new modules and `git diff --check`. These checks are based on local contracts and scenarios; they do not measure actual quality of evidence in production.
+- The E2E attempt saved in [the campaign report](../../tests/data/evaluation/artifacts/e2e-20261028-201350/report.md) ended with 33 technical failures in `AUTHENTICATION`, all before Retrieval. The cause observed was `Operation not permitted` when it opened sockets from the sandbox, not an 401/403 rejection of credentials. In tests located outside that limit, OIDC and the services responded, the tokens provider obtained a token and an authenticated call came to the application. The local 7443 tunnel needed for that tour is already closed. This E2E **does not value the new** engine and the services deployed must first incorporate the local code in order to measure it.
 
-## Pendiente para cerrar el alcance funcional en despliegue
+<a id="pendiente-para-cerrar-el-alcance-funcional-en-despliegue"></a>
+## pending work to close the functional scope in deployment
 
-1. Desplegar el código y ejecutar una campaña E2E completa con el port-forward de OIDC activo y acceso a la red local. Confirmar que cada ejecución llega a Retrieval y que los viewers muestran procedencia y vigencia.
-2. Ejecutar campañas frías `DIRECT` y `SMART` con el mismo corpus, validador, estrategia y tarifas. Habilitar extracción externa en la campaña SMART y usar el comparador; revisar fuentes citables, referencias, veredictos, citas, latencia, coste y frescura antes de cambiar el valor activo del ConfigMap.
-3. Ajustar la retención de instantáneas a la vida útil deseada de los artefactos de evaluación. Para documentos superiores a 8 MiB, definir si basta el hash sin texto íntegro archivado.
-4. Comprobar en una ejecución real el contrato de vigencia de la extracción Exa (`statuses.source`) y mantener la política estricta cerrada ante valores no reconocidos.
+1. Unfold the code and run a complete E2E campaign with the active OIDC port-forward and access to the local network. Confirm that each execution reaches Retrieval and that the viewers show provenance and validity.
+2. Run cold campaigns `DIRECT` and `SMART` with the same corpus, validator, strategy and rates. Enable external extraction in the SMART campaign and use the comparator; review cible sources, references, verdicts, citations, latency, cost and freshness before changing the active value of the ConfigMap.
+3. Adjust the retention of snapshots to the desired life of the evaluation devices. For documents above 8 MiB, define whether the hash without full text is enough.
+4. Check in a real execution the contract of validity of the Exa extraction (`statuses.source`) and keep the policy strictly closed to unrecognized values.
 
-## Mapa de la implementación
+<a id="mapa-de-la-implementación"></a>
+## Map of implementation
 
-| Módulo | Responsabilidad principal |
+| Module | Main responsibility |
 | --- | --- |
-| [`api/evidence-search/app/acquisition.py`](../../api/evidence-search/app/acquisition.py) | Política, orden de rutas, controles de texto y vigencia, diagnósticos por intento. |
-| [`api/evidence-search/app/document_store.py`](../../api/evidence-search/app/document_store.py) | Identidad, persistencia y reutilización verificada de instantáneas. |
-| [`api/evidence-search/main.py`](../../api/evidence-search/main.py) | Planificación, presupuestos, integración con contextos, respuesta, cachés y resumen de Retrieval. |
-| [`api/common/search/`](../../api/common/search/) | Contrato opcional de extracción y adaptadores Exa/Tavily. |
-| [`api/common/utils/evidence_bundle.py`](../../api/common/utils/evidence_bundle.py) y [`api/common/utils/evidence.py`](../../api/common/utils/evidence.py) | Hashes de handoff y citas construidas desde contextos recuperados. |
-| [`api/validate-asertions/main.py`](../../api/validate-asertions/main.py) | Entrega del corpus al validador y auditoría de las citas declaradas. |
-| [`web_classic/app/js/app.js`](../../web_classic/app/js/app.js) | Presentación de método y vigencia en el viewer web. |
-| [`tests/evaluation/pipeline/metrics.py`](../../tests/evaluation/pipeline/metrics.py), [`tests/evaluation/viewer/costs.py`](../../tests/evaluation/viewer/costs.py) y [`tests/evaluation/pipeline/compare_modes.py`](../../tests/evaluation/pipeline/compare_modes.py) | Métricas, costes y comparación de campañas. |
-| [`k8s/apis/evidence-search/base/configmap.yaml`](../../k8s/apis/evidence-search/base/configmap.yaml) | Valores preparados para desplegar y activar las políticas. |
+| [`api/evidence-search/app/acquisition.py`](../../api/evidence-search/app/acquisition.py) | Policy, routing order, text and validity controls, attempt diagnoses. |
+| [`api/evidence-search/app/document_store.py`](../../api/evidence-search/app/document_store.py) | Identity, persistence and verified reuse of instantaneous. |
+| [`api/evidence-search/main.py`](../../api/evidence-search/main.py) | Planning, budgets, integration with contexts, response, caches and summary of Retrieval. |
+| [`api/common/search/`](../../api/common/search/) | optional extraction contract and Exa / Tavily adapters. |
+| [`api/common/utils/evidence_bundle.py`](../../api/common/utils/evidence_bundle.py) and [`api/common/utils/evidence.py`](../../api/common/utils/evidence.py) | Hashes of handoff and citations built from recovered contexts. |
+| [`api/validate-asertions/main.py`](../../api/validate-asertions/main.py) | Delivery of the corpus to the validator and audit of the declared citations. |
+| [`web_classic/app/js/app.js`](../../web_classic/app/js/app.js) | Presentation of method and validity on the web view. |
+| [`tests/evaluation/pipeline/metrics.py`](../../tests/evaluation/pipeline/metrics.py), [`tests/evaluation/viewer/costs.py`](../../tests/evaluation/viewer/costs.py) and [`tests/evaluation/pipeline/compare_modes.py`](../../tests/evaluation/pipeline/compare_modes.py) | Metric, cost and campaign comparison. |
+| [`k8s/apis/evidence-search/base/configmap.yaml`](../../k8s/apis/evidence-search/base/configmap.yaml) | Values prepared to deploy and activate policies. |
 
-La [documentación de la API](apis/evidence-search.md) describe el contrato de Evidence Search; la [bitácora](designs/evidence-retrieval-engine-plan.md) conserva las subfases, pruebas y puntos de reanudación.
+The [API documentation](apis/evidence-search.md) describes the Evidence Search contract; the [work log](designs/evidence-retrieval-engine-plan.md) retains the subphases, tests and restart points.

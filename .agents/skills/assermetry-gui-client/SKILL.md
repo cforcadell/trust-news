@@ -1,14 +1,15 @@
 ---
 name: assermetry-gui-client
-description: Analizar o probar los recorridos del cliente GUI de Assermetry y redactar prompts de aceptación de usuario, identidad OIDC, órdenes y permisos. Para cambios visuales o de código frontend, usar también assermetry-frontend.
+description: "Analyze or test Assermetry GUI user journeys and write acceptance prompts covering identity, OIDC, orders, and permissions. Also use assermetry-frontend for visual or frontend code changes."
 ---
 
-# Cliente GUI
+<a id="cliente-gui"></a>
+# GUI Client
 
-Lee `AGENTS.md` y `.agents/skills/assermetry-frontend/SKILL.md` antes de editar `web_classic/app/`. Esta skill se centra en el recorrido del usuario y la aceptación del cliente; la skill de frontend conserva los detalles de diseño, navegación, Cloudflare y distribución Nginx.
+Read `AGENTS.md` and `.agents/skills/assermetry-frontend/SKILL.md` before editing `web_classic/app/`. This skill focuses on user journeys and client acceptance; the frontend skill holds the design, navigation, Cloudflare, and Nginx distribution details.
 
-El cliente servido en `/gui/` usa Keycloak `/auth`, OIDC `TrustNewsWeb` y `fetchWithAuth` hacia `/backend` (`web_classic/app/js/app.js`). Revisa inicio, refresh, logout y limpieza de estado en memoria; editor/importación, generación y publicación; historial y detalle; validadores y administración. Las capacidades del backend gobiernan LIGHT/BLOCKCHAIN. `trust-read-all` controla la vista global de órdenes y `trust-admin` la administración; comprueba autorización también en servidor.
+The client served under `/gui/` uses Keycloak `/auth`, OIDC `TrustNewsWeb`, and `fetchWithAuth` toward `/backend` (`web_classic/app/js/app.js`). Review login, refresh, logout, and in-memory state cleanup; editing/import, generation, and publication; history and detail; validators and administration. Backend capabilities govern LIGHT/BLOCKCHAIN. `trust-read-all` controls the global order view, and `trust-admin` controls administration; also verify authorization on the server.
 
-Al preparar una prueba o prompt GUI, cubre ES/EN, claro/oscuro, escritorio/móvil, teclado/foco, estados vacíos y de error, 403 del perímetro frente a 403 de permisos, órdenes pendientes y terminales, y cierre de sesión. No guardes texto, evidencias o tokens en almacenamiento persistente del navegador ni reintentes automáticamente una publicación incierta. Las cuatro reglas Cloudflare están en `docs/security/cloudflare-ux2-constraints.md`.
+When preparing a test or GUI prompt, cover ES/IN, light/dark themes, desktop/mobile, keyboard/focus, empty/error states, perimeter 403 versus permission 403, pending/terminal orders, and logout. Do not store content, evidence, or tokens in persistent browser storage or automatically retry an uncertain publication. The four Cloudflare rules are in `docs/security/cloudflare-ux2-constraints.md`.
 
-Usa `node --test tests/frontend/unit/*.test.js` para lógica local y `node tests/frontend/e2e/run-regression.js --validate` para configuración. La E2E real crea órdenes y requiere campaña autorizada. Distingue simulación Chrome, aceptación GUI con OIDC real y GO general de release; registra límites y resultados en `working.md` cuando el trabajo sea continuado.
+Use `node --test tests/frontend/unit/*.test.js` for local logic and `node tests/frontend/e2e/run-regression.js --validate` for configuration. Real E2E creates orders and requires an authorized campaign. Distinguish simulated Chrome, GUI acceptance with real OIDC, and general release GO; record limits and results in `working.md` for ongoing work.

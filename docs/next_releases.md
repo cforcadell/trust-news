@@ -1,27 +1,20 @@
 # Next versions
 
-Este documento contiene los hitos posteriores a [v0.0.13d](releases.md#v0013d--integraciones-oauth-y-cuotas-idempotentes), marcada como released por decisión de planificación. El trabajo sin implementar o sin aceptación integral está en [backlog.md](backlog.md); released no equivale a GO para clientes ni a despliegue de todos los controles.
+This document contains only future milestones, from v0.0.15. The v0.0.14 software scope is consolidated in [the release sheet](releases/v0.0.14.md), with publication and operational acceptance pending. The work without implementation or full acceptance is in [backlog.md](backlog.md); released does not amount to GO for customers or to the deployment of all controls.
 
 ## Summary
 
-| Version | Objective | Main exit criterion |
+| Version | Objective | Main output criterion |
 | --- | --- | --- |
-| v0.0.14 | Rediseño frontend y fiabilidad de la validación | Flujos GUI probados y cierre de los criterios que afectan al perfil prod |
-| v0.0.15 | Beta closed by invitation | Hasta dos clientes autónomos, dos evaluaciones y un candidato para piloto |
+| v0.0.15 | Beta closed by invitation | Up to two autonomous clients, two evaluations and one candidate for pilot |
 | v0.0.16 | Pilot with design partners | A pilot with evidence of value and explicit decision of continuity |
 | v0.0.17 | Production preparation | Hardening and recovery demonstrated; risks resolved or accepted |
 | v0.9.0 | Release Candidate | Full regression and formal decision GO/NO-GO |
 | v1.0.0 | Controlled production | Repeatable case, contractual commitment and accepted transaction |
 
-## v0.0.14 — Rediseño frontend
-
-**En desarrollo.** Rediseñar de forma transversal la GUI existente: navegación, jerarquía visual, formularios, estados de orden, revisión de aserciones, evidencias y resultados. Conservar acciones, rutas, permisos, datos de auditoría y flujos OIDC; unificar componentes y patrones compartidos para escritorio y móvil. Incluir accesibilidad, teclado, foco, ES/EN y las incidencias [009, 010 y 020](issues.md). Validar los recorridos LIGHT y SMART con pruebas de navegador y sin ampliar el acceso autónomo. La [ficha vigente de v0.0.14](version.md) recoge el alcance versionado, las decisiones de estabilización y los criterios independientes de prod y desa. La simplificación de Kafka forma parte de la versión; la aceptación de recuperación y efectos persistentes en entornos reales queda pendiente. La retención de artefactos de evaluación es una mejora no obligatoria y se descarta implementar el plazo individual por validador en esta versión. Los pendientes exclusivos de evaluación, benchmarks y experimentación no bloquean la release del producto. Las puertas técnicas y operativas posteriores siguen en [backlog.md](backlog.md).
-
-La v0.0.14 incorpora la simplificación de mensajería Kafka at-least-once. Aceptación de replay, cuotas y efectos blockchain pendiente en los entornos correspondientes (véase [version.md](version.md)).
-
 ## v0.0.15 - Beta closed by invitation
 
-**Prerequisito:** cerrar los bloqueos de acceso autónomo de [backlog.md](backlog.md) y la aceptación funcional requerida. El corte de mTLS exige ventana y rollback propios.
+**Prerequisite:** close the [backlog.md](backlog.md)'s autonomous-access gates and the required functional acceptance. The mTLS cutover requires its own window and rollback.
 
 ### Objective
 
@@ -50,7 +43,7 @@ requires real name or personal mail.
 - Keycloak retains only technical identifier, organization and roles
   imprescindibles.
 - Logs and metrics do not include names, emails, tokens, credentials or data
-  personales evitables.
+  personal avoidable.
 - The mTLS rule general temporary is removed in a controlled window,
 keeping active the lock, the administrative mTLS rule and a proven rollback.
 - The interface is published under `/gui/`; Cloudflare redirects only `/`
@@ -67,8 +60,7 @@ the secret of `TrustNewsApi` is not shared.
 - The identity-organization association is immutable and resolves to serve-side.
 - The isolation covers all resources, searches and exports.
 - Fees are applied by organization, minimum audit, support and offboarding.
-- Each evaluation has a guide, three tasks and structured collection of
-  feedback.
+- Each evaluation has a guide, three tasks and structured collection of feedback, including evidence usefulness, additional searches and research time.
 
 ### Limit and data
 
@@ -102,16 +94,18 @@ partner with problem, metric and possible pilot.
 
 ## v0.0.16 - Pilot with design partners
 
+<a id="objective-1"></a>
 ### Objective
 
 Validate for four to eight weeks one or two specialized cases of use, with scope, data, support and metrics agreed before development.
 
+<a id="scope-1"></a>
 ### Scope
 
-- Use case and success criteria agreed before the pilot.
+- Use case and success criteria agreed before the pilot, including evidence usefulness and user research productivity.
 - Delimited data, export, elimination and weekly monitoring defined.
 - Representative load tests, controlled restarts and degradation of a
-  dependencia.
+  dependence.
 - Hardening of the IC channel, minimum privilege of Geth and reproducible artifacts
 in the components concerned.
 - Laterance measurement, cost per validation, perceived quality, repetition and
@@ -123,17 +117,19 @@ Disposable data can accept risk of loss. Data to be stored requires minimal back
 
 The reputation of validators and dedicated LLM is only incorporated if the pilot demonstrates its need. X/Threads remains in backlog until a specific flow or commercial channel is validated.
 
+<a id="exit-criterion-1"></a>
 ### Exit criterion
 
 At least one pilot ends up with evidence of value and an explicit decision to continue, change the product or stop the use case.
 
 ## v0.0.17 - Production preparation
 
+<a id="objective-2"></a>
 ### Objective
 
 Converting the validated platform with customers into a service that can be operated. It is a stabilization version and does not incorporate commercial functionalities except those necessary to close a production risk.
 
-Los controles P0 de [v0.0.13b](releases/v0.0.13b.md) y los P1 abiertos de [backlog.md](backlog.md) son prerrequisitos. Los apartados siguientes verifican su continuidad y completan P2 y la preparación productiva. Si un control ya cerrado regresa, se bloquea la promoción.
+[v0.0.13b](releases/v0.0.13b.md) P0 and [backlog.md](backlog.md) open P1 controls are pre-requirements. The following paragraphs check their continuity and complete P2 and production preparation. If a closed control is back, the promotion is blocked.
 
 ### Identity Hardening
 
@@ -145,13 +141,13 @@ of clients presenters.
 - Do not register unverified heads, tokens or claims.
 - Remove duplicate implementations of administrative routes.
 - Expand and maintain negative hearing evidence, presenter, issuer,
-  expiración, firma y ausencia de token.
+  the expiry, signature and absence of token.
 
 ### Pipeline confidence
 
-- Revalidate [`ISSUE-003`](issues.md#issue-003---ic-does-not-authenticate-the-k3s-api-with-its-ca), cuyo cierre se adelanta a v0.0.13b:
+- Revalidate [`ISSUE-003`](issues.md#issue-003---ic-does-not-authenticate-the-k3s-api-with-its-ca), the closure of which is advanced to v0.0.13b:
 authenticate the K3s API with its real CA and verified TLS name, without unsafe TLS bypasses.
-- Revalidate [`ISSUE-004`](issues.md#issue-004---ci-does-not-set-the-server-ssh-key), cuyo cierre se adelanta a v0.0.13b:
+- Revalidate [`ISSUE-004`](issues.md#issue-004---ci-does-not-set-the-server-ssh-key), the closure of which is advanced to v0.0.13b:
 pin and verify the expected SSH key with `StrictHostKeyChecking=yes`.
 - Make mandatory the security checks applicable to each profile.
 - Prove that an incorrect CA, TLS name or SSH key fails before running
@@ -164,9 +160,9 @@ and virtual hosts of the PRC.
 - Only publish modules and methods consumed by the application.
 - Keep RPC as `ClusterIP`, no Ingress or NodePort.
 - Check that the CNI applies `NetworkPolicy`.
-- Revalidar el `default-deny` y las reglas mínimas de S04, incluido DNS.
+- To reveal the `default-deny` and S04 minimum rules, including DNS.
 - Verificar aislamiento de Geth, MongoDB, PostgreSQL, Kafka, IPFS, panels and services
-  administrativos.
+  administrative.
 - Prove that an unauthorized pod cannot reach sensitive services.
 
 ### Supply chain and capacity
@@ -185,12 +181,12 @@ multinode infrastructure; a replica in a node is not presented as HA.
 
 ### Backups, restoration and operation
 
-- Revalidar las copias externas cifradas de MongoDB y Keycloak/PostgreSQL exigidas por S08.
+- To reveal the external encrypted copies of MongoDB and Keycloak / PostgreSQL required by S08.
 - Support genesis, keystores, Ethereum credentials, contract, ABI,
 categories, Kubernet secrets, CI/CD variables, API keys and OIDC secrets.
 - Check hash, date, size, encryption and readability outside the cluster.
-- Repetir la restauración aislada de MongoDB y Keycloak y comprobar login y
-  recuentos.
+- Repeat the isolated restoration of MongoDB and Keycloak and check login and
+  Recounts.
 - Check the address and bytecode of the contract against the baseline.
 - Rehearsing application rollback, manifests, configuration, images and data.
 - Run load, soak, bugs and recovery.
@@ -223,11 +219,12 @@ alternative route via LoadBalancer, NodePort, hostPort, public IP or historical 
 
 Expected result: the domain works exclusively by tunnel, Hetzner does not support inbound web ports and WAF, OIDC, mTLS administrative, limits and observability are retained. The option does not provide high host availability as long as the cluster remains in a single node.
 
+<a id="exit-criterion-2"></a>
 ### Exit criterion
 
 - All flows apply strict identity and authorization.
 - CI authenticates SSH and Kubernetes and does not allow omitting controls.
-- Geth no expone APIs administrativas ni desbloqueo inseguro.
+- Geth does not expose administrative APIs or unsafe unlocking.
 - NetworkPolicy limits lateral movement.
 - Production uses immutable and inventoryable artifacts.
 - Capacity and availability have evidence and risk decision.
@@ -264,7 +261,8 @@ The version receives GO when:
 
 WAF, administrative mTLS, rate limits, logs and alerts remain active. The lock rule remains available and its activation is proven.
 
-## Secuencia transversal
+<a id="secuencia-transversal"></a>
+## Cross-sectional sequence
 
 1. Internal demo with synthetic data and operator present.
 2. External demo guided with temporary IODC identity and, as long as the
@@ -284,7 +282,7 @@ The planned commercial process is:
 descubrimiento -> demo guiada -> evaluación -> design partner -> piloto -> producción
 ```
 
-Time to first useful validation, task completion, perceived utility, repetition, cost and latency by validation, support load and interstage conversion shall be measured.
+The value and authority of sources, relevance / sufficiency of evidence, integrity of citations, semantic substantiation of justifications, fact coverage, nuances / discrepancies, time of research per task, additional searches, cost, latency, repetition and support load shall be measured. Beta and pilots must compare equivalent tasks with manual research and a generalist LLM with the Internet, with revised references and comparable budgets. They are evaluation objectives, without proven superiority or savings.
 
 ## Invariantes
 

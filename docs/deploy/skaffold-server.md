@@ -6,18 +6,19 @@ Runbook operating the Hetzner environment. This document contains only:
 - repeatable deployment, verification and recovery procedures;
 - the next steps that have not yet been implemented.
 
-El alcance liberado está en [`releases.md`](../releases.md), las puertas abiertas en [`backlog.md`](../backlog.md), el roadmap en [`next_releases.md`](../next_releases.md) y las incidencias en [`issues.md`](../issues.md). Los procedimientos comunes están en [`k8s-common.md`](k8s-common.md).
+The released scope is in [`releases.md`](../releases.md), the [`backlog.md`](../backlog.md) open Gates, the [`next_releases.md`](../next_releases.md) roadmap and the [`issues.md`](../issues.md) incidents. The common procedures are in [`k8s-common.md`](k8s-common.md).
 
-Hetzner/K3s es actualmente **preproducción**. Los nombres `-prod` son identificadores técnicos de perfiles y overlays; no acreditan producción. Esta guía sirve también para otro K3s después de adaptar dominio, issuer, Ingress, certificados y comprobaciones de CI al destino.
+Hetzner / K3s is currently **preproduction**. `-prod` names are technical profile and overlay identifiers; they do not credit production. This guide also serves another K3s after adapting domain, issue, Ingress, certificates and CI checks to the destination.
 
-## Guía rápida de K3s
+<a id="guía-rápida-de-k3s"></a>
+## K3s Quick Guide
 
-1. **Clúster limpio:** comprobar contexto, almacenamiento, registro, DNS y borde; aplicar `./skaffold deploy -p setup` y preparar los Secrets y certificados de [§3](#3-secrets-productivos). Desplegar inicialmente `infra-prod` con el `build.json` del mismo SHA, esperar a Keycloak, restaurar o crear realm/clientes base y completar MongoDB y clientes de servicio S03. Seguir la [secuencia detallada](#62-controlled-installation-or-reconstruction).
-2. Lanzar después los pipelines protegidos `traefik-prod`, `infra-prod` y `apis-frontend-prod`, por separado, con `BLOCKCHAIN_ENABLED=OFF`. La CI despliega con Skaffold y reconcilia el cliente web de Keycloak; no repetir ese ajuste tras un job correcto.
-3. **Clúster existente:** conservar estado, CA y Secrets; revisar contexto, backups, PVC, SHA/digests y modo. Para cambios solo de aplicación, lanzar `apis-frontend-prod`; para cambios de infraestructura, `infra-prod` y luego APIs. Rotar credenciales y certificados con el procedimiento S03/S07a cuando corresponda.
-4. Comprobar pods Ready, configuración efectiva, TLS, JWKS y rutas autorizadas/denegadas desde el borde. La aceptación kind no acredita Hetzner ni abre por sí sola las demos externas.
+1. **Cluster clean:** check context, storage, registration, DNS and edge; apply `./skaffold deploy -p setup` and prepare [§3](#3-secrets-productivos) Secrets and Certificates. To initially unfold `infra-prod` with `build.json` of the same SHA, wait for Keycloak, restore or create realm / base customers and complete MongoDB and S03 service customers. Follow the [Detailed sequence](#62-controlled-installation-or-reconstruction).
+2. Then launch the protected `traefik-prod`, `infra-prod` and `apis-frontend-prod` pipelines separately with `BLOCKCHAIN_ENABLED=OFF`. The CI unfolds with Skaffold and reconciles the Keycloak web client; do not repeat that adjustment after a correct job.
+3. **existing cluster:** keep status, CA and Secrets; review context, backups, PVC, SHA / digests and mode. For application only changes, launch `apis-frontend-prod`; for infrastructure changes, `infra-prod` and then APIs. Rotate credentials and certificates with the S03 / S07a procedure where appropriate.
+4. Check ready, effective configuration, TLS, JWKS and approved / denied routs from the edge. The kind acceptance does not credit Hetzner or open the external demos on its own.
 
-Para instalar únicamente los scripts operativos y ficheros de soporte versionados en el host, lanzar el pipeline web con `PIPELINE_ACTION=sync-scripts` y `PROFILE=scripts-hetzner`; es un perfil de CI, no de Skaffold. El inventario, las rutas privadas y el uso de `secrets/pkis/` se detallan en [secrets-hetzner.md](secrets-hetzner.md#0-instalar-las-herramientas-del-repositorio-en-hetzner).
+To install only the operating scripts and support files versioned in the host, launch the web pipeline with `PIPELINE_ACTION=sync-scripts` and `PROFILE=scripts-hetzner`; it is a profile of CI, not Skaffold. The inventory, private routs and use of `secrets/pkis/` are detailed in [secrets-hetzner.md](secrets-hetzner.md#0-instalar-las-herramientas-del-repositorio-en-hetzner).
 
 Do not record here chronologies of tests, attempts of pipeline, identifiers, IP addresses, fingerprints, tokens, certificates or personal data.
 
@@ -30,15 +31,15 @@ Do not record here chronologies of tests, attempts of pipeline, identifiers, IP 
 | Scope | State in force |
 | --- | --- |
 | Plataforma | K3s in a single Hetzner node |
-| Dominio | `https://assermetry.com`, Proxified by Cloudflare |
+| Domain | `https://assermetry.com`, Proxified by Cloudflare |
 | Ingress | Trafik over `websecure` |
 | Origin TLS | Cloudflare Origin CA in `kube-system/trustnews-origin-tls` |
 | Identity | Keycloak, realm `TrustNews` and display name `Assermetry` |
 | Issuer | `https://assermetry.com/auth/realms/TrustNews` |
-| Perfiles | `setup`, `traefik-prod`, `infra-prod`, `blockchain-prod`, `news-chain-prod` and `apis-frontend-prod` |
-| Overlays productivos | Keycloak, Gateway e Ingress usan `prod-domain` |
+| Profiles | `setup`, `traefik-prod`, `infra-prod`, `blockchain-prod`, `news-chain-prod` and `apis-frontend-prod` |
+| Productive overlay | Keycloak, Gateway and Ingress use `prod-domain` |
 | Entry to origin | `TCP/443` only from the verified Cloudflare networks |
-| Puertos cerrados | `80/tcp`, `6443/tcp` and the rest of public application ports |
+| Closed ports | `80/tcp`, `6443/tcp` and the rest of public application ports |
 
 Public contract after completing the `/gui` cutover:
 
@@ -60,7 +61,7 @@ The five custom rules are occupied and retain this order:
 | ---: | --- | --- |
 | 1 | `Maintenance lock - assermetry.com` | Selective; check it before each window |
 | 2 | `Permanent mTLS - administration` | Active and permanent |
-| 3 | `Temporary mTLS gate - assermetry.com` | Mantener hasta la transición de `v0.0.15` |
+| 3 | `Temporary mTLS gate - assermetry.com` | Keep until `v0.0.15` transition |
 | 4 | `Permanent block - non-public resources` | Activa |
 | 5 | `Permanent block - unexpected backend methods` | Activa |
 
@@ -88,7 +89,7 @@ As long as the time rule is active:
 - a valid certificate allows for continuation until subsequent checks;
 - a revoked certificate must be rejected.
 
-En `v0.0.15` se prevé retirar la condición temporal de mTLS. La regla administrativa, incluidos `/backend/admin/llm` y `/backend/admin/llm/*`, permanece.
+`v0.0.15` provides for the withdrawal of the temporary condition of mTLS. The administrative rule, including `/backend/admin/llm` and `/backend/admin/llm/*`, remains.
 
 In that same window the time rule is replaced by a permanent `default deny` rule of paths. `/` and `/gui` single redirects do not consume Custom Rules slots. If the maintenance lock is retained, the final composition still occupies five rules: lock, administrative mTLS, non-public resources, Gateway methods and `default deny`. If the lock is removed by a separate operational decision, four remain; the previous three permanent rules alone do not block routes such as `/wp-admin/` in Cloudflare.
 
@@ -118,7 +119,7 @@ The server must have:
 - SSH access by `2222/tcp` with key for deployment user;
 - GitLab Runner with tag `hetzner-runner`;
 - Docker for the build job;
-- pull secret del GitLab Registry en los namespaces necesarios.
+- the secret of the GitLab Registry in the necessary namespaces.
 
 CI/CD variables protected and masked:
 
@@ -136,7 +137,7 @@ The `postTFM` branch must be protected when the deployment variables are `Protec
 
 The deployment job opens a local `127.0.0.1:6443 -> Hetzner:127.0.0.1:6443` tunnel and forces the Kubeconfig endpoint to `https://127.0.0.1:6443`. This tunnel is for the K3s API and does not change the application's public issuer.
 
-Para operación interactiva desde un equipo externo, verificar la clave pública del host SSH por un canal independiente y usar `known_hosts` estricto. En el Hetzner actual el puerto SSH es `2222`; en otro K3s usar el configurado allí. Los ejemplos usan variables de la sesión (sin registrar sus valores):
+For interactive operation from an external team, check the public key to the SSH host through an independent channel and use strict `known_hosts`. In the current Hetzner the SSH port is `2222`; in another K3s use the set there. The examples use session variables (without recording their values):
 
 ```bash
 export K3S_HOST=<host-o-ip>
@@ -146,7 +147,7 @@ export K3S_SSH_PORT=2222
 ssh -i "$K3S_KEY" -p "$K3S_SSH_PORT" "$K3S_USER@$K3S_HOST" 'kubectl get nodes; kubectl get pods -A'
 ```
 
-Con kubeconfig local preparado para el certificado del servidor, mantener abierto el túnel de la API y usar `https://127.0.0.1:6443` como endpoint del contexto. No publicar `6443/tcp`:
+With local kubeconfig prepared for the server certificate, keep the API tunnel open and use `https://127.0.0.1:6443` as the context endpoint. Do not post `6443/tcp`:
 
 ```bash
 ssh -N -i "$K3S_KEY" -p "$K3S_SSH_PORT" -L 6443:127.0.0.1:6443 "$K3S_USER@$K3S_HOST"
@@ -154,11 +155,13 @@ ssh -N -i "$K3S_KEY" -p "$K3S_SSH_PORT" -L 6443:127.0.0.1:6443 "$K3S_USER@$K3S_H
 
 ---
 
-## 3. Secrets productivos
+<a id="3-secrets-productivos"></a>
+## 3. Productive secrets
 
 `.env` files and cryptographic material are kept in the private `secrets/` directory on the Hetzner host; this host directory is not a Git checkout.
 
-### 3.1 Helpers idempotentes
+<a id="31-helpers-idempotentes"></a>
+### 3.1 Helpers idempotent
 
 ```bash
 apply_secret() {
@@ -191,11 +194,12 @@ apply_tls_secret() {
 }
 ```
 
-No borrar primero un Secret para actualizarlo.
+Do not delete a Secret first to update it.
 
-### 3.2 Inventario obligatorio
+<a id="32-inventario-obligatorio"></a>
+### 3.2 Compulsory inventory
 
-| Namespace | Secret | Fichero privado |
+| Namespace | Secret | Private |
 | --- | --- | --- |
 | `apis` | `validator-secret-1` | `worker-1.env` |
 | `apis` | `validator-secret-2` | `worker-2.env` |
@@ -214,11 +218,11 @@ No borrar primero un Secret para actualizarlo.
 | `infra` | `mongo-express-secret` | `mongo-express.env` |
 | `blockchain` | `ethereum-secrets` | `ethereum.env` |
 | `kube-system` | `trustnews-origin-tls` | `tls-origin.env` |
-| `infra` | `s03-internal-ca`, `s03-tls-keycloak` | CA y certificado TLS S03 de Keycloak |
-| `apis` | `s03-internal-ca`, `s03-tls-{admin-service,evidence-search,gateway,generate-asertions,news-handler,source-router,validate-service-1,validate-service-2,validate-service-3}` | misma CA S03 y un certificado TLS por servicio |
-| `apis` | `s03-client-*` | un `.env` privado por client de servicio S03 |
+| `infra` | `s03-internal-ca`, `s03-tls-keycloak` | CA and TLS S03 certificate of Keycloak |
+| `apis` | `s03-internal-ca`, `s03-tls-{admin-service,evidence-search,gateway,generate-asertions,news-handler,source-router,validate-service-1,validate-service-2,validate-service-3}` | same CA S03 and one TLS certificate per service |
+| `apis` | `s03-client-*` | a private `.env` per S03 service client |
 | `infra` | `s07a-kafka-broker` | `broker.p12`, `ca.crt`, `KEYSTORE_PASSWORD`, `kafdrop.properties` |
-| `apis` | `s07a-kafka-ca` | la misma `ca.crt` pública de Kafka |
+| `apis` | `s07a-kafka-ca` | the same public `ca.crt` of Kafka |
 
 Implementation:
 
@@ -247,38 +251,39 @@ apply_tls_secret kube-system trustnews-origin-tls \
 
 `MONGO_APP_USER` and `MONGO_APP_PWD` must match the user created by MongoDB's bootstrap. After lifting MongoDB the [`k8s-common.md`](k8s-common.md#7-mongodb-bootstrap)'s idepotent procedure is executed.
 
-Los Secrets S03/S07a se aprovisionan por los procedimientos de [S03](../security/s03-skaffold.md) y [S07a](../security/s07a-kafka-tls.md); los nombres y claves son requisitos del manifiesto, no generadores de credenciales en Git. El `source-router.env` contiene `OPENROUTER_API_KEY` y una credencial Exa bajo `EXA_API_KEY` o `API_KEY_PROVIDER`. Reutilizar las credenciales de otros consumidores solo si la política de cuota y trazabilidad del entorno lo permite.
+The Secrets S03 / S07a are provided by the [S03](../security/s03-skaffold.md) and [S07a](../security/s07a-kafka-tls.md) procedures; the names and keys are requirements of the manifesto, not Git credentials generators. The `source-router.env` contains `OPENROUTER_API_KEY` and an Exa credential low `EXA_API_KEY` or `API_KEY_PROVIDER`. Reuse the credentials of other consumers only if the policy of quotation and traceability of the environment allows.
 
-Antes de cada despliegue de Hetzner, comprobar los Secrets desde el preflight de GitLab (mismo SHA y túnel a K3s). Para validación manual desde el checkout del SHA candidato:
+Before each Hetzner deployment, check the Secrets from the GitLab preflight (same SHA and tunnel to K3s). For manual validation from the SHA candidate checkout:
 
 ```bash
 PROFILE=infra-prod bash scripts/check_configured_secrets.sh --phase infra
 PROFILE=apis-frontend-prod bash scripts/check_configured_secrets.sh --phase apis
 ```
 
-La fase elegida se ejecuta antes de su despliegue correspondiente. No continuar si el script falla. `infra` valida el Secret del broker; `apis` valida también el Secret de CA de APIs y su igualdad con la CA del broker. El motor incluye las comprobaciones S03 existentes y verifica Secrets de aplicación sin mostrar valores; para la secuencia, ver [Secrets de Hetzner](secrets-hetzner.md).
+The chosen phase is run before its corresponding deployment. Do not continue if the script fails. `infra` validates the Broker Secret; `apis` also validates the CA Secret of APIs and its equality with the CA of the broker. The engine includes existing S03 checks and verifies application secrets without showing values; for the sequence, see [Secrets de Hetzner](secrets-hetzner.md).
 
-### 3.3 Identidad TLS y credenciales S03
+<a id="33-identidad-tls-y-credenciales-s03"></a>
+### 3.3 Identity TLS and S03 credentials
 
-Los perfiles `infra-prod` y `apis-frontend-prod` incluyen S03 en sus
-manifiestos. **Antes del siguiente despliegue de esos perfiles**, provisionar
-manualmente la CA interna y los Secrets `s03-tls-*` del entorno, con los
-certificados SAN indicados en [S03 con Skaffold](../security/s03-skaffold.md).
-`infra-prod` requiere `s03-tls-keycloak`; `apis-frontend-prod` requiere
-`s03-internal-ca` en `apis`, los certificados de las nueve APIs y los clients
-de servicio. La CI ejecuta el preflight S03 de la fase correspondiente antes
-del deploy. El job ejecuta `scripts/check_configured_secrets.sh --phase infra`
-o `--phase apis`, que agrupa el preflight S03 con S07a y los Secrets de
-aplicación requeridos por el perfil. No usar certificados ni `.env` de kind en Hetzner.
+The `infra-prod` and `apis-frontend-prod` profiles include S03 in their
+manifest. **Before the next deployment of those profiles**, provide
+the internal CA and the `s03-tls-*` Secrets of the environment, with the
+SAN certificates indicated in [S03 with Skaffold](../security/s03-skaffold.md).
+`infra-prod` requires `s03-tls-keycloak`; `apis-frontend-prod` requires
+`s03-internal-ca` in `apis`, the certificates of the nine APIs and the clients
+Service. The CI runs the S03 preflight of the corresponding phase before
+of the deploy. The Job runs `scripts/check_configured_secrets.sh --phase infra`
+o `--phase apis`, which groups the preflight S03 with S07a and the Secrets of
+application required by the profile. Do not use kind certificates or `.env` in Hetzner.
 
-Al preparar la activación S03 en preproducción o producción, reconciliar a mano
-el realm `TrustNews` contra el Keycloak del entorno. El reconciliador conserva
-las identidades ya existentes y escribe un `.env` por client en un directorio
-privado del host; nunca muestra los valores. El endpoint debe ser
-un port-forward al Keycloak del entorno y las credenciales administrativas se
-introducen por el entorno de la sesión, no como argumentos del proceso:
+When preparing the S03 activation in preproduction or production, hand-reconcile
+the `TrustNews` realm against the Keycloak of the environment. The conciliator conserves
+existing identities and writes an `.env` per client in a directory
+private host; never shows values. The endpoint must be
+a forward port- to the Keycloak of the environment and administrative credentials
+they introduce in the session environment, not as arguments of the process:
 
-En el host, ejecutar el reconciliador con un entorno Python que tenga `httpx` instalado; `sync-scripts` instala el archivo, pero no paquetes Python. El ejemplo usa el entorno virtual operativo del host:
+In the host, run the conciliator with a Python environment that has `httpx` installed; `sync-scripts` installs the file, but does not pack Python. The example uses the virtual operating environment of the host:
 
 ```bash
 umask 077
@@ -294,24 +299,24 @@ install -d -m 700 "$HOME/trust-news/secrets/clients"
 )
 ```
 
-Después de reconciliar los clientes, crear/actualizar los Secrets de `apis`
-con el motor operativo común. Lee los `.env` de `secrets/clients/` y no muestra
-sus valores:
+After reconciling the customers, create / update the `apis` Secrets
+with the common operating engine. Read `.env` of `secrets/clients/` and do not show
+its values:
 
 ```bash
 bash scripts/create-secrets.sh --phase apis
 bash scripts/check_configured_secrets.sh --phase apis
 ```
 
-El preflight comprueba, a partir del inventario de servicios, que cada Secret
-está presente, que `S03_CLIENT_ID` coincide y que `S03_CLIENT_SECRET` no está
-vacío ni contiene un placeholder. También comprueba las dos CA, las claves
-TLS, vigencia, SAN, correspondencia clave/certificado y cadena de cada
-servicio. Los overlays ya consumen esos Secrets y habilitan S03. El preflight
-no sustituye la prueba de autenticación remota; completarla según el runbook
-S03. Mantener los `.env` privados hasta
-completar esa operación y retirarlos después de acuerdo con el procedimiento
-operativo del host.
+The preflight checks, from the service inventory, that each Secret
+is present, that `S03_CLIENT_ID` matches and that `S03_CLIENT_SECRET` is not
+empty and not containing a placeholder. Also check the two CA, the keys
+TLS, validity, SAN, key / certificate correspondence and chain of each
+Service. The overlay already consume those Secrets and enable S03. The preflight
+does not replace the remote authentication test; complete it according to the runbook
+S03. Keep `.env` private until
+complete that operation and withdraw them after the procedure
+host's operation.
 
 ### 3.4 Pull secret
 
@@ -370,8 +375,8 @@ openssl x509 -in "$TLS_CERT_FILE" -noout -ext subjectAltName |
   grep -q 'DNS:assermetry.com'
 ```
 
-Comprobar que certificado y clave forman pareja, aplicar el Secret y validar el
-consumidor:
+Check that certificate and key form a couple, apply the Secret and validate the
+consumer:
 
 ```bash
 openssl x509 -in "$TLS_CERT_FILE" -pubkey -noout |
@@ -429,7 +434,7 @@ https://assermetry.com/auth/realms/TrustNews
 
 https://assermetry.com/auth/admin/master/console/
 
-Para diagnosticar un servicio interno sin publicarlo, abrir un túnel temporal desde el equipo del operador. Sustituir namespace, servicio y puertos según el caso; el HTTP directo omite Traefik y Cloudflare:
+To diagnose an internal service without publishing it, open a temporary tunnel from the operator's equipment. Replace namespace, service and ports as appropriate; the direct HTTP omite Traefik and Cloudflare:
 
 ```bash
 ssh -i "$K3S_KEY" -p "$K3S_SSH_PORT" \
@@ -438,7 +443,7 @@ ssh -i "$K3S_KEY" -p "$K3S_SSH_PORT" \
   -t 'kubectl port-forward --address 127.0.0.1 -n <namespace> svc/<servicio> <puerto-remoto>:<puerto-servicio>'
 ```
 
-Ejemplos de puertos internos: Admin API `apis/admin-service:8400`, Gateway `apis/gateway:8500`, Evidence Search `apis/evidence-search:8074`, Source Router `apis/source-router:8075`, Grafana `infra/grafana:3000` y Mongo Express `infra/mongo-express:8081`. Al cerrar, detener el `port-forward` y comprobar que no quedan túneles activos. Para validar OIDC o TLS de extremo a extremo, usar el dominio y la CA del origen o el borde real.
+Examples of internal ports: Admin API `apis/admin-service:8400`, Gateway `apis/gateway:8500`, Evidence Search `apis/evidence-search:8074`, Source Router `apis/source-router:8075`, Grafana `infra/grafana:3000` and Mongo Express `infra/mongo-express:8081`. When you close, stop the `port-forward` and check that there are no active tunnels left. To validate OIDC or TLS from end to end, use the domain and CA of the origin or the real edge.
 
 ---
 
@@ -454,7 +459,7 @@ Before an operating window:
 4. Confirm that the Free Managed Rulet and the limit rate are active.
 5. Check Security Events without copying IP, Ray ID, Rule ID or sensitive data.
 6. Confirm in Hetzner that `443/tcp` only supports Cloudflare and that `80/tcp` and
-   `6443/tcp` siguen cerrados.
+   `6443/tcp` is still closed.
 
 There are no custom rule-free slots in the current plan.
 
@@ -471,7 +476,8 @@ With the lock disabled:
 
 The change in status of the lock does not alter DNS, TLS, mTLS, firewall, Keycloak or Kubernetes.
 
-### 5.3 Reglas permanentes
+<a id="53-reglas-permanentes"></a>
+### 5.3 Permanent rules
 
 The administrative rule covers:
 
@@ -521,39 +527,40 @@ Action: `Block`. Comparison remains capital sensitive. Keep URL Normalization, F
 
 ## 6. Deployment
 
-### 6.1 Perfiles productivos
+<a id="61-perfiles-productivos"></a>
+### 6.1 Productive profiles
 
-| Perfil | Scope |
+| Profile | Scope |
 | --- | --- |
 | `setup` | Namespaces |
-| `traefik-prod` | Traefik productivo |
+| `traefik-prod` | Production Traefik |
 | `infra-prod` | MongoDB, Kafka, IPFS, Keycloak and observability |
-| `blockchain-prod` | Recursos de Geth (cero réplicas hasta `BLOCKCHAIN_ENABLED=ON`) |
-| `news-chain-prod` | Integración blockchain, desplegada por el script de modo ON |
+| `blockchain-prod` | Geth resources (zero replica up to `BLOCKCHAIN_ENABLED=ON`) |
+| `news-chain-prod` | Blockchain integration, displayed by the ON mode script |
 | `apis-frontend-prod` | APIs, Gateway, Frontend and Domain Log-ins |
 
-`infra-basic` es solo para kind; el K3s actual de preproducción usa `infra-prod`.
+`infra-basic` is for kind only; the current K3s of preproduction uses `infra-prod`.
 
 ### 6.2 Controlled installation or reconstruction
 
-En un K3s limpio, la CI actual no completa por sí sola el primer arranque:
-`traefik-prod` comprueba el ConfigMap de Keycloak antes de `infra-prod`, y el
-job `infra-prod` reconcilia el cliente web antes de que Skaffold haya creado
-el realm y los clientes base. La preparación inicial es **manual**, una sola
-vez; los despliegues posteriores siguen el pipeline protegido.
+In a clean K3s, the current CI does not by itself complete the first start:
+`traefik-prod` checks the ConfigMap of Keycloak before `infra-prod`, and the
+Job `infra-prod` rereconciles the web client before Skaffold has created
+the realm and the base customers. The initial preparation is **manual**, one single
+then; subsequent deployments follow the protected pipeline.
 
-1. Confirmar contexto K3s, PVC/almacenamiento, acceso al registro, DNS,
-   certificado de origen y reglas del borde. Ejecutar `./skaffold deploy -p
-   setup`. Preparar pull secrets, Secrets habituales, CA/TLS S03 y Kafka S07a
-   según [§3](#3-secrets-productivos) y [S07a](../security/s07a-kafka-tls.md).
-   Los overlays de K3s consumen Secrets existentes; Skaffold no los genera.
-   Antes del despliegue inicial de infraestructura, ejecutar el preflight
-   integrado `bash scripts/check_configured_secrets.sh --phase infra` desde
-   el checkout con acceso al K3s de destino. Incluye S03, Kafka S07a y los
-   Secrets requeridos por el perfil.
-2. Construir en la CI el perfil `infra-prod` para el SHA elegido y descargar
-   su artefacto `build.json` (caduca al día). En un checkout del **mismo SHA**
-   con acceso K3s preparado, ejecutar una sola vez:
+1. Confirm K3s, PVC / storage context, access to the registry, DNS,
+   certificate of origin and border rules. Run `./skaffold deploy -p
+   setup`. Prepare a secret, regular secrets, CA / TLS S03 and Kafka S07a
+   according to [§3](#3-secrets-productivos) and [S07a](../security/s07a-kafka-tls.md).
+   K3s overlay uses existing Secrets; Skaffold doesn't generate them.
+   Before the initial infrastructure deployment, run the preflight
+   integrated `bash scripts/check_configured_secrets.sh --phase infra` from
+   the check-out with access to the destination K3s. Includes S03, Kafka S07a and
+   Secrets required by the profile.
+2. Build the CI profile `infra-prod` for the chosen SHA and download
+   its `build.json` device (cascade per day). In a checkout of **same SHA**
+   with K3s access prepared, run only once:
 
    ```bash
    kubectl config current-context
@@ -563,35 +570,35 @@ vez; los despliegues posteriores siguen el pipeline protegido.
    kubectl rollout status statefulset/mongodb -n infra
    ```
 
-   Este comando aplica el mismo perfil y las imágenes publicadas por CI; no
-   ejecuta el postdespliegue del job `infra-prod`. No usar `skaffold run` con
-   imágenes locales para un K3s remoto.
-3. Restaurar el estado previsto de Keycloak o configurar el realm `TrustNews`
-   y sus clientes base `TrustNewsWeb`/`TrustNewsApi` según
-   [Keycloak común](k8s-common.md#8-keycloak-and-assessed-contributions).
-   Skaffold no crea ese estado. Ejecutar el [bootstrap MongoDB](k8s-common.md#7-mongodb-bootstrap)
-   y la [reconciliación web](#65-keycloak-idepotent-alignment) una vez.
-4. Reconciliar clientes de servicio S03, crear sus Secrets desde los `.env`
-   privados y pasar `bash scripts/check_configured_secrets.sh --phase apis`
-   antes del despliegue del perfil API, como indica [§3.3](#33-identidad-tls-y-credenciales-s03). Cerrar los accesos
-   temporales usados para Keycloak.
-5. Lanzar y esperar los pipelines protegidos `traefik-prod`, `infra-prod` y
-   `apis-frontend-prod` en ese orden, con `BLOCKCHAIN_ENABLED=OFF`. La CI
-   ejecuta preflight, despliegue Skaffold y reconciliación web. La CI mantiene
-   Geth y `news-chain` a cero réplicas y conserva Kafka.
-6. Para habilitar blockchain, ejecutar el pipeline con
-   `PROFILE=apis-frontend-prod` y `BLOCKCHAIN_ENABLED=ON`. La CI aplica
-   `blockchain-prod`, inicia Geth y `news-chain`, y después habilita las APIs.
-7. Si se habilitó blockchain, comprobar contrato y categorías; ejecutar la
-   verificación completa del modo elegido.
+   This command applies the same profile and the images published by CI; no
+   runs the post-deployment of the `infra-prod` Job. Do not use `skaffold run` with
+   local images for a remote K3s.
+3. Restore the expected status of Keycloak or configure the `TrustNews` realm
+   and its customers base `TrustNewsWeb` / `TrustNewsApi` according to
+   [Common Keycloak](k8s-common.md#8-keycloak-and-assessed-contributions).
+   Skaffold doesn't create that state. Run the [bootstrap MongoDB](k8s-common.md#7-mongodb-bootstrap)
+   And the [web reconciliation](#65-keycloak-idepotent-alignment) once.
+4. Reconciling S03 service customers, creating their Secrets from the `.env`
+   and pass `bash scripts/check_configured_secrets.sh --phase apis`
+   before the deployment of the API profile, as indicated by [§3.3](#33-identidad-tls-y-credenciales-s03). Close the accesses
+   used for Keycloak.
+5. Launch and wait for protected pipelines `traefik-prod`, `infra-prod` and
+   `apis-frontend-prod` in that order, with `BLOCKCHAIN_ENABLED=OFF`. The CI
+   executes preflight, deployment Skaffold and web reconciliation. CI keeps
+   Geth and `news-chain` to zero replica and retains Kafka.
+6. To enable blockchain, run the pipeline with
+   `PROFILE=apis-frontend-prod` and `BLOCKCHAIN_ENABLED=ON`. CI applies
+   `blockchain-prod`, start Geth and `news-chain`, and then enable APIs.
+7. If blockchain was enabled, check contract and categories; run the
+   complete verification of the chosen mode.
 
-En un **K3s existente**, no repetir los pasos de provisión si CA, certificados,
-realm, clientes y Secrets siguen válidos. Revisar respaldo, PVC, contexto,
-SHA/digests y modo antes de la [actualización normal](#64-normal-update).
-Si el entorno aún usa Kafka PLAINTEXT, el cambio a TLS exige una ventana
-coordinada y rollback preparado; no tratarlo como un redespliegue rutinario.
+In an existing **K3s**, do not repeat the supply steps if CA, certificates,
+realm, customers and Secrets are still valid. Check back, PVC, context,
+SHA / digests and mode before [normal update](#64-normal-update).
+If the environment still uses Kafka PLAINTEXT, the change to TLS requires a window
+coordinated and rollback prepared; not treat it as a routine redeployment.
 
-Pipelines manuales:
+Hand-held Pipelines:
 
 ```dotenv
 PROFILE=traefik-prod
@@ -632,11 +639,11 @@ PROFILE=apis-frontend-prod
 BLOCKCHAIN_ENABLED=OFF
 ```
 
-`BLOCKCHAIN_ENABLED=OFF` es el valor normal. Con `ON`, la fase posterior al
-despliegue usa `set-blockchain-mode.sh`: espera Geth, despliega
-`news-chain-prod` con las imágenes de `build.json` y reinicia las APIs. Con
-`OFF`, bloquea nuevas órdenes auditables, exige que no haya órdenes BLOCKCHAIN
-pendientes y deja Geth y `news-chain` a cero réplicas. Kafka no se detiene.
+`BLOCKCHAIN_ENABLED=OFF` is the normal value. With `ON`, the post-phase
+deployment uses `set-blockchain-mode.sh`: wait, Geth, unfold
+`news-chain-prod` with `build.json` images and reboot APIs. With
+`OFF`, block new auditable orders, requires no BLOCKCHAIN orders
+and leaves Geth and `news-chain` to zero replicas. Kafka doesn't stop.
 
 The initial migration to `/gui` also modifies Trafik. With the lock enabled, run `PROFILE=traefik-prod` first and then `PROFILE=apis-frontend-prod`. Later deployments that do not change Traefik return to only the application profile.
 
@@ -669,10 +676,10 @@ Do not run a second manual step after a correct pipeline. If the job fails or a 
 
 The script ends with `keycloak_web_alignment=PASS` only after validating the read state of Keycloak. If `TrustNewsWeb` does not exist exactly once, it fails before modifying the realm or client. Repeating it retains the same result. The expected productive contract is Root URL `https://assermetry.com/gui`, Home URL `https://assermetry.com/gui/`, redirects and post-logout `https://assermetry.com/gui/*`, and Web Origin `https://assermetry.com`.
 
-Después de una reconciliación correcta, los usuarios deben cerrar sesión y
-volver a autenticarse para obtener un access token nuevo con
-`aud=["TrustNewsGateway"]`. Un login correcto con un token antiguo no acredita
-la configuración de audiencia.
+After a correct reconciliation, users must close and
+reauthenticate to get a new token access with
+`aud=["TrustNewsGateway"]`. A correct login with an old token does not credit
+the audience configuration.
 
 ---
 
@@ -692,9 +699,10 @@ kubectl get tlsstore default -n kube-system
 
 Inner services should not appear with Ingress, NodePort or LoadBalancer. The only web edge is Traefik.
 
-La aceptación S03/S07a exige además comprobar los Secrets por nombre y claves sin mostrar valores, pods Ready, JWKS por HTTPS con CA y hostname verificados, Traefik→Gateway por HTTPS y resultados esperados de rutas autenticadas y denegadas. Seguir la [matriz S03](../security/s03-skaffold.md#comprobaciones-y-rotación) y registrar evidencia separada de kind y K3s. Una configuración declarada o un rollout correcto no sustituyen estas pruebas.
+The S03 / S07a acceptance also requires checking the Secrets by name and key without showing values, ready pods, JWKS by HTTPS with CA and verified hostname, HTTPS Traefik→Gateway and expected results of authenticated and denied routs. Follow the [matriz S03](../security/s03-skaffold.md#comprobaciones-y-rotación) and record separate evidence of kind and K3s. A declared configuration or a correct rollout does not replace these tests.
 
-### 7.2 Dominio
+<a id="72-dominio"></a>
+### 7.2 Domain
 
 Before testing the lock status is checked. If enabled, the general `403` is the expected result.
 
@@ -721,7 +729,8 @@ In the temporary certificate withdrawal window, the following is added:
 
 From an external network it must also be verified that the direct IP of the source and the ports `80` and `6443` do not allow access.
 
-### 7.3 Observabilidad
+<a id="73-observabilidad"></a>
+### 7.3 Observability
 
 ```bash
 kubectl get pvc loki-data grafana-data -n infra
@@ -738,16 +747,17 @@ tests/operations/verify-loki-persistence.sh --execute
 
 For Grafana, a port-forward carried by SSH is used; the Service is not published. Check errors and rejections in Loki/Grafana without exporting tokens, headers, bodies, IPs or Cloudflare identifiers.
 
-### 7.4 Viewer de evaluación
+<a id="74-viewer-de-evaluación"></a>
+### 7.4 Evaluation Viewer
 
-Preferir ejecutar el viewer de solo lectura en el checkout local con artefactos descargados, ligado a loopback:
+Prefer to run the read-only viewer on the local checkout with downloaded artifacts, linked to loopback:
 
 ```bash
 PYTHONPATH=tests:api .venv/bin/python -m evaluation.viewer.server \
   --artifacts-root tests/data/evaluation/artifacts --host 127.0.0.1 --port 8765
 ```
 
-Si los artefactos solo están en el servidor K3s, ejecutar allí el mismo comando y abrir desde el equipo del operador un túnel `ssh -N -i "$K3S_KEY" -p "$K3S_SSH_PORT" -L 18765:127.0.0.1:8765 "$K3S_USER@$K3S_HOST"`; acceder a `http://127.0.0.1:18765/`. Detener el viewer y el túnel al terminar. Los E2E contra K3s pueden consumir cuotas y proveedores; seguir [el contrato de pruebas](../../tests/frontend/e2e/README.md) en una ventana autorizada.
+If the artifacts are only on the K3s server, run the same command there and open from the operator's team an `ssh -N -i "$K3S_KEY" -p "$K3S_SSH_PORT" -L 18765:127.0.0.1:8765 "$K3S_USER@$K3S_HOST"` tunnel; access `http://127.0.0.1:18765/`. Stop the Viewer and tunnel at the end. E2E versus K3s can consume quotas and providers; follow [the contract of evidence](../../tests/frontend/e2e/README.md) in an authorized window.
 
 ---
 
@@ -755,11 +765,11 @@ Si los artefactos solo están en el servidor K3s, ejecutar allí el mismo comand
 
 Rollback Application:
 
-Antes de ejecutar un rollback, revisar los recursos y revisiones concretas del
-despliegue y el plan de recuperación de la ventana. `rollout undo` solo restaura
-la plantilla de cada Deployment; no restaura datos, Secrets, Services ni
-ConfigMaps. Los comandos siguientes son ejemplos por recurso y no demuestran
-que la revisión anterior sea el destino correcto.
+Before running a rollback, review the resources and specific reviews of the
+deployment and the window recovery plan. `rollout undo` only restores
+the template of each Deployment; does not restore data, Secrets, Services or
+ConfigMaps. The following commands are examples per resource and do not demonstrate
+that the previous review is the correct destination.
 
 ```bash
 kubectl rollout undo deployment/gateway -n apis
@@ -769,8 +779,8 @@ kubectl rollout undo deployment/frontend-web -n frontend
 kubectl rollout status deployment/gateway -n apis --timeout=180s
 ```
 
-Para un rollback TLS se reaplica el Secret con el material anterior validado y
-se repiten las comprobaciones de `TLSStore`, cadena, SNI y hostname.
+For a roll back TLS the Secret is reapplied with the previous validated material and
+The `TLSStore`, chain, SNI and hostname checks are repeated.
 
 The removal of PVC belongs only to a complete reconstruction, explicitly authorized and with the processing of data decided. It is not used as routine repair:
 
@@ -779,16 +789,18 @@ kubectl get pvc -n infra
 kubectl get pvc -n blockchain
 ```
 
-Active PVC destructive restorations are prohibited. Según el [backlog vigente](../backlog.md), S08 exige copia externa cifrada y restauración aislada antes de conservar datos; S09 migra MongoDB después de esa prueba. Las demos solo admiten datos desechables mientras esa puerta no esté superada.
+Active PVC destructive restorations are prohibited. According to [backlog vigente](../backlog.md), S08 requires encrypted external copy and isolated restoration before data is stored; S09 migrates MongoDB after that test. The demos only allow disposable data as long as that gate is not exceeded.
 
 ---
 
-## 9. Siguientes pasos
+<a id="9-siguientes-pasos"></a>
+## 9. Next steps
 
-Las puertas y pendientes vigentes están en [version.md](../version.md); la
-secuencia operativa y la evidencia más reciente, en [working.md](../../working.md).
-Los criterios de versiones futuras se mantienen en [next_releases.md](../next_releases.md).
+The current rates and pending are in [version.md](../version.md); the
+operational sequence and the latest evidence, in [working.md](../../working.md).
+The criteria for future versions are maintained in [next_releases.md](../next_releases.md).
 
-### Mensajería Kafka v0.0.14
+<a id="mensajería-kafka-v0014"></a>
+### Kafka v0.0.14 messaging
 
-La conciliación S03 descrita en este documento debe incorporar las audiencias de Generate Assertions y Validator hacia News Handler antes de desplegar el candidato. Los consumidores consultan un booleano de elegibilidad con la identidad de servicio. Los PVC de entrega de mensajes se han retirado de los manifiestos; la recuperación utiliza los offsets de Kafka.
+The S03 conciliation described in this document should incorporate the audiences of Generate Assertions and Validator into News Handler before deploying the candidate. Consumers consult a boolean of eligibility with the service identity. The PVC message delivery has been removed from the manifests; the recovery uses the Kafka offsets.

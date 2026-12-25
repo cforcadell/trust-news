@@ -9,7 +9,8 @@ Light and Blockchain, add your results and return error if any check fails.
 
 The runner is designed for the local/Kind environment served in `https://localhost:7443/gui/`. Chrome accepts the self-signed certificate within an isolated time profile.
 
-## Contenido
+<a id="contenido"></a>
+## Content
 
 ```text
 tests/frontend/e2e/
@@ -25,7 +26,7 @@ tests/data/frontend-e2e/
         └── blockchain-news.txt
 ```
 
-`identities.example.json` permanece en `tests/frontend/e2e/`.
+`identities.example.json` remains in `tests/frontend/e2e/`.
 
 The texts are synthetic. The expected results are structural and operational invariants; the text produced by an LLM is not literally compared.
 
@@ -37,7 +38,7 @@ Each scenario:
 2. publish exactly a news story in the right way;
 3. requires a valid `order_id` UUID;
 4. follows the order to a terminal state;
-5. falla ante timeout, `ERROR`, `FAILED`, `QUOTA_EXCEDED`,
+5. The time out, `ERROR`, `FAILED`, `QUOTA_EXCEDED`,
 `ASSERTIONS_NOT_AVAILABLE`, `NO_VALIDATORS_AVAILABLE` or any state not allowed by the case;
 6. checks mode, command fields, assertions, validations, validators
 habilitadas/deshabilitadas earrings and tabs;
@@ -116,7 +117,7 @@ node tests/frontend/e2e/run-regression.js
 
 Hooks are executed directly, without `shell`, arguments or interpolation. They receive these variables:
 
-| Variable | Significado |
+| Variable | Meaning |
 | --- | --- |
 | `ASSERMETRY_RUN_ID` | Unique execution identifier. |
 | `ASSERMETRY_ARTIFACTS_DIR` | Directory where to read or write evidence. |
@@ -135,7 +136,8 @@ by its CID;
 
 With `ASSERMETRY_REQUIRE_MANAGED_STATE=true`, the absence or failure of one of the hooks causes regression to fail. Without this variable, hooks are optional and their status is reflected in the report.
 
-## Repetir tres veces
+<a id="repetir-tres-veces"></a>
+## Repeat three times
 
 Once idepotent hooks are configured, three comparable executions can be obtained:
 
@@ -147,11 +149,11 @@ for repetition in 1 2 3; do
 done
 ```
 
-Each repeat must end in `PASS`, start from the same cuotas/datos and keep the same invariants. IDs, timestamps, durations and LLM texts may vary.
+Each repeat must end in `PASS`, start from the same quotas/data and keep the same invariants. IDs, timestamps, durations and LLM texts may vary.
 
 ## Kubernetes baseline
 
-The orchestrator can capture a photo of nodes, pods, restarts, CPU/memoria consumption and PVC by reading-only operations:
+The orchestrator can capture a photo of nodes, pods, restarts, CPU/memory consumption and PVC by reading-only operations:
 
 ```bash
 ASSERMETRY_CAPTURE_K8S_BASELINE=true \
@@ -167,7 +169,8 @@ ASSERMETRY_REQUIRE_K8S_BASELINE=true \
 
 In the second case, any `kubectl` failure fails execution.
 
-## Run a single case
+<a id="run-a-single-case"></a>
+## Run to single case
 
 The individual runner maintains a compatible interactive mode:
 
@@ -184,27 +187,27 @@ unset ASSERMETRY_PASSWORD
 
 Without `ASSERMETRY_CASE_FILE`, it uses `docs/fake_news/news.txt` and Light mode, but that execution is a manual smoke and does not replace the complete synthetic package.
 
-Para releer una orden existente sin publicar otra, usar el runner individual con
-`ASSERMETRY_LOGIN_ONLY=true` y `ASSERMETRY_INSPECT_ORDER_ID=<UUID>` además de
-las credenciales y la URL habituales. El informe guarda solo el código HTTP,
-estado, modo y contadores de esa orden. Esta lectura no altera el presupuesto de
-solicitudes de creación.
+To release an existing order without publishing another, use the individual runner with
+`ASSERMETRY_LOGIN_ONLY=true` and `ASSERMETRY_INSPECT_ORDER_ID=<UUID>` in addition to
+the usual credentials and URL. The report only saves the HTTP code,
+state, mode and counters of that order. This reading does not alter the budget of
+applications for creation.
 
-Con `ASSERMETRY_LOGIN_ONLY=true` y `ASSERMETRY_SESSION_PROBE=true`, el mismo
-runner fuerza un refresh de la sesión OIDC, comprueba el listado autenticado,
-pulsa «Salir» y espera la pantalla de login. El informe conserva solo el
-resultado del refresh, el código HTTP y la navegación tras logout; no guarda
-tokens. Esta sonda tampoco publica órdenes.
+With `ASSERMETRY_LOGIN_ONLY=true` and `ASSERMETRY_SESSION_PROBE=true`, the same
+Runner forces a OIDC session refresh, checks the authenticated list,
+press "Exit" and wait for the login screen. The report only retains the
+result of the refresh, the HTTP code and the navigation after logout; does not save
+tokens. This probe doesn't publish orders either.
 
 ## Settings
 
-| Variable | Predeterminado | Uso |
+| Variable | Default | Uso |
 | --- | --- | --- |
 | `ASSERMETRY_URL` | `https://localhost:7443/gui/` | Frontend URL. |
 | `ASSERMETRY_CASES` | Light and Blockchain cases included | JSON list separated by commas. |
 | `ASSERMETRY_CASE_FILE` | Empty | Case used by the individual runner. |
 | `ASSERMETRY_RUN_ID` | Date and time | Execution identifier. |
-| `ASSERMETRY_ARTIFACTS_DIR` | `tests/data/frontend-e2e/artifacts/<run-id>` | Aggregate evidence. |
+| `ASSERMETRY_ARTIFACTS_DIR` | `tests/data/frontend-e2e/artifacts/<run-id>` | Add evidence. |
 | `ASSERMETRY_ORG_ALPHA_USERNAME` | Obligatoria | User name of Light case. |
 | `ASSERMETRY_ORG_ALPHA_PASSWORD` | Obligatoria | Light case password; never reported. |
 | `ASSERMETRY_ORG_BETA_USERNAME` | Obligatoria | Pseudonymous user of Blockchain case. |

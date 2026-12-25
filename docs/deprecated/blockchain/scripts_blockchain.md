@@ -1,4 +1,4 @@
-> **HISTÓRICO — no ejecutar.** Blockchain permanece OFF para v0.0.13b; consultar [version.md](../../version.md) y [procedimientos comunes](../../deploy/k8s-common.md).
+> **HISTORIC - do not run.** Blockchain remains OFF for v0.0.13b; consult [version.md](../../version.md) and [common procedures](../../deploy/k8s-common.md).
 
 # Smart Contract Tests
 
@@ -62,7 +62,7 @@ npx hardhat run scripts/registeredValidators.js --network localhost
 
 ## 4. Set Up APIs
 
-Don't forget to **inform `CONTRACT_ADDRESS`** with the deployed contract address and **rebuild & restart the API containers**.
+Don't forget to **inform `CONTRACT_ADDRESS`**with the deployed contract address and**rebuild & restart the API containers**.
 
 - `.env` at `news-chain`
 - `docker-compose.apis.yml`

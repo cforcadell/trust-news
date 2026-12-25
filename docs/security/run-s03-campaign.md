@@ -1,24 +1,27 @@
-# Campaña S03 en fases separadas
+<a id="campaña-s03-en-fases-separadas"></a>
+# S03 campaign in separate phases
 
-El mismo ejecutor se usa en `kind` y Hetzner: `prepare`, despliegue externo ON, `verify-on`, `test`, `cleanup`, despliegue externo OFF y `verify-off`. `prepare`, `verify-on`, `cleanup` y `verify-off` se ejecutan en el host con contexto Kubernetes. `test` se ejecuta en una VM sin kubeconfig, acceso MongoDB ni Keycloak Admin. No existe la fase `all`. El motor no lanza pipelines ni aplica cambios de configuración para activar OAuth.
+The same executor is used in `kind` and Hetzner: `prepare`, external deployment ON, `verify-on`, `test`, `cleanup`, external deployment OFF and `verify-off`. `prepare`, `verify-on`, `cleanup` and `verify-off` are run in the host with Kubernetes context. `test` is run in a VM without kubeconfig, MongoDB access or Keycloak Admin. There is no `all` phase. The engine does not launch pipelines or apply configuration changes to enable OAuth.
 
-## Presupuesto y ficheros
+<a id="presupuesto-y-ficheros"></a>
+## Budget and files
 
-`--max-e2e-tests` admite 0–15 por campaña. Cada petición que podría crear una orden reserva una plaza antes de enviarse; timeout y resultado incierto mantienen la reserva. El límite por campaña no amplía el presupuesto agregado autorizado. `--resume` conserva el presupuesto y no repite una escritura incierta.
+`--max-e2e-tests` supports 0–15 per campaign. Each request that could create a order reserves a place before being sent; timeout and uncertain result keep the reservation. The campaign limit does not extend the approved aggregate budget. `--resume` keeps the budget and does not repeat an uncertain writing.
 
-TEST admite `--evaluation-level` repetido para comparar órdenes LIGHT con el mismo texto a través de la primera integración OAuth. Ejemplo: `--evaluation-level OFF --evaluation-level SUMMARY --evaluation-level FULL`. Cada nivel reserva una plaza y consume una unidad de cuota; los IDs de las órdenes adicionales se registran para limpieza y el snapshot administrativo cuenta todas las órdenes por identidad. Configurar la cuota de esa integración y la cuota de organización para cubrir el número de niveles. `OFF` omite el campo opcional de evaluación y usa el predeterminado del Gateway. `FULL` necesita `EVALUATION_ARTIFACT_ROOT` persistente, escribible y compartido por News Handler, Source Router, Evidence Search y los validadores.
+TEST supports `--evaluation-level` repeated to compare LIGHT orders with the same text through the first OAuth integration. Example: `--evaluation-level OFF --evaluation-level SUMMARY --evaluation-level FULL`. Each level reserves a square and consumes a coupon unit; the IDs of additional orders are recorded for cleaning and the administrative snapshot counts all orders by identity. Configure the quota of such integration and the organizational quota to cover the number of levels. `OFF` omits the optional field of evaluation and uses the default of the Gateway. `FULL` needs persistent, scribable and shared `EVALUATION_ARTIFACT_ROOT` by News Handler, Source Router, Evidence Search and validators.
 
-La captura `SUMMARY`/`FULL` exige además autorización del servidor: una integración desechable debe estar incluida por ID exacto en `EVALUATION_ALLOWED_INTEGRATIONS` de News Handler. Esta excepción se mantiene solo durante la prueba y se retira al limpiar la identidad; no se añade un rol elevado ni se autoriza a todos los clientes.
+The `SUMMARY` / `FULL` capture also requires server authorization: a disposable integration must be included by the exact ID in News Handler's `EVALUATION_ALLOWED_INTEGRATIONS`. This exception is maintained only during the test and is withdrawn when the identity is cleaned; a high role is not added or all customers are authorized.
 
-Los directorios privados son `0700` y los ficheros `0600`. El host administrativo conserva `admin-state.json`, `deployment-on.json`, `deployment-off.json`, `cleanup-results.json` y `final-report.json`. A TEST se transfieren solo `manifest.json` y `accounts.json`; TEST devuelve `test-results.json` y, durante las transiciones de ciclo de vida, `admin-request.json`. El host devuelve `admin-response.json` a TEST. `e2e-budget.json` y `lifecycle-private.json` permanecen en TEST; este último contiene un JWT temporal y nunca se transfiere. Ningún JSON de campaña se sube a Git. El certificado cliente Cloudflare y su clave solo están en la VM de TEST.
+The private directories are `0700` and the `0600` files. The administrative host retains `admin-state.json`, `deployment-on.json`, `deployment-off.json`, `cleanup-results.json` and `final-report.json`. TEST is only transferred `manifest.json` and `accounts.json`; TEST returns `test-results.json` and, during life cycle transitions, `admin-request.json`. The host returns `admin-response.json` to TEST. `e2e-budget.json` and `lifecycle-private.json` remain in TEST; the latter contains a temporary JWT and is never transferred. No JSON campaign gets on Git. The Cloudflare client certificate and its key are only in the TEST VM.
 
-PREPARE lee `--campaign-spec-file`, un perfil JSON versionado con organizaciones, identidades, cuotas y acciones. El [perfil mixto](s03-campaign-example.json) reproduce la campaña A/B y el [perfil solo OAuth](s03-campaign-oauth-only.json) permite probar integraciones sin recrear cuentas GUI. Ambos se sincronizan con los scripts operativos. El motor valida las referencias, IDs, límites, acciones permitidas y presencia de al menos una integración OAuth antes de crear recursos. El perfil queda copiado en el diario administrativo para que CLEANUP conserve el inventario exacto. No contiene secretos. Para mantener los casos de cuota de estos perfiles, la primera integración tiene límite 1; cambiar las cuotas exige revisar las expectativas del TEST.
+PREPARE reads `--campaign-spec-file`, a JSON profile versioned with organizations, identities, quotas and actions. The [profile mixto](s03-campaign-example.json) reproduces the A / B campaign and the [profile solo OAuth](s03-campaign-oauth-only.json) allows you to test integrations without recreating GUI accounts. Both are synchronized with the operating scripts. The engine validates the references, IDs, limits, permitted actions and presence of at least one OAuth integration before creating resources. The profile is copied in the administrative journal to keep the exact inventory. It contains no secrets. To maintain the cases of quota of these profiles, the first integration has 1 limit; changing the quotas requires a review of the expectations of the TEST.
 
-PREPARE y CLEANUP usan las conexiones administrativas a MongoDB y Keycloak mediante `kubectl port-forward`; no necesitan el certificado cliente mTLS público. Solo TEST recibe `--cert-file` y `--key-file` desde la VM externa.
+PREPARE and CLEANUP use administrative connections to MongoDB and Keycloak using `kubectl port-forward`; they do not need the public mTLS client certificate. Only TEST receives `--cert-file` and `--key-file` from the external VM.
 
-## Contrato de evidencia de despliegue
+<a id="contrato-de-evidencia-de-despliegue"></a>
+## evidence of deployment contract
 
-Cada verificación recibe un JSON privado `0600` con el mismo esquema en ambos entornos:
+Each verification receives a private JSON `0600` with the same scheme in both environments:
 
 ```json
 {
@@ -35,11 +38,12 @@ Cada verificación recibe un JSON privado `0600` con el mismo esquema en ambos e
 }
 ```
 
-En Hetzner, el operador obtiene el SHA, identificador y digests del pipeline y `build.json` del candidato aprobado; en kind, del despliegue local versionado. El motor coteja los cuatro digests con los `imageID` de todos los pods Ready, las variables efectivas de OAuth y Blockchain de los contenedores aplicables y los ConfigMaps. El SHA es una declaración del artefacto externo: debe cotejarse además con la procedencia del pipeline o build local antes de entregar el JSON. No incluir tokens ni claves.
+In Hetzner, the operator obtains the SHA, identifier and didests of the approved candidate's pipeline and `build.json`; in kind, the local plutonium versioned. The engine is able to match the four diplants with the `imageID` of all Ready pops, the effective variables of OAuth and Blockchain of the applicable containers and the ConfigMaps. The SHA is a statement of the external artifact: it must also be checked with the provenance of the local pipeline or build before delivering the JSON. Do not include tokens or keys.
 
-## Secuencia común
+<a id="secuencia-común"></a>
+## Common sequence
 
-Sustituir `<ENTORNO>` por `kind` o `hetzner`, `<CONTEXTO>` por el contexto administrativo correspondiente y `<TRABAJO>` por un directorio privado nuevo. PREPARE acepta el valor OAuth efectivo existente (ON u OFF) y lo guarda en `admin-state.json`; no cambia la configuración. Blockchain debe permanecer OFF. `VERIFY ON` exige que OAuth esté efectivamente ON antes de TEST. En kind, PREPARE admite URLs HTTP(S) locales; para una VM TEST en otro host, las rutas deben ser alcanzables desde esa VM.
+Replace `<ENTORNO>` with `kind` or `hetzner`, `<CONTEXTO>` with the corresponding administrative context and `<TRABAJO>` with a new private directory. PREPARE accepts the existing effective OAuth value (ON or OFF) and saves it in `admin-state.json`; it does not change the configuration. Blockchain must remain OFF. `VERIFY ON` requires OAuth to be effectively ON before TEST. In kind, PREPARE supports local URLs HTTP (S); for a TEST VM in another host, the routs must be achievable from that VM.
 
 ```bash
 ADMIN=(--environment '<ENTORNO>' --context '<CONTEXTO>' \
@@ -51,16 +55,16 @@ python -m scripts.security.run_s03_campaign --phase prepare "${ADMIN[@]}"
 python -m scripts.security.run_s03_campaign --phase prepare "${ADMIN[@]}" --apply
 ```
 
-PREPARE termina con `WAITING_FOR_DEPLOYMENT`. Si falla parcialmente, conservar `admin-state.json` y ejecutar CLEANUP; no repetir altas. Después ejecutar **fuera del motor** el despliegue versionado ON: GitLab en Hetzner o el procedimiento local en kind. Comprobar sus logs y procedencia, preparar `deployment-on.json` y ejecutar:
+PREPARE ends with `WAITING_FOR_DEPLOYMENT`. If you partially fail, keep `admin-state.json` and run CLEANUP; do not repeat high. After running **off the** engine, the ON: GitLab version deployment in Hetzner or the local kind procedure. Check your login and provenance, prepare `deployment-on.json` and run:
 
 ```bash
 python -m scripts.security.run_s03_campaign --phase verify-on "${ADMIN[@]}" \
   --deployment-evidence-file '<TRABAJO>/deployment-on.json'
 ```
 
-Solo `VERIFY_ON PASS` permite copiar `manifest.json` y `accounts.json` a la VM de TEST. Usar el canal autorizado, sin copiar `admin-state.json` ni los JSON de despliegue. En Hetzner el canal documentado es SCP por el puerto 2222. TEST requiere el mismo archivo ejecutor versionado que PREPARE; el manifiesto vincula su hash y las credenciales desechables.
+Only `VERIFY_ON PASS` allows to copy `manifest.json` and `accounts.json` to the TEST VM. Use the authorized channel, without copying `admin-state.json` or the JSON of deployment. In Hetzner the documented channel is SCP by the 2222 port. TEST requires the same versioned executor file as PREPARE; the manifesto links your hash and disposable credentials.
 
-Para cada orden aceptada con HTTP 202, TEST consulta su detalle durante un plazo acotado y exige al menos una aserción. Un estado terminal de fallo, un detalle inaccesible o el vencimiento del plazo detienen nuevas altas y dejan `NO-GO`; las reservas ya registradas no se liberan. El HTTP 202 acredita la recepción de la solicitud, no la generación ni la validación.
+For each accepted order with HTTP 202, TEST is able to check your detail during a bounded deadline and requires at least one assertion. A final failure state, an inaccessible detail or the maturity of the Deadline stop new high and leave `NO-GO`; the already recorded reserves are not released. The HTTP 202 is a proof of receipt of the application, not of the generation or validation.
 
 ```bash
 python -m scripts.security.run_s03_campaign --environment '<ENTORNO>' \
@@ -68,31 +72,32 @@ python -m scripts.security.run_s03_campaign --environment '<ENTORNO>' \
   --max-e2e-tests 0
 ```
 
-En Hetzner añadir `--cert-file` y `--key-file` apuntando a los ficheros privados del certificado cliente mTLS en la VM TEST; TLS valida con la CA indicada o el almacén del sistema. En kind, TEST permite TLS autofirmado solo en ese entorno y puede usar el Ingress local. TEST no recibe `--context`. Si se interrumpe, usar `--resume` con los mismos archivos y presupuesto; no reenviar una creación ambigua.
+In Hetzner add `--cert-file` and `--key-file` by pointing to the private files of the mTLS client certificate in the VM TEST; TLS is valid with the indicated CA or system storage. In kind, TEST allows TLS to be signed only in that environment and can use the local Ingress. TEST does not receive `--context`. If interrupted, use `--resume` with the same files and budget; do not send a ambiguous creation.
 
-TEST termina primero con `TEST_RESULT WAITING_ADMIN` y escribe `admin-request.json`. Copiar ese archivo y la versión actual de `test-results.json` al host administrativo. Revisar la acción y ejecutar en ese host:
+TEST ends first with `TEST_RESULT WAITING_ADMIN` and writes `admin-request.json`. Copy that file and the current version of `test-results.json` to the administrative host. Review the action and run on that host:
 
 ```bash
 python -m scripts.security.run_s03_campaign --phase admin-action "${ADMIN[@]}" --apply
 ```
 
-El motor usa el plan/hash del provisionador S03 para la integración desechable identificada en la petición, registra la acción antes de aplicarla y escribe `admin-response.json` privado. Copiar esa respuesta a la VM TEST y repetir el comando TEST con `--resume`. El mismo intercambio se repite para `rotate`, `suspend` y `reactivate`; TEST valida la credencial antigua, el JWT emitido antes de suspensión y la credencial nueva. Para que el JWT siga vigente, completar la transición de suspensión con prontitud. Si una acción queda `started` sin resultado `applied`, no repetirla automáticamente: inspeccionar Keycloak y el diario privado. Si TEST termina con `NO-GO`, continuar con CLEANUP. `admin-response.json` de rotación contiene solo la nueva credencial desechable y debe mantenerse en el canal privado, sin incluirla en informes.
+The engine uses the plan / hash of the packer S03 for the disposable integration identified in the request, records the action before applying it and writes `admin-response.json` copy that response to the TEST VM and repeat the TEST command with `--resume`. The same exchange is repeated for `rotate`, `suspend` and `reactivate`; TEST validates the old credential, the JWT issued before suspension and new credential. JWT continue to be in force, complete the suspension transition promptly. `started` no result `applied`, do not automatically repeat it: inspect Keycloak and the private newspaper. If TEST ends with `NO-GO`, continue with CLEANUP. `admin-response.json` The rotation contains only the new disposable credential and should be kept in the private channel, not included in reports.
 
-Devolver `test-results.json` al host administrativo y ejecutar CLEANUP incluso si TEST falló o no empezó:
+Return `test-results.json` to the administrative host and run CLEANUP even if TEST failed or did not start:
 
 ```bash
 python -m scripts.security.run_s03_campaign --phase cleanup "${ADMIN[@]}" --apply
 ```
 
-Si CLEANUP falla, contener el acceso con el candidato OFF y reanudar el borrado desde el diario privado cuando se resuelva la causa. Después del despliegue externo OFF, crear `deployment-off.json` con la misma estructura y ejecutar:
+If CLEANUP fails, contain access with the OFF candidate and resume the deletion from the private newspaper when the case is resolved. After the OFF external deployment, create `deployment-off.json` with the same structure and run:
 
 ```bash
 python -m scripts.security.run_s03_campaign --phase verify-off "${ADMIN[@]}" \
   --deployment-evidence-file '<TRABAJO>/deployment-off.json'
 ```
 
-`verify-off` puede registrar la contención aunque el borrado siga pendiente; el informe final solo se emite tras CLEANUP y OFF verificados. La revocación del certificado de prueba Cloudflare y la comprobación pública de su rechazo pertenecen al operador: el motor no administra Cloudflare. Restos en Kafka, logs, backups o facturación se registran según su política de retención.
+`verify-off` can record the containment even if the deletion remains pending; the final report is only issued after verified CLEANUP and OFF. The revocation of the Cloudflare test certificate and the public verification of its rejection are the operator's: the engine does not administer Cloudflare. Remains in Kafka, logs, backups or billing are recorded according to your retention policy.
 
-## Límites de la aceptación
+<a id="límites-de-la-aceptación"></a>
+## Limits of acceptance
 
-El campo `outcome=PASS` del informe final se limita a las fases automatizadas. `security_decision` queda `PENDING_EXTERNAL_GATES` hasta integrar la aceptación de todos los componentes, backups, TLS, Cloudflare y revocación del certificado; cualquier fallo automatizado produce `NO-GO`. `verify-on` y `verify-off` comprueban cuatro cargas críticas. No ejecutar tráfico real en Hetzner hasta validar este intercambio distribuido en kind, revisar candidatos ON/OFF y acreditar los preflights del despliegue.
+The `outcome=PASS` field of the final report is limited to the automated phases. `security_decision` remains `PENDING_EXTERNAL_GATES` until all components, backups, TLS, Cloudflare and certificate revocation are accepted; any automated failure produces `NO-GO`. `verify-on` and `verify-off` check four critical loads. Do not run real traffic on Hetzner until you validate this exchange distributed in kind, review candidates ON / OFF and credit the deployment preflyts.

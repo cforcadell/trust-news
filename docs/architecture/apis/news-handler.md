@@ -14,14 +14,16 @@
 - `GET /news`: lists commands/news and `created_by_username`, filtering by `client_id` except in admin mode. Orders created before this field was added return it as `null` in both endpoints.
 - `GET /validators/cache`: Check the validator cache, optionally refreshed from blockchain/IPFS.
 - `GET /validators/cache/{validator_hash}`: returns the configuration detail of a cached validator.
-- `GET /validators/cache/{validator_hash}/validations`: returns validations associated with a validator, with proveedor/modelo filters and detail options.
+- `GET /validators/cache/{validator_hash}/validations`: returns validations associated with a validator, with provider/model filters and detail options.
 - `POST /find-order-by-text`: calculates the text hash and searches for commands with the same `hash_text`.
 - `POST /extract_text_from_url`: download a secure public URL, extract the main text of the article with Readability/BeautifulSoup and return title, final URL and text.
 - `GET /checkOrderConsistency/{order_id}`: performs consistency checks between Order, IPFS document and contract details.
 
+`GET /internal/orders/{order_id}/execution` is the authorized internal evaluation export used for generation/validation hydration; it is not a new public namespace. Capture authorization and OFF/SUMMARY/FULL are defined in [the viewer contract](../../tests/benchmark-viewer-contract.md). New orders snapshot consensus-v3 configuration; historical orders retain their earlier semantics.
+
 ## Daemons
 
-- Consumer Kafka `consume_responses_loop`: listen `TOPIC_RESPONSES` and `TOPIC_LIGHT_VALIDATION_RESPONSES` with `group_id=fake-news-orchestrator-group`. Processes actions such as generated assertions, upload to IPFS, blockchain log, solicitudes/completados validation and validation configuration events. Updates command status, events, validations and cache of validators.
+- Consumer Kafka `consume_responses_loop`: listen `TOPIC_RESPONSES` and `TOPIC_LIGHT_VALIDATION_RESPONSES` with `group_id=fake-news-orchestrator-group`. Processes actions such as generated assertions, upload to IPFS, blockchain log, requests/completados validation and validation configuration events. Updates command status, events, validations and cache of validators.
 - Global Kafka Producer: publishes applications to generation topics, IPFS, blockchain, validation and light validation as the flow progresses.
 
 ## Initialisation
@@ -34,7 +36,7 @@ In `startup` connects to MongoDB, initializes collections of commands, events an
 - `TOPIC_REQUESTS_GENERATE`: Topic to request generation of assertions.
 - `TOPIC_REQUESTS_IPFS`: Topic to request IPFS upload.
 - `TOPIC_REQUESTS_BLOCKCHAIN`: Topical for blockchain registration.
-- `TOPIC_REQUESTS_VALIDATE`: legacy/validacion topic.
+- `TOPIC_REQUESTS_VALIDATE`: legacy / validation topic.
 - `TOPIC_RESPONSES`: main topic of answers.
 - `TOPIC_LIGHT_VALIDATION_REQUESTS`, `TOPIC_LIGHT_VALIDATION_RESPONSES`: topics of light validation mode.
 - `MONGO_URI` or `MONGO_APP_*` variables: MongoDB connection.

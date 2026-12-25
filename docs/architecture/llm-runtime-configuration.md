@@ -19,7 +19,7 @@ The browser only calls Gateway. `Admin`, `generate-asertions`, `source-router` a
 
 ## Origin and precedence of configuration
 
-| Almacenamiento | Contenido | Uso |
+| Storage | Content | Uso |
 | --- | --- | --- |
 | ConfigMap / environment | default provider, model and temperature | boot value |
 | Kubernetes Secret / environment | API keys, private keys and other credentials | only source of secrets |
@@ -28,11 +28,11 @@ The browser only calls Gateway. `Admin`, `generate-asertions`, `source-router` a
 
 When starting, each service takes its default values from the environment and asks for the override `llm:*` to Admin. If Admin or Mongo are not available, it registers a warning and continues with the default values. ConfigMaps, Secrets are not modified and the Kubernetes API is not used.
 
-Los PUT runtime solo admiten `provider`, `model` y `temperature` (la versión es asignada por Admin). Los schemas rechazan campos adicionales: no se aceptan ni se muestran `api_key`, `private_key`, tokens, passwords, ni secretos aunque estén enmascarados. Las respuestas solo exponen el booleano `credentials_configured` cuando resulta útil.
+The Put runtime only supports `provider`, `model` and `temperature` (the version is assigned by Admin). The schemas reject additional fields: `api_key`, `private_key`, tokens, passwords, or secrets are not accepted or shown even if masked. The answers only expose the `credentials_configured` boolean when it is useful.
 
 ## Operation
 
-The external route is `/backend/admin/llm/*` and the internal Admin routes are:
+The external route is `/backend/admin/llm/*`. The existing parameterized component resource also accepts `consensus` for v3 weights, under the same authorization; its weight schema is described in [the validator reference](validator-summary.md). LLM component updates retain their own provider/model/temperature schema. The internal Admin routes include:
 
 ```text
 GET/PUT /llm/components/generate-asertions
@@ -43,11 +43,12 @@ GET/PUT /llm/validators/{validator_id}
 
 Admin persists first `desired` as `PENDING`, calls `GET/PUT /admin/config` as the service and compares the effective result. If it matches it passes to `APPLIED`; if it fails it retains the latest `actual` and marks `ERROR`. Each change leaves component or validator, provider/model previous and new version, user, date and result in `config.last_audit`.
 
-Validators are dynamically discovered from the existing `news-handler` cache, backed by blockchain/IPFS. Its stable identifier is `ACCOUNT_ADDRESS` and its registered configuration provides the `service_url` used only by Admin within the cluster. The GUI never sends an internal URL. Before reading or modifying a worker, Admin re-discovers it and requires it to be active and accessible. The type is derived from the enum `ValidatorType` and returned as `{id, name}`; for RAG the evidence strategy is also returned.
+Validators are dynamically discovered from the existing `news-handler` cache, backed by blockchain/IPFS. In LIGHT, the catalog is persisted in MongoDB from Kafka registration/configuration events and can recover without a running chain. Its stable identifier is `ACCOUNT_ADDRESS` and its registered configuration provides the `service_url` used only by Admin within the cluster. The GUI never sends an internal URL. Before reading or modifying a worker, Admin re-discovers it and requires it to be active and accessible. The type is derived from the enum `ValidatorType` and returned as `{id, name}`; for RAG the evidence strategy is also returned.
 
 Changing a validator reuses your `PUT /admin/config`: rebuilds the AI client and retains its IPFS configuration updates, blockchain and existing events. The change does not alter the type of validator or the evidence strategy.
 
-## Trazabilidad
+<a id="trazabilidad"></a>
+## Tracability
 
 The assertion documents include provider, model and version. The router saves model and classification version in new profiles and paths. Supported validation responses incorporate provider, model and LLM version; the identity of the validator is already part of your contract.
 
@@ -55,7 +56,7 @@ The assertion documents include provider, model and version. The router saves mo
 
 The Cloudflare rule must be tested from an external client, never from the local port-forward:
 
-| Certificado cliente | JWT / rol | Expected outcome |
+| Customer certificate | JWT / rol | Expected outcome |
 | --- | --- | --- |
 | Ausente | Valid JWT `trust-admin` | Cloudflare rejects before Gateway |
 | Valid | Absent or invalid | Gateway responde 401 |

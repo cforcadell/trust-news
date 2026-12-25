@@ -1,266 +1,199 @@
-# Assermetry - GitLab flow, GitHub and release
+<a id="assermetry--flujo-gitlab-github-y-release"></a>
+# Assermetry - GitLab, GitHub and release
 
-This document describes the operating flow when the development is done in the `postTFM` branch, the deployment is manually launched from GitLab CI and then the switch to `main` is promoted in GitHub and GitLab.
+The development is integrated into `postTFM`, it is built and unfolds by the
+GitLab manual pipeline and, after the candidate's acceptance, it is promoted to
+`main` in GitHub and GitLab. Labelling and release pages are steps
+later. Hetzner / K3s is preproduction, although the profiles end in
+`-prod`. Publishing software does not authorize commercial access.
 
----
+**The following writing, pipelines, merge, tag and deployment commands
+are instructions for an expressly authorised subsequent execution.**
+The v0.0.14 documentary closure does not run or prove their acceptance.
 
-## 1. Remotos Git configurados
+<a id="1-remotos-y-candidato"></a>
+## 1. Remittances and candidate
 
-Current status of `git remote -v`:
+The remote names used by the project are `origin` for GitHub and
+`gitlab` for GitLab. `origin` can have several push URL; check them
+locally before publishing and avoiding the dissemination of URL-included credentials.
+The example of setting up a previous session does not test the current one.
+Use `git push gitlab postTFM` for the explicit GitLab destination.
 
-```text
-gitlab  git@gitlab.com:cforcadell/tfm.git (fetch)
-gitlab  git@gitlab.com:cforcadell/tfm.git (push)
-origin  https://github.com/cforcadell/trust-news.git (fetch)
-origin  https://github.com/cforcadell/trust-news.git (push)
-origin  git@gitlab.com:cforcadell/tfm.git (push)
-```
-
-Interpretacion:
-
-- `origin` makes `fetch` from GitHub.
-- `origin` has two destinations for `push`: GitHub and GitLab.
-- `gitlab` explicitly points to GitLab for `fetch` and `push`.
-- GitHub functions as the main visible/espejo code repository.
-- GitLab runs the build/deploy pipeline against Hetzner.
-
-To avoid any doubts during deployments, use `git push gitlab postTFM` when you want to activate or prepare the GitLab Pipeline. Use `git push origin postTFM` only when you want to push all destinations configured in `origin`.
-
----
-
-## 2. Development at `postTFM`
-
-Before starting, update the work branch with the stable base:
+Local checks before the candidate is prepared:
 
 ```bash
-git fetch origin main
-git checkout postTFM
-git merge origin/main
-```
-
-Review changes:
-
-```bash
+git branch --show-current
 git status --short
-git diff --stat
+git rev-parse HEAD
+git log --oneline v0.0.13d..HEAD
+git diff --check
 ```
 
-Create commit:
+The reference sheet [v0.0.14](../releases/v0.0.14.md) analyzes the code of
+`563f64fec4f4c1849c094dc3c697e2e42243fac8`. Your documentary changes not yet
+They're in that SHA. After the authorized commission, identify the final candidate;
+do not reuse the previous SHA as if it included those documents.
+
+<a id="2-integración-y-publicación-del-candidato"></a>
+## 2. Integration and publication of the candidate
+
+Check the diff and select only the approved documents and files.
+Keep the changes to others and do not use `git add .` as a review substitute.
+If you need to incorporate `main`, solve and verify the resulting tree
+before setting the candidate; a merger can change your scope.
+
+Subsequent orders, subject to authorisation:
 
 ```bash
-git add <ficheros>
-git commit -m "<mensaje>"
-```
-
-Upload to GitLab so that the commit is available in the pipeline:
-
-```bash
+git checkout postTFM
+git fetch origin main
+git fetch gitlab main
+# Integrar la base aprobada si procede y revisar sus conflictos y cambios.
+git add <archivos-aprobados>
+git diff --cached --check
+git diff --cached --stat
+git commit -m "docs: close v0.0.14 scope and prepare v0.0.15"
+git rev-parse HEAD
 git push gitlab postTFM
-```
-
-If you also want to upgrade GitHub at that time:
-
-```bash
+# Publicar también en GitHub usando el destino previamente comprobado.
 git push origin postTFM
 ```
 
----
+Save the final SHA and match it with both remote branches. A push doesn't prove
+the execution and success of a pipeline.
 
-## 3. Pipeline manual deployment in GitLab
+<a id="3-preflight-build-y-despliegue-manual"></a>
+## 3. Preflight, build and deployment manual
 
-The pipeline is defined in `.gitlab-ci.yml` and uses the `PROFILE` and
-`BLOCKCHAIN_ENABLED` variables. The latter defaults to `OFF`.
+The effective configuration is in [`.gitlab-ci.yml`](../../.gitlab-ci.yml).
+Admit `PIPELINE_ACTION=preflight`, `deploy` and `sync-scripts`; the latter
+it publishes operational tools and does not replace an application deployment.
+The workflow allows preflight for `infra-prod` and `apis-frontend-prod`.
 
-Perfiles productivos habituales:
+| Step in GitLab, Run pipeline | Variables | Evidence |
+| --- | --- | --- |
+| Preflight infrastructure | Branch `postTFM`, `PIPELINE_ACTION=preflight`, `PROFILE=infra-prod`, `BLOCKCHAIN_ENABLED=OFF` | ID, SHA and access controls / TLS / Secrets applicable |
+| Preflight application | Same SHA, `PIPELINE_ACTION=preflight`, `PROFILE=apis-frontend-prod`, `BLOCKCHAIN_ENABLED=OFF` | OFF / WARM code gate, render, access / Secrets / TLS and capture of reviews |
+| Build and deploy | Same SHA, `PIPELINE_ACTION=deploy`, `PROFILE=apis-frontend-prod`, `BLOCKCHAIN_ENABLED=OFF` | `build.json`, images / digests, job build and job deploy manual, verification and rollback |
 
-| PROFILE | Uso |
-|---|---|
-| `infra-prod` | Dispatch MongoDB, Kafka, IPFS, Keycloak, Mongo-Express and log. |
-| `blockchain-prod` | Apply the private Geth manifests; they remain at zero replicas until mode ON. |
-| `news-chain-prod` | Deploy the blockchain integration; normally invoked by the mode script. |
-| `apis-frontend-prod` | Deploy APIs and frontend. It is the default value and controls the blockchain mode. |
+If the infrastructure also changes, use your dedicated profile and accept your
+results before applying APIs. Do not combine profiles to hide the origin
+from a failure. The `traefik-prod` and `blockchain-prod` profiles have windows
+Your own. News Chain is managed by the engine in a blockchain mode; it is not
+an independent value allowed by the current manual workflow.
 
-Normal procedure for updating APIs/frontend:
+Before you deploy, prepare image rollback / manifests / configuration and
+reconcile S03 audiences declared for generation and validators with
+News Handler on Hetzner, checking new tokens. The registered operating fix
+Only in kind does not credit Hetzner. Do not include secrets or tokens in the notes.
 
-1. Abrir GitLab.
-2. Ir a `Build > Pipelines > Run pipeline`.
-3. Seleccionar branch `postTFM`.
-4. Definir `PROFILE=apis-frontend-prod`.
-5. Definir `BLOCKCHAIN_ENABLED=OFF` para el flujo LIGHT, o `ON` para activar
-   la red y los flujos auditables.
-6. Run the pipeline.
-7. Run the job `build` first if manual is left.
-8. Run the job `deploy` later.
+CI requires CA and TLS name of K3s verified and `known_hosts` provided with
+`StrictHostKeyChecking=yes`. Do not deactivate TLS validation. The prod checks
+OFF / WARM; SQLite, PVC courier or courier's agents are not required
+his old topology. FULL / COLD is not enabled to accept prod.
 
-The `build` job generates `build.json` with the exact images built and published in the GitLab Registry. The `deploy` job runs:
-
-```bash
-skaffold deploy --build-artifacts=build.json --profile=$PROFILE
-```
-
-Cuando `PROFILE=apis-frontend-prod`, el pipeline ejecuta después
-`scripts/k8s/set-blockchain-mode.sh`. Con `OFF` conserva Kafka y los servicios
-LIGHT, bloquea órdenes BLOCKCHAIN nuevas y escala Geth y `news-chain` a cero.
-Con `ON`, aplica los manifiestos de Geth si faltan, espera los nodos, despliega
-`news-chain-prod` y habilita las APIs. Si existen órdenes BLOCKCHAIN en curso,
-el apagado falla para no interrumpirlas.
-
-La verificación posterior del pipeline ejecuta
-`scripts/k8s/infra/reconcile-keycloak-web-prod.sh` cuando el perfil es
-`infra-prod` o `apis-frontend-prod`. Este paso es obligatorio para Hetzner:
-alinea las URLs productivas y configura la audiencia OIDC
-`TrustNewsGateway` para `TrustNewsWeb` y `TrustNewsApi`. No debe sustituirse
-por comandos manuales ni añadirse un client secret al YAML; el script usa la
-configuración administrativa del pod de Keycloak y el pipeline solo debe
-tener las variables protegidas de acceso al clúster.
-
-Before `apis-frontend-prod`, the job `check_mongodb_bootstrap` validates that MongoDB has the `default` profile of domains and the normalization taxonomies. If it fails, deploy `infra-prod` or run the bootstrap documented in [`k8s-common.md`](k8s-common.md).
-
----
-
-## 4. Verification after the deploy
-
-Check pods and logs:
+The build generates `build.json` and the job deploy uses:
 
 ```bash
-kubectl get pods -n apis -o wide
-kubectl get pods -n frontend -o wide
-kubectl logs deployment/gateway -n apis --tail=80
-kubectl logs deployment/news-handler -n apis --tail=80
-kubectl logs deployment/evidence-search -n apis --tail=80
+skaffold deploy --build-artifacts=build.json --profile="$PROFILE"
 ```
 
-The main check is done against the real edge, not against `frontend-service`: direct access to the Service omite Traefik, Gateway, Keycloak and canonical routing. Before testing, deciding and registering the status of the lock; for the functional matrix it must be disabled.
+This order is run by the pipeline with its ready access; it is not a shortcut
+to omit their controls. With `apis-frontend-prod`, the pipeline applies the
+Block chain mode using [the existing engine](../../scripts/k8s/set-blockchain-mode.sh).
+OFF conserves Kafka and LIGHT and checks in-progress BLOCKCHAIN orders before
+turn off the chain components. ON requires acceptance and gate of
+security of its own. Keep the chain volumes for your history.
 
-From an authorized client with a valid temporary mTLS certificate, verify `https://assermetry.com` with the validated server TLS string:
+The Keycloak reconciliation and the MongoDB checks of the pipeline should not
+be replaced by secrets within YAML or by unrecorded manual changes.
+[Server Runbook](skaffold-server.md) · [Common procedures](k8s-common.md).
 
-- the frontend responds and the resources are charged;
-- discovery publica exactamente
-`https://assermetry.com/auth/realms/TrustNews` as issuer;
-- a secure Gateway route rejects without JWT and works with a valid JWT;
-- `/backend/docs`, Swagger, Redoc and OpenAPI return `403` or `404`;
-- administrative routes require mTLS and Keycloak authentication;
-- LIGHT completes its journey. Validate blockchain journeys only in a release
-  run with `BLOCKCHAIN_ENABLED=ON`.
+<a id="4-aceptación-del-candidato"></a>
+## 4. Acceptance of the candidate
 
-Do not disable TLS validation. As long as the time rule is still active, verification requests include `--cert <cert.pem>` and `--key <key.pem>`.
-
-If Cloudflare needs to be isolated during a diagnosis, use the Tráfik tunnel of [`skaffold-server.md`](skaffold-server.md#43-tunnel-diagnosis), preserving hostname, SNI and validation of the source CA. That check is complementary and does not replace the public border test.
-
-See also:
-
-- [`skaffold-server.md`](skaffold-server.md)
-- [`k8s-common.md`](k8s-common.md)
-
----
-
-## 5. Promocion a `main`
-
-When the deployment of `postTFM` is already validated, promote the switch to `main` in both repositories.
-
-### 5.1 GitHub
-
-1. Abrir GitHub: `cforcadell/trust-news`.
-2. Create Pull Request from `postTFM` to `main`.
-3. Check diff, checks and description.
-4. Hacer merge a `main`.
-5. Actualizar localmente:
+explicitly fix Kubernetes context of Hetzner and record SHA,
+configuration and images / effective images without publishing identifiers
+sensitive. Health consultations are complementary to the following:
 
 ```bash
-git fetch origin main
-git checkout main
-git pull origin main
+kubectl --context <contexto-hetzner> get pods -n apis
+kubectl --context <contexto-hetzner> get pods -n frontend
+kubectl --context <contexto-hetzner> rollout status deployment/gateway -n apis
+kubectl --context <contexto-hetzner> rollout status deployment/news-handler -n apis
+kubectl --context <contexto-hetzner> rollout status deployment/frontend-web -n frontend
 ```
 
-### 5.2 GitLab
+Functional acceptance is performed by the canon edge with authorized access,
+Not just for a Service or a forward. Record the maintenance status
+lock and store hostname, SNI and CA validation. As long as you follow the mTLS
+the customer must have an approved certificate. Four.
+[BLOCK rules](../security/cloudflare-ux2-constraints.md) son invariantes.
 
-1. Abrir GitLab: `cforcadell/tfm`.
-2. Create Merge Request from `postTFM` to `main`.
-3. Revisar pipeline/checks si aplica.
-4. Hacer merge a `main`.
-5. Update locally if you need to work against GitLab:
+Check with approved budget and campaign separately:
 
-```bash
-git fetch gitlab main
-```
+- `/gui/`, resources and ES / IN; OIDC `TrustNewsWeb`, refresh and loget.
+- Gateway rejects invalid absence / token and accepts correct permits;
+  the isolation of organizations, roles and quotas according to the applicable scope.
+- `/backend/docs`, Redoc and OpenAPI remain closed; conserved administration mTLS and authorization.
+- LIGHT / SMART, generation / review, evidence, process, errors and added closure.
+- v3 Consensus, administrative weights, freezing and historical orders v2.
+- Only OFF / WARM in prod and SUMMARY / FULL / COLD rejection.
+- BLOCKCHAIN only when ON and its specific tests are authorised.
 
-If GitHub and GitLab must be exactly aligned, check both `main`:
+Development, FULL retention and optional resilience extensions
+Kafka does not become new prod blocks. The independent cats
+[backlog](../backlog.md) admission is still in force. Register GO / NO-GO and
+the limitations; the software sheet reference does not replace this evidence.
+
+<a id="5-promoción-a-main"></a>
+## 5. promotion a main
+
+After accepting the candidate, open PR GitHub and MR GitLab from `postTFM`
+a `main`, review content and checks and merge only with permission. No.
+modify the accepted candidate or label additional changes without checking.
+
+Check the references after the approved promotion:
 
 ```bash
 git fetch origin main
 git fetch gitlab main
-git log --oneline --decorate --max-count=5 origin/main
-git log --oneline --decorate --max-count=5 gitlab/main
+release_sha=<sha-completo-del-candidato-aceptado>
+git merge-base --is-ancestor "$release_sha" origin/main
+git merge-base --is-ancestor "$release_sha" gitlab/main
+git diff --exit-code "$release_sha" origin/main --
+git diff --exit-code "$release_sha" gitlab/main --
 ```
 
----
+If a merge changes the tree, set a new candidate and accept their changes
+before you label. Merge commitments may differ between remote; tag
+is fixed to the same accepted SHA, present in both stories, with a collared tree.
 
 ## 6. Release
 
-Create the release after `main` is updated in GitHub and GitLab.
-
-Checklist previo:
-
-- The `postTFM` commit is deployed and verified in Hetzner.
-- The PR GitHub `postTFM -> main` is being looted.
-- MR GitLab `postTFM -> main` is being looted.
-- The `origin/main` and `gitlab/main` remotes point to the expected commit.
-- No hay secretos ni `.env` versionados.
-
-Procedimiento recomendado:
+Preconditions: exact candidate accepted in Hetzner, rollback prepared,
+both `main` checked, diff reviewed without secrets and express authorization
+for tag / push / publication. If `v0.0.14` already exists, stop and cross it; never
+Move it or overwrite it to close a documentary discrepancy.
 
 ```bash
-git checkout main
-git fetch origin main
-git pull origin main
-git tag -a v<version> -m "Release v<version>"
-git push origin v<version>
-git push gitlab v<version>
+git tag --list v0.0.14
+git ls-remote --tags origin refs/tags/v0.0.14 'refs/tags/v0.0.14^{}'
+git ls-remote --tags gitlab refs/tags/v0.0.14 'refs/tags/v0.0.14^{}'
+# Sólo si está ausente y todas las precondiciones están satisfechas:
+git tag -a v0.0.14 "$release_sha" -m "Assermetry v0.0.14 — Evidence-based verification, UX and reliability"
+git push origin refs/tags/v0.0.14
+git push gitlab refs/tags/v0.0.14
 ```
 
-Then create the release in GitHub and, if used as a formal record, create the equivalent release in GitLab with the same tag.
+Create the GitHub / GitLab release pages with the same
+tag. Use [the closed sheet reference](../releases/v0.0.14.md) for scope and add
+pipeline IDs, SHA, images and acceptance results really
+obtained. Do not copy the pending boxes as they are exceeded or attribute the
+kind tests to Hetzner environment.
 
-Suggested note format:
-
-```md
-## Cambios
-- ...
-
-## Despliegue
-- Validado en Hetzner desde `postTFM`.
-- Perfil desplegado: `apis-frontend-prod`.
-
-## Verificacion
-- Frontend accesible.
-- Gateway rechaza sin JWT y acepta un JWT valido.
-- Documentacion API no publica: `403` o `404`.
-- OIDC, mTLS y rutas administrativas verificados en el borde canonico.
-- Pods `apis` y `frontend` en estado correcto.
-```
-
----
-
-## 7. Quick summary
-
-```bash
-git checkout postTFM
-git fetch origin main
-git merge origin/main
-git add <ficheros>
-git commit -m "<mensaje>"
-git push gitlab postTFM
-```
-
-In GitLab:
-
-```text
-Run pipeline -> branch postTFM -> PROFILE=apis-frontend-prod -> build -> deploy
-```
-
-If the deployment is correct:
-
-```text
-GitHub PR: postTFM -> main
-GitLab MR: postTFM -> main
-Release desde main con tag v<version>
-```
+The [catalogue](../releases.md) records the documentary closure of v0.0.14 with its
+explicit limits; [version.md](../version.md) is reserved for v0.0.15 and
+[working.md](../../working.md) keeps the follow-up active. Publish a
+release does not remove mTLS or enable beta or commercial access automatically.

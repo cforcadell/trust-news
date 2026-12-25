@@ -1,51 +1,67 @@
 # Releases
 
-Este documento contiene solo las versiones liberadas, hasta v0.0.13d. El estado de una release se distingue de su etiquetado Git y de la aceptación operativa para clientes. La ficha [v0.0.13c](releases/v0.0.13c.md) conserva su fotografía histórica; las versiones no liberadas están en [next_releases.md](next_releases.md) y el trabajo pendiente en [backlog.md](backlog.md).
+This document brings together consolidated software scope through v0.0.14. The v0.0.14 entry records the requested documentation closure; it does not claim that Git tagging, remote publication, or operational acceptance has taken place. A software release, its Git tag, and operational acceptance for customers are separate states. The [v0.0.13c](releases/v0.0.13c.md) sheet preserves its historical snapshot; unreleased versions are in [next_releases.md](next_releases.md), and pending work is in [backlog.md](backlog.md).
 
-## v0.0.13b — Plataforma de demos controladas
+## v0.0.14 — Evidence-based verification, UX and reliability
 
-**Estado: trabajo de software registrado en `postTFM`; NO-GO para abrir a clientes.** `d8b97af` documentó la release v0.0.13b, pero no existe una etiqueta local `v0.0.13b` ni promoción comprobada a `main`. La evidencia del pipeline `#3070111046` y de salud K3s corresponde a `722c1d57`, no al commit documental posterior. S02/S03/S07a, S11-D y S12-D no tienen aceptación integral sobre un candidato exacto en Hetzner. Hetzner/K3s es preproducción; producción no existe. [Alcance y puertas archivados](releases/v0.0.13b.md) · [Ficha del candidato](deploy/candidate-v0.0.13b-k3s.md).
+**Software documentation closure as of 24-12-2026; tagging, publication, and acceptance of the candidate in Hetzner remain pending.** Analyzed base: `postTFM` / `563f64fec4f4c1849c094dc3c697e2e42243fac8`. The closing edits are not yet part of that SHA. [Complete release sheet](releases/v0.0.14.md) · [Documentation audit](releases/v0.0.14-documentation-audit.md) · [Archived work log](history/working-v0.0.14.md).
 
-- Demos guiadas LIGHT/SMART, Blockchain OFF, mTLS general/administrativo y máximo dos organizaciones invitadas con identidad separada, datos desechables y vigencia limitada.
-- S02/S03/S07a requieren verificar su integración efectiva y completar la aceptación en Hetzner; S11-D y S12-D prueban borde, aislamiento, coste, baja y rollback sobre el mismo candidato. S01 exige vincular los preflights al SHA desplegado y aceptar sus riesgos residuales para la ventana.
-- Hasta S05 no se permite a invitados iniciar trabajos con gasto; cada ejecución autorizada es supervisada por el operador. Si ese límite no puede imponerse, solo hay demos internas.
-- El cierre habilita exclusivamente las demos descritas en [la ficha v0.0.13b](releases/v0.0.13b.md#puertas-de-apertura-de-demos). No cierra v0.0.13, no retira mTLS, no acredita beta autónoma ni producción.
+- GUI UX 2.x: workbench, individual assertion/evidence/validation review, preselected domains, tracking, and provisional/final states; full GUI acceptance remains pending.
+- Weighted v3 consensus for new orders, configurable LOCAL=2, and frozen weights; historical v2 semantics preserved without automatic backfill.
+- Kafka at-least-once without SQLite or messaging PVCs, ACK and prefix commits, bounded retries, five tasks, and a window of 30 LIGHT records per worker; inference may repeat after failures. Partial generation and dependency errors with budgets and typed diagnostics.
+- OFF/SUMMARY/FULL capture, WARM/COLD, viewer, and offline analysis are authorized development capabilities. Prod retains OFF/WARM only. F01-C MoE is a local experiment and does not replace the prod generator.
+- Evidence: the 22-12 kind FULL/COLD control and recorded suites, without an accredited twenty-document campaign or acceptance of the merge in Hetzner. [Tests and limits](releases/v0.0.14.md#pruebas-y-evidencia-disponible).
+- **Conditional documentation GO; no operational GO.** Preflight, S03 audiences, candidate images/configuration, and functional/GUI/consensus acceptance remain pending. FULL retention and expanded Kafka resilience are optional improvements; autonomous-access gates remain in the backlog.
 
-### Etiquetado pendiente de v0.0.13b
+<a id="v0013b--plataforma-de-demos-controladas"></a>
+## v0.0.13b — Controlled Demo Platform
 
-No hay etiqueta local ni promoción comprobada a ambas ramas `main`. Antes de etiquetar, fijar el candidato aprobado, contrastar su contenido con la evidencia efectiva de Hetzner/K3s y completar las puertas de demos. Seguir el [procedimiento general de release](deploy/gitlab-github-release-workflow.md#6-release) con autorización explícita. Esta actualización documental no crea ni publica etiquetas.
+**Status: software work recorded in `postTFM`; NO-GO for customer access.** `d8b97af` documented v0.0.13b, but no local `v0.0.13b` tag or verified promotion to `main` exists. Pipeline `#3070111046` and K3s health evidence correspond to `722c1d57`, not the later documentation commit. S02/S03/S07a, S11-D, and S12-D lack full acceptance on an exact candidate in Hetzner. Hetzner/K3s is preproduction; production does not exist. [Archived scope and gates](releases/v0.0.13b.md) · [Candidate sheet](deploy/candidate-v0.0.13b-k3s.md).
 
-## v0.0.13c — Generación y cierre de órdenes
+- Guided LIGHT/SMART demos, Blockchain OFF, general/administrative mTLS, and at most two invited organizations with separate identities, disposable data, and limited validity.
+- S02/S03/S07a require verification of effective integration and completion of Hetzner acceptance; S11-D/S12-D test edge, isolation, cost, deletion, and rollback on the same candidate. S01 requires linking preflights to the deployed SHA and accepting residual risks for the window.
+- Until S05, guests may not start work that incurs costs; every authorized execution is supervised by the operator. If that limit cannot be enforced, only internal demos are allowed.
+- Closure enables only the demos described in [the v0.0.13b sheet](releases/v0.0.13b.md#puertas-de-apertura-de-demos). It does not close v0.0.13, remove mTLS, or establish autonomous beta or production readiness.
 
-**Estado histórico al 03-12-2026: publicación en GitLab y GitHub comunicada por el operador.** En aquella fotografía el tag y el SHA remotos seguían sin cotejar, el checkout local `postTFM` estaba en `2eab4fb` y la corrección de cuotas estaba pendiente de commit. La referencia local `origin/main..postTFM` contenía 41 commits, 30 de ellos hasta `d8b97af`. [Inventario local y aceptación pendiente](releases/v0.0.13c.md).
+<a id="etiquetado-pendiente-de-v0013b"></a>
+### Pending v0.0.13b Tagging
 
-- Generate Assertions: pruebas de estrategias y prompts, prompt versionado que separa hechos, timeout HTTP/GUI de 120 segundos y documentación de diseños. Las pruebas aisladas no acreditan mejora de calidad o rapidez en producción.
-- GUI: muestra el tiempo de generación y propaga `source_url` al publicar una noticia importada.
-- Cierre por plazo incluido en `43ef063`: plazo configurable de orden, `VALIDATED_AUTOMATICALLY`, respuestas tardías auditadas y resultado parcial en GUI. [Diseño](architecture/designs/order-validation-deadline-design-2026-11-21.md). La migración de órdenes antiguas no se ha ejecutado.
-- Corrección local sin commit para v0.0.13c: reserva, consumo y liberación atómicos de cuota humana de generación; supresión del segundo cargo Kafka y reglas compartidas de identidad y transición con las cuotas de integraciones. [Evidencia kind y límites](security/cuotas-kind-validacion-2026-12-01.md). Es un adelanto parcial de S05; falta cotejar su inclusión en un candidato y aceptarlo en Hetzner.
-- **GO/NO-GO:** requiere candidato de un solo SHA, preflights y verificación efectiva en Hetzner/K3s; mantiene NO-GO para clientes mientras sigan abiertas las puertas de demos v0.0.13b. No habilita acceso autónomo.
+No local tag or verified promotion to both `main` branches exists. Before tagging, fix the approved candidate, compare its contents with effective Hetzner/K3s evidence, and complete the demo gates. Follow the [general release procedure](deploy/gitlab-github-release-workflow.md#6-release) with explicit authorization. This documentation update creates or publishes no tags.
 
-## v0.0.13d — Integraciones OAuth y cuotas idempotentes
+<a id="v0013c--generación-y-cierre-de-órdenes"></a>
+## v0.0.13c — Generation and Order Closure
 
-**Estado: released por decisión de planificación del 13-12-2026; no consta etiqueta local `v0.0.13d` ni aceptación integral del candidato.** El alcance se limita a lo implementado en el repositorio y a la evidencia registrada. Released no es GO para clientes, beta ni producción.
+**Historical status as of 03-12-2026: the operator reported publication on GitLab and GitHub.** In that snapshot, the remote tag and SHA had not been checked, the local `postTFM` checkout was at `2eab4fb`, and the quota correction awaited commit. The local `origin/main..postTFM` reference contained 41 commits, 30 through `d8b97af`. [Local inventory and pending acceptance](releases/v0.0.13c.md).
 
-- Motor S03 de integraciones API: cliente nuevo por integración, asociación con organización, acciones autorizadas, cuota, ciclo de vida y aislamiento; `TrustNewsWeb` conserva el login GUI. `TrustNewsApi` se rechaza para integraciones nuevas, pero su retirada efectiva requiere cotejo en el entorno. [Contrato](security/s03-api-integrations.md).
-- Cuotas idempotentes para generación humana y OAuth con reserva, consumo o liberación y operación asociada a la orden. El código y las pruebas locales cubren el doble cargo; la aceptación de concurrencia, replay, fallos y gasto permanece en [backlog.md](backlog.md).
-- CI con CA K3s aportada y verificación de nombre TLS, `known_hosts` aportado y `StrictHostKeyChecking=yes`; la configuración antigua descrita en ISSUE-003/004 ya no corresponde al checkout. Su aceptación operativa exige preflight y evidencias del SHA desplegado.
-- Campaña OAuth Hetzner del 13-12: una orden LIGHT llegó a `VALIDATED` y se verificó la baja exacta de dos recursos desechables, según [registro operativo](../working.md). Replay, aislamiento cruzado, rotación y el ciclo OFF quedaron fuera de ese resultado. El overlay productivo declara OAuth ON; su estado efectivo y procedencia de imágenes requieren cotejo al promover.
-- S04, el cierre integral de S05/S06/S07b/S08→S09/S10, S11/S12 y la aceptación restante de OAuth pasan a [backlog.md](backlog.md). No forman parte del alcance released.
+- Generate Assertions: strategy/prompt tests, a versioned prompt separating facts, a 120-second HTTP/GUI timeout, and design documentation. Isolated tests do not establish improved production quality or speed.
+- GUI: displays generation time and propagates `source_url` when publishing imported news.
+- Deadline closure included in `43ef063`: configurable order deadline, `VALIDATED_AUTOMATICALLY`, audited late responses, and partial GUI results. [Design](architecture/designs/order-validation-deadline-design-2026-11-21.md). Historical order migration has not run.
+- Uncommitted local v0.0.13c correction: atomic reservation, consumption, and release of human generation quota; removal of the second Kafka charge, with identity/transition rules shared with integration quotas. [kind evidence and limits](security/kind-quota-validation-2026-12-01.md). This is a partial S05 advance; inclusion in a candidate and Hetzner acceptance remain to be checked.
+- **GO/NO-GO:** requires a single-SHA candidate, preflights, and effective Hetzner/K3s verification; customer NO-GO remains while v0.0.13b demo gates are open. Autonomous access is not enabled.
 
-## v0.0.13 — Estabilización funcional
+<a id="v0013d--integraciones-oauth-y-cuotas-idempotentes"></a>
+## v0.0.13d — OAuth Integrations and Idempotent Quotas
 
-**Estado: desplegada en Hetzner (preproducción); validación funcional y aceptación pendientes.** El operador comunicó el despliegue y comprobaciones correctas de pods, rollouts, SMART y Blockchain OFF. El despliegue no acredita por sí solo aceptación ni una etiqueta de release. [Detalle y anexos](releases/v0.0.13.md) · [Incidencias](issues.md) · [Guía histórica de despliegue](deprecated/deploy/main-posttfm-hetzner-smart-light.md) · [Runbook actual](deploy/skaffold-server.md).
+**Status: released by the 13-12-2026 planning decision; the historical review did not establish a tag or full acceptance. On 24-12, the local `v0.0.13d` tag was verified at `f0005abe3fadd6ffa04c3788fdfd76fa5c1b38a4`, without a new remote check or operational acceptance.** Scope is limited to repository implementation and recorded evidence. Released does not mean GO for customers, beta, or production.
 
-- Flujo LIGHT y contrato v2 de afirmaciones integrados con generación, validación, Kafka y persistencia; ruta BLOCKCHAIN por CID, IPFS y registro con estados de error y reintento.
-- Consensus-v2 con votos, pesos, abstenciones, errores y motivos explícitos; citas RAG canónicas desde contextos entregados y elegibles.
-- Source Router dinámico, taxonomía cerrada, route-v2, cachés versionadas y motor Evidence Search configurable DIRECT/PROVIDER/SMART, con extracción HTML/PDF y procedencia auditable.
-- Aislamiento de consultas por propietario, comprobación de audiencia y cliente JWT, enlaces saneados; fechas UTC/ISO, estados terminales y resumen de órdenes parciales en GUI/API.
-- Evaluación full --publish, corpus Official Gold v0 de once casos, visor, análisis offline, trazas de generación/ruta/recuperación, costes observados y regresión local estricta.
-- Diagnóstico LIGHT: [SMART, 31-10](../tests/data/evaluation/artifacts/e2e-20261031-181209/report.md), 19/22 unidades e2e estrictas y 22 órdenes VALIDATED; [DIRECT, 01-11](../tests/data/evaluation/artifacts/e2e-20261101-101658/report.md), 12/22, 88/139 documentos extraídos y tres fallos de ejecución agrupados. Los manifiestos declaran árbol sucio y cambió la configuración observada de generación, por lo que no acreditan una comparación causal ni una release factual estable.
-- El despliegue LIGHT utiliza SMART y mantiene Blockchain desactivado; DIRECT queda como campaña diagnóstica. Quedan pendientes la validación funcional por el borde de Hetzner, la resolución o aceptación formal de las incidencias P1, la homologación del gold y las demás comprobaciones de [aceptación](releases/v0.0.13.md#validación-y-aceptación-pendientes).
+- S03 API integration engine: a new client per integration, organization association, authorized actions, quota, lifecycle, and isolation; `TrustNewsWeb` retains GUI login. `TrustNewsApi` is rejected for new integrations, but effective retirement requires an environment check. [Contract](security/s03-api-integrations.md).
+- Idempotent human/OAuth generation quotas with reservation, consumption or release, and an operation associated with the order. Code and local tests cover double charging; acceptance of concurrency, replay, failures, and spending remains in [backlog.md](backlog.md).
+- CI uses the supplied K3s CA and TLS name verification, supplied `known_hosts`, and `StrictHostKeyChecking=yes`; the old ISSUE-003/004 configuration no longer matches the checkout. Operational acceptance requires preflight and evidence from the deployed SHA.
+- Hetzner OAuth campaign on 13-12: one LIGHT order reached `VALIDATED`, and exact deletion of two disposable resources was verified, according to that campaign's operational record (the active work log contains only the current cycle). Replay, cross-organization isolation, rotation, and the OFF cycle were outside that result. The production overlay declares OAuth ON; its effective state and image provenance require verification on promotion.
+- S04, full S05/S06/S07b/S08→S09/S10 closure, S11/S12, and remaining OAuth acceptance move to [backlog.md](backlog.md). They are outside the released scope.
+
+<a id="v0013--estabilización-funcional"></a>
+## v0.0.13 — Functional Stabilization
+
+**Status: deployed in Hetzner preproduction; functional validation and acceptance pending.** The operator reported deployment and successful pod, rollout, SMART, and Blockchain OFF checks. Deployment alone does not establish acceptance or a release tag. [Details and appendices](releases/v0.0.13.md) · [Issues](issues.md) · [Historical deployment guide](deprecated/deploy/main-posttfm-hetzner-smart-light.md) · [Current runbook](deploy/skaffold-server.md).
+
+- LIGHT flow and v2 assertion contract integrated with generation, validation, Kafka, and persistence; BLOCKCHAIN path through CID, IPFS, and registration with error/retry states.
+- Consensus-v2 with explicit votes, weights, abstentions, errors, and reasons; canonical RAG citations from delivered, eligible contexts.
+- Dynamic Source Router, closed taxonomy, route-v2, versioned caches, and configurable DIRECT/PROVIDER/SMART Evidence Search, with HTML/PDF extraction and auditable provenance.
+- Owner-isolated queries, JWT audience/client checks, sanitized links, UTC/ISO dates, terminal states, and partial-order summaries in GUI/API.
+- Full --publish evaluation, the eleven-case Official Gold v0 corpus, viewer, offline analysis, generation/routing/retrieval traces, observed costs, and strict local regression.
+- LIGHT diagnostics: [SMART, 31-10](../tests/data/evaluation/artifacts/e2e-20261031-181209/report.md), 19/22 strict E2E units and 22 VALIDATED orders; [DIRECT, 01-11](../tests/data/evaluation/artifacts/e2e-20261101-101658/report.md), 12/22, 88/139 extracted documents, and three grouped execution failures. Manifests declare a dirty tree, and the observed generation configuration changed; these results establish neither a causal comparison nor a stable factual release.
+- LIGHT deployment uses SMART and keeps Blockchain disabled; DIRECT remains a diagnostic campaign. Functional validation through the Hetzner edge, resolution or formal acceptance of P1 issues, gold approval, and the remaining [acceptance checks](releases/v0.0.13.md#validación-y-aceptación-pendientes) remain pending.
 
 ## v0.0.12 - Closure of the perimeter and administrative access
 
@@ -54,9 +70,9 @@ Hetzner's origin limited to its verified networks.
 - The mTLS general temporary condition was maintained for the later beta gate (now `v0.0.15`) and mTLS protection
 Permanent Administrative Office of Keycloak.
 - OIDC was aligned with the canonical issuer and log login, session were checked,
-  renovación del token y logout.
+  renovation of the token and loget.
 - Gateway rejected the petitions without JWT and accepted a valid JWT with the role
-  administrativo esperado.
+  expected administrative.
 - The Light and Blockchain tours were completed under protected access.
 - The maintenance lock locked valid user and administrator sessions
 and allowed both access to be recovered by disableting it.
@@ -66,7 +82,7 @@ Restarts, nine `Bound` PVC and observability available.
 - Controlled revocation of a disposable administrative certificate
 is now scheduled for `v0.0.15`.
 
-[Detalle completo del cierre de v0.0.12](releases/v0.0.12.md).
+[Complete detail of v0.0.12 closure](releases/v0.0.12.md).
 
 ## v0.0.11 - Validators with evidence and renewal of the frontend
 
@@ -123,13 +139,13 @@ The versioned settings of a validator contain name, type, supplier, model, high 
 
 - Fees are deducted when consuming the service.
 - `news-handler` processes the received events and generates the assertions
-  correspondientes.
+  corresponding.
 
 ## v0.0.9 - Limit Rate and User Management
 
 - Key control and rate limitation were incorporated.
 - Users have consumption limits for the generation of assertions and
-  validaciones.
+  Validation.
 - An administrative module was added to manage new users.
 - The Python tests were updated.
 - Gateway automatically drifts and applies `client_id` to endpoints of
@@ -147,5 +163,5 @@ orders.
 - Volatile configuration moved to environment variables and were added
 `.env` files without secrets.
 - Automatic testing validates the creation and consultation calls of
-  órdenes obteniendo previamente un token OAuth.
+  orders previously obtaining a token OAuth.
 - Profiles and productive deployment configurations were prepared.

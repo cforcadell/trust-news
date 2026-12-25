@@ -1,15 +1,22 @@
-# Instrucciones de desarrollo de Assermetry
+<a id="instrucciones-de-desarrollo-de-assermetry"></a>
+# Assermetry Development Instructions
 
-- Todos los desarrollos deben ser motores de ejecución reutilizables; nunca código para un solo caso concreto.
-- No hacer commit ni push sin autorización expresa del propietario.
-- Antes de diseñar o implementar, inspeccionar soluciones similares del repositorio y preservar sus contratos y patrones. Si un cambio transversal resulta mejor, aplicarlo coherentemente a las funcionalidades equivalentes.
-- Evitar código espagueti y funciones o módulos duplicados. Adaptar una implementación existente antes de introducir otra.
+- All development must use reusable execution engines; never write code for a single specific case.
+- Do not commit or push without the owner's explicit authorization.
+- Before designing or implementing, inspect similar repository solutions and preserve their contracts and patterns. If a cross-cutting change is better, apply it consistently to equivalent functionality.
+- Avoid spaghetti code and duplicate functions or modules. Adapt an existing implementation before introducing another one.
 
-## Frontend y perímetro
+<a id="frontend-y-perímetro"></a>
+## Frontend and Perimeter
 
-- La GUI estática permanece en `/gui/`, APIs públicas en `/backend` y Keycloak en `/auth` mediante el Gateway actual. No introducir namespaces, métodos HTTP ni vías de autenticación nuevos.
-- Preservar OIDC `TrustNewsWeb`, refresh, logout, permisos del servidor, aislamiento de organizaciones, capacidades del backend y los modos LIGHT/BLOCKCHAIN.
-- No guardar textos, evidencias ni tokens en almacenamiento persistente del navegador. Las preferencias de idioma, tema y menú pueden persistir; los borradores sólo en memoria y se eliminan al cerrar sesión.
-- Las cuatro reglas BLOCK de Cloudflare proporcionadas por el propietario son invariantes obligatorios, incluida la independencia de BLOCK 1. Sus expresiones canónicas están en [docs/security/cloudflare-ux2-constraints.md](docs/security/cloudflare-ux2-constraints.md). Ningún frontend debe requerir cambiarlas.
-- No incluir skills, tests, fixtures, credenciales, configuración privada ni archivos de desarrollo en el artefacto Nginx servido bajo `/gui/`.
-- Consultar [.agents/skills/assermetry-frontend/SKILL.md](.agents/skills/assermetry-frontend/SKILL.md) para diseño, navegación, invariantes y pruebas.
+- Keep the static GUI under `/gui/`, public APIs under `/backend`, and Keycloak under `/auth` through the existing Gateway. Do not introduce new namespaces, HTTP methods, or authentication paths.
+- Preserve OIDC `TrustNewsWeb`, refresh, logout, server permissions, organization isolation, backend capabilities, and LIGHT/BLOCKCHAIN modes.
+- Do not store content, evidence, or tokens in persistent browser storage. Language, theme, and menu preferences may persist; drafts remain in memory and are cleared on logout.
+- The owner's four Cloudflare BLOCK rules are mandatory invariants, including the independence of BLOCK 1. Their canonical expressions are in [docs/security/cloudflare-ux2-constraints.md](docs/security/cloudflare-ux2-constraints.md). No frontend may require changing them.
+- Do not include skills, tests, fixtures, credentials, private configuration, or development files in the Nginx artifact served under `/gui/`.
+- Consult [.agents/skills/assermetry-frontend/SKILL.md](.agents/skills/assermetry-frontend/SKILL.md) for design, navigation, invariants, and tests.
+
+<a id="documentacion"></a>
+## Documentation
+
+Use English by default, unless explicitly instructed otherwise.

@@ -17,7 +17,7 @@ The current API requires identity and client scope, and its event and date contr
 
 ## Conserved components
 
-| Script | Historical function | Entrada/salida |
+| Script | Historical function | Entry / output |
 | --- | --- | --- |
 | `collector.py` | Post the same text several times and wait `VALIDATED` | Type `tests/data/historical-stats/artifacts/orders.csv` and a JSON directory in order |
 | `refetch_orders.py` | Re-downloading already listed commands | Read `tests/data/historical-stats/artifacts/orders.csv` and replace `order.json`/`events.json` |

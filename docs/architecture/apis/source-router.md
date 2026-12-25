@@ -14,6 +14,16 @@ RouteSignature -> source_routes_v2 -> FRESH -> unir DomainProfile -> ranking
                                                      -> eligibility -> upsert
 ```
 
+## Runtime limits
+
+The manifests configure one replica, a 90 s classification budget, a 120 s
+whole-resolution budget and a 135 s validator client timeout. The classifier
+can retain already valid candidates and compatible WARM fallback profiles
+without accepting unclassified domains. Typed failures distinguish technical
+classification failure/timeout from legitimate absence of eligible sources.
+These limits do not establish a universal individual-validator deadline.
+Prod uses OFF/WARM; explicit authorized FULL/COLD belongs to development.
+
 ## API
 
 `POST /routes/resolve` accepts `topic_code`, `evidence_kind`, `jurisdiction`,
@@ -71,8 +81,8 @@ The rear connection is unidirectional: `validate-asertions` passes `sources[]` a
 
 The metadata deliberately separates between route identity, stable profile and selection decision:
 
-- `RouteSignature` contiene `taxonomy_version`, `topic_code`, `evidence_kind`,
-la `jurisdiction` completa y `jurisdiction_key`. La jurisdicción admite `GLOBAL`, `SUPRANATIONAL`, `COUNTRY`, `REGION`, `LOCAL` y `UNKNOWN`, con códigos validados según el ámbito.
+- `RouteSignature` contains `taxonomy_version`, `topic_code`, `evidence_kind`,
+the complete `jurisdiction` and `jurisdiction_key`. The jurisdiction supports `GLOBAL`, `SUPRANATIONAL`, `COUNTRY`, `REGION`, `LOCAL` and `UNKNOWN`, with codes validated according to the scope.
 - `DomainProfile` retains reusable domain properties: `source_type`,
 `authority_level`, jurisdictions, topics, types of evidence, languages, `classification_confidence`, `classification_model`, `profile_version` and `last_verified_at`. The update combines previous and new coverage; a fallback does not prolong `last_verified_at`.
 - `RouteCandidate` retains only the path dependent fields:
@@ -112,7 +122,7 @@ Logs include the path key, query and URLs of the discovery, errors per candidate
 
 Persistence variables: `SOURCE_ROUTES_COLLECTION=source_routes_v2`, `SOURCE_DOMAIN_PROFILES_COLLECTION=domain_profiles_v1` and `SOURCE_ROUTER_VERSION=source-router-v3`. The version change invalidates fresh routes generated before the two-tier discovery policy.
 
-The search engine uses provider-neutral `primary` and `fallback` profiles. A provider adapter maps those profiles to its own modes and declares whether a fallback exists. The router requests fallback only when primary discovery yields no eligible source; Evidence Search requests it only when full-text retrieval yields too few citable documents. Exa maps `EXA_PRIMARY_MODE=lite` and `EXA_FALLBACK_MODE=auto`; the older `EXA_SEARCH_TYPE_PRIMARY/FALLBACK` variables remain accepted. Tavily defaults to `TAVILY_PRIMARY_DEPTH=advanced` with no fallback; `TAVILY_FALLBACK_DEPTH` can opt into a second search depth. Source-policy and domain filters remain unchanged. Traces include `search_profile`, the actual `search_mode`, and the legacy-compatible `search_type` field.
+The search engine uses provide -neutral `primary` and `fallback` profiles. A provide adapter maps those profiles to its own modes and declar whether a fallback exists. The router requests fallback only when primary discovery yields not eligible source; Evidence Search requests it only when full-text retrieval yields too few citable documents. Exa maps `EXA_PRIMARY_MODE=lite` and `EXA_FALLBACK_MODE=auto`; the older `EXA_SEARCH_TYPE_PRIMARY/FALLBACK` variables remain accepted. Tavily defaults to `TAVILY_PRIMARY_DEPTH=advanced` with no fallback; `TAVILY_FALLBACK_DEPTH` can opt into a second search depth. Source Traces include `search_profile`, the current `search_mode`, and the legacy-compatible `search_type` field.
 
 Provider adapters own their URL and credentials: `EXA_API_URL`/`EXA_API_KEY` and `TAVILY_API_URL`/`TAVILY_API_KEY` override defaults. `SEARCH_API_URL` and `API_KEY_PROVIDER` remain as compatibility fallbacks; do not leave an Exa `SEARCH_API_URL` configured when switching to Tavily. Evidence-cache keys include only effective settings of the active adapter. New router documents store `discovery_config`; routes from another provider or a changed policy are neither served fresh nor reused after a failed refresh. Older routes without this field remain readable for the same provider until refreshed.
 

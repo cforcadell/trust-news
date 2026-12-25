@@ -2,7 +2,7 @@
 
 ## Description
 
-`api/gateway` expone la API pública unificada bajo `root_path=/backend`. Valida tokens JWT de Keycloak y reenvía las peticiones autenticadas a los microservicios internos de órdenes, generación de aserciones, IPFS y blockchain. También calcula el `client_id` efectivo a partir del token y propaga permisos de administración.
+`api/gateway` exposes the public API unified under `root_path=/backend`. Valida JWT tokens from Keycloak and resends the authenticated requests to internal microservices of orders, generation of assertions, IPFS and blockchain. It also calculates the effective `client_id` from the token and spreads management permits.
 
 ## Endpoints
 
@@ -21,7 +21,9 @@
 - `GET /blockchain/post/{post_id}`: see a post registered in the contract.
 - `GET /validators/cache`: Checked validation list from `news-handler`.
 - `GET /validators/cache/{validator_hash}`: recovers detail from a cached validator.
-- `GET /validators/cache/{validator_hash}/validations`: recovers validations associated with a validator, with optional filters by proveedor/modelo.
+- `GET /validators/cache/{validator_hash}/validations`: recovers validations associated with a validator, with optional filters by provider/model.
+
+The list above covers core journeys, not every route. Additional registered GET resources are `/capabilities`, `/components`, `/models/openrouter` and `/validators`. Existing mounted administrative routes and OAuth integration rules are governed by [LLM runtime configuration](../llm-runtime-configuration.md) and [S03 integrations](../../security/s03-api-integrations.md). Internal service APIs are not public Gateway aliases.
 
 ## Limits and traceability
 
@@ -42,7 +44,7 @@ When booting up `.env`, configure logging, build internal Keycloak microservices
 - `NEWS_CHAIN_URL`: Internal URL of the blockchain service.
 - `IPFS_API_URL`: IPFS service internal URL.
 - `GENERATE_ASSERTIONS_URL`: internal URL of the assertion generator.
-- `KEYCLOAK_ISSUER_URL`: issuer público exacto que debe contener el token.
+- `KEYCLOAK_ISSUER_URL`: exact public issue to contain the token.
 - `KEYCLOAK_JWKS_URL`: Full internal URL used to download keys
 Keycloak public. It does not alter the validated issuer.
 - `KEYCLOAK_SERVER_INNER_URL`: compatibility with old configurations; only

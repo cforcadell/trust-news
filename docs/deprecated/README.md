@@ -1,23 +1,26 @@
-# Documentación retirada
+<a id="documentación-retirada"></a>
+# Documentation withdrawn
 
-Los archivos de esta carpeta son referencias históricas. Sus comandos,
-credenciales de ejemplo, perfiles, topología y conclusiones pueden estar
-obsoletos y no son runbooks para ningún entorno. No eliminan los requisitos de
+The files in this folder are historical references. Your commands,
+example credentials, profiles, topology and conclusions may be
+obsolete and not runbooks for any environment. They do not remove the requirements of
 [version.md](../version.md).
 
-- [Guía de despliegue LIGHT v0.0.13](deploy/main-posttfm-hetzner-smart-light.md):
-  conserva una promoción y fotografías históricas, incluyendo supuestos de CI
-  y rollback superados. Consultar [el runbook de Hetzner](../deploy/skaffold-server.md)
-  y [la ficha del candidato](../deploy/candidate-v0.0.13b-k3s.md).
-- [Runbooks antiguos de despliegue](deploy/old/README.md): ya estaban archivados
-  en `docs/deploy/old/` y se agrupan aquí con sus enlaces actualizados.
-- [Comandos antiguos de Blockchain](blockchain/scripts_blockchain.md) y
-  [transferencias de ejemplo](blockchain/fund_account.txt): contienen comandos
-  de despliegue y cuentas fijas anteriores al alcance Blockchain OFF.
-- [Notas antiguas de ramas Git](git/github.txt) y
-  [salida histórica del runner](git/gitlab.txt): consultar el
-  [flujo actual](../deploy/gitlab-github-release-workflow.md) para promoción.
+- [LIGHT v0.0.13 Deployment Guide](deploy/main-posttfm-hetzner-smart-light.md):
+  conserves a promotion and historical photographs, including CI assumptions
+  and rollback outnumbered. Check [the Hetzner runbook](../deploy/skaffold-server.md)
+  and [the reference sheet of the candidate](../deploy/candidate-v0.0.13b-k3s.md).
+- [Old deployment runbooks](deploy/old/README.md): they were already archived
+  in `docs/deploy/old/` and are grouped here with their updated links.
+- [Ancient Blockchain Command](blockchain/scripts_blockchain.md) and
+  [example transfers](blockchain/fund_account.txt): contain commands
+  of deployment and fixed accounts prior to the Blockchain OFF scope.
+- [Old notes of Git branches](git/github.txt) and
+  [historical outcome of the runner](git/gitlab.txt): see
+  [current flow](../deploy/gitlab-github-release-workflow.md) for promotion.
 
-Los informes de pruebas y auditorías fechadas permanecen junto a sus temas para
-preservar la trazabilidad de la evidencia; su fecha y alcance prevalecen sobre
-cualquier descripción de estado incluida en ellos.
+The reports of tests and audits dated remain with their subjects for
+to preserve the traceability of evidence; its date and scope prevail over
+any status description included in them.
+
+- [Historical Research Note LLM, September 2026](architecture/llm-research-2026-09-20.md): it retains unverified recommendations and names; use [current inventory](../architecture/llm.md) for declared values in the manifests.

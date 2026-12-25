@@ -1,92 +1,104 @@
-# Revisión de seguridad - Assermetry / trust-news
+<a id="revisión-de-seguridad---assermetry--trust-news"></a>
+# Security review - Assermetry / trust-news
 
-Fecha: 2026-11-03
+Date: 2026-11-03
 
-## Resumen ejecutivo
+<a id="resumen-ejecutivo"></a>
+## Executive summary
 
-La roadmap adjunta (`docs/next_releases.md`) es coherente con el estado real del repositorio: admite explícitamente que varios controles críticos aún no están cerrados y que la transición a producción requiere endurecimiento de identidad, segmentación de red, y recuperación verificable. Sin embargo, el repositorio actual todavía contiene evidencias de riesgo concreto en CI y en los manifiestos de despliegue.
+The attached roadmap (`docs/next_releases.md`) is consistent with the real status of the repository: it explicitly admits that several critical controls are not yet closed and that the transition to production requires identity tightening, network segmentation, and verifiable recovery. However, the current repository still contains evidence of specific risk in CI and in the deployment manifests.
 
-Los riesgos más relevantes no son teóricos: el pipeline de despliegue sigue usando `ssh-keyscan` sin clave de host verificable y desactiva la validación TLS del API de K3s. La política de red y el aislamiento de servicios tampoco están probados ni implementados de forma consistente con la hoja de ruta.
+The most relevant risks are not theoretical: the deployment pipeline continues to use `ssh-keyscan` without verifiable host key and disables TLS validation of API from K3s. Network policy and service isolation are also not tested or implemented in a manner consistent with the route sheet.
 
-## Hallazgos principales
+<a id="hallazgos-principales"></a>
+## Main findings
 
-### 1) CI con confianza SSH y TLS desactivada para K3s
+<a id="1-ci-con-confianza-ssh-y-tls-desactivada-para-k3s"></a>
+### 1) CI with SSH and TLS confidence disabled for K3s
 
-**Evidencia**
+**evidence**
 - `.gitlab-ci.yml`:
   - `ssh-keyscan -p 2222 -H "$HETZNER_IP" >> ~/.ssh/known_hosts`
   - `kubectl config set-cluster default --server=https://127.0.0.1:6443 --insecure-skip-tls-verify=true`
 
-**Riesgo**
-- Un atacante con capacidad de interceptar la ruta de preparación o un endpoint falso podría hacer que la CI confíe en un host no legítimo o en un k8s API incorrecto.
-- El resultado podría permitir despliegue de software o exfiltración de credenciales del runner.
+**Risk**
+- An attacker with the ability to intercept the preparation route or a false endpoint could make the CI trust an unlegitimate host or an incorrect API k8s.
+- The result could allow software deployment or exfiltration of the runner credentials.
 
-**Comparación con la hoja de ruta**
-- `docs/next_releases.md` y `docs/issues.md` ya documentan este problema como ISSUE-003 y ISSUE-004, y lo sitúan en la versión v0.0.16.
-- Es decir, la amenaza está reconocida, pero no corregida en la rama actual.
+**Comparison with the route** sheet
+- `docs/next_releases.md` and `docs/issues.md` already document this problem as ISSUE-003 and ISSUE-004, and place it in the v0.0.16 version.
+- That is, the threat is recognized, but not corrected in the current branch.
 
-### 2) Exposición potencial de servicios administrativos y falta de aislamiento neto
+<a id="2-exposición-potencial-de-servicios-administrativos-y-falta-de-aislamiento-neto"></a>
+### 2) Potential exposure of administrative services and lack of net isolation
 
-**Evidencia**
-- `api/admin/main.py` expone endpoints de administración sin validación local de JWT/rol en el servicio.
-- `k8s/apis/gateway/configmap.yaml` usa JWKS interno vía HTTP y no hay evidencia de `NetworkPolicy` claros en la estructura revisada.
-- `k8s/blockchain/rpc/statefulset.yaml` sigue mostrando opciones inseguras (`--allow-insecure-unlock`, `--http.api=...admin,personal`, wildcards de CORS y hosts virtuales). 
+**evidence**
+- `api/admin/main.py` exposes endpoints of administration without local validation of JWT / role in service.
+- `k8s/apis/gateway/configmap.yaml` uses internal JWKS via HTTP and there is no clear `NetworkPolicy` evidence in the revised structure.
+- `k8s/blockchain/rpc/statefulset.yaml` continues to show unsafe options (`--allow-insecure-unlock`, `--http.api=...admin,personal`, CORS wildcards and virtual hosts).
 
-**Riesgo**
-- Un pod comprometido o un flujo interno no autorizado podría llegar a servicios administrativos o cambiar configuración crítica.
-- En la ruta con Blockchain enabled, los RPC administrativos expuestos aumentarían la superficie de ataque.
+**Risk**
+- A committed pod or an unauthorized internal flow could reach administrative services or change critical configuration.
+- In the Blockchain enabled route, the exposed administrative PRC would increase the attack surface.
 
-**Comparación con la hoja de ruta**
-- `docs/next_releases.md` exige explícitamente quitar `admin`, `personal`, unlock remoto y wildcards de CORS, además de implementar default-deny y políticas de red.
-- Esta hardening no está implementada todavía.
+**Comparison with the route** sheet
+- `docs/next_releases.md` explicitly requires to remove `admin`, `personal`, remote unlock and CORS wildcards, as well as implement default-deny and network policies.
+- This hardening is not yet implemented.
 
-### 3) Recuperación y respaldos no suficientemente demostrados para producción
+<a id="3-recuperación-y-respaldos-no-suficientemente-demostrados-para-producción"></a>
+### 3) Recovery and backups not sufficiently demonstrated for production
 
-**Evidencia**
-- `scripts/k8s/backup-mongodb.sh` genera copias comprimidas con comprobación de checksum, pero no se observa cifrado externo ni restauración aislada demostrada.
-- La hoja de ruta exige backups cifrados externos, restauración aislada de MongoDB/Keycloak y validación de hash, tamaño, legibilidad y recuperación.
+**evidence**
+- `scripts/k8s/backup-mongodb.sh` generates compressed copies with Checksum check, but no external encryption or demonstrated isolated restoration is observed.
+- The route sheet requires external encrypted backups, isolated MongoDB / Keycloak restoration and hash validation, size, legibility and recovery.
 
-**Riesgo**
-- Pérdida de datos, corrupción del estado o incapacidad de restauración tras incidente.
+**Risk**
+- Data loss, state corruption or inability to restore after incident.
 
-### 4) Validación de identidad y control de borde: mejorado, pero sin evidencia de cierre de la ventana de riesgo
+<a id="4-validación-de-identidad-y-control-de-borde-mejorado-pero-sin-evidencia-de-cierre-de-la-ventana-de-riesgo"></a>
+### 4) Identity Validation and border control: improved, but no evidence of risk window closure
 
-**Evidencia**
-- `api/gateway/main.py` valida RS256, issuer, audience y `azp`/`client_id` con `KEYCLOAK_ALLOWED_CLIENT_IDS`.
-- `k8s/traefik/values-prod.yaml` limita la cabecera `forwardedHeaders` a rangos de Cloudflare.
+**evidence**
+- `api/gateway/main.py` valida RS256, issue, audience and `azp` / `client_id` with `KEYCLOAK_ALLOWED_CLIENT_IDS`.
+- `k8s/traefik/values-prod.yaml` limits the `forwardedHeaders` header to Cloudflare ranges.
 
-**Riesgo**
-- Esto es una base sólida, pero no reemplaza la necesidad de verificar la regla efectiva de Cloudflare, el firewall de Hetzner, el lock de mantenimiento y la prueba de revocación/certificado admin.
-- La transición de reglas mTLS descrita en `docs/next_releases.md` requiere validación funcional y prueba de rechazo, no solo configuración declarada.
+**Risk**
+- This is a solid basis, but does not replace the need to verify the effective Cloudflare rule, Hetzner firewall, maintenance lock and the admin revocation / certificate test.
+- The transition of mTLS rules described in `docs/next_releases.md` requires functional validation and rejection test, not just declared configuration.
 
-## Síntesis de control
+<a id="síntesis-de-control"></a>
+## Control synthesis
 
-### Lo que está bien
+<a id="lo-que-está-bien"></a>
+### What's right
 
-- El Gateway realiza validación JWT razonable: firma, issuer, audience y cliente presentador.
-- La documentación es explícita sobre los riesgos y establece una ruta de hardening por versiones.
-- La guía de despliegue documenta controles de mantenimiento y mTLS, aunque aún no están evidenciados en la operación efectiva.
+- The Gateway makes JWT validation reasonable: signature, issue, audience and host customer.
+- The documentation is explicit about the risks and establishes a hrending route per version.
+- The deployment guide documents maintenance controls and mTLS, although they are not yet evident in the effective operation.
 
-### Lo que falta para una operación segura
+<a id="lo-que-falta-para-una-operación-segura"></a>
+### What's missing for a safe operation
 
-- Host key fijada y verificada externamente.
-- Validación de CA y nombre del API de K3s.
-- Red de clúster por defecto denegada.
-- NetworkPolicy verificados para servicios y administraciones.
-- Backups cifrados y restauración aislada probada.
-- Comprobación formal de la ventana de mTLS/locks antes de abrir acceso externo.
+- Key host set and externally verified.
+- CA validation and API K3s name.
+- Default cluster network denied.
+- NetworkPolicy verified for services and administrations.
+- Encryption backups and proven isolated restoration.
+- Formal check of the mTLS / locks window before opening external access.
 
-## Tabla de hallazgos
+<a id="tabla-de-hallazgos"></a>
+## Table of findings
 
 | # | Severity | File | Lines | Vulnerability | Confidence |
 |---|----------|------|-------|---------------|------------|
 | 1 | 🔴 CRITICAL | .gitlab-ci.yml | 43-52 | CI trusts the SSH host key via `ssh-keyscan` and disables K3s TLS verification with `--insecure-skip-tls-verify=true` | 9/10 |
 | 2 | 🟠 HIGH | api/admin/main.py | 1087-1354 | Admin API routes lack local authentication/authorization enforcement and can be reached from compromised internal workloads | 8/10 |
-| 3 | 🟡 MEDIUM | k8s/blockchain/rpc/statefulset.yaml | 8, 77-89 | Geth RPC exposes admin/personal APIs, wildcard CORS and insecure unlock options that are explicitly scheduled for removal in v0.0.16 | 8/10 |
-| 4 | 🟡 MEDIUM | scripts/k8s/backup-mongodb.sh | 35, 58-61 | Backup process lacks proven encrypted external backup and isolated restore verification | 7/10 |
+| 3 | - MEDIUM | k8s/blockchain/rpc/statefulset.yaml | 8, 77-89 | Geth RPC exposes admin/personal APIs, wildcard CORS and insecure unlock options that are explicitly scheduled for removal in v0.0.16 | 8/10 |
+| 4 | - MEDIUM | scripts/k8s/backup-mongodb.sh | 35, 58-61 | Backup process lacks proven encrypted external backup and isolated restore verification | 7/10 |
 
-## Conclusión
+<a id="conclusión"></a>
+## Conclusion
 
-El repositorio no está en estado listo para producción sin más endurecimiento. La hoja de ruta presenta una secuencia razonable de mitigación, pero la rama actual aún conserva riesgos de autenticación y despliegue perfectamente reconocidos por la documentación propia del proyecto.
+The repository is not in ready state for production without further hardening. The route sheet has a reasonable mitigation sequence, but the current branch still retains well-recognized authentication and deployment risks for the project's own documentation.
 
-No es una auditoría de penetración completa ni un análisis exhaustivo de dependencias, pero sí confirma que hay una brecha de seguridad material en la configuración actual de CI y en la segregación de servicios que debe resolverse antes de aceptar acceso externo o producción real.
+It is not a complete penetration audit or a comprehensive unit analysis, but it does confirm that there is a material security gap in the current CI configuration and in the segregation of services that must be resolved before accepting external access or actual production.

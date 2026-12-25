@@ -6,7 +6,11 @@
 
 ## Endpoints
 
-- `POST /extraer`: Receives text and `client_id`, validates `news_generation` quota in `admin`, calls the selected LLM provider, increases consumption and returns a `assertions_generated` response with assertions document.
+- `POST /extraer`: Receives text and `client_id`, validates `news_generation` quota in `admin`, calls the selected LLM provider, uses the shared reserve/consume/release quota lifecycle and returns an `assertions_generated` response with an assertions document. Candidate-level schema/taxonomy failures are discarded individually while valid assertions survive; no surviving candidates follows the generation-failure contract.
+- `GET /admin/config`: returns non-sensitive runtime configuration.
+- `PUT /admin/config`: updates the supported provider/model/temperature and internal version under the existing service policy; no credentials are accepted.
+
+The prod manifest uses GPT-5 Nano; the local F01-C MoE override is experimental. See [the environment inventory](../llm.md).
 
 ## Validation context
 

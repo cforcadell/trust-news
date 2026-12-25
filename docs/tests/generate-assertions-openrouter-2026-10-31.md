@@ -1,76 +1,83 @@
-# Benchmark aislado de GenerateAssertions — 2026-10-31
+<a id="benchmark-aislado-de-generateassertions--2026-10-31"></a>
+# Benchmark isolated from GenerateAssertions - 2026-10-31
 
-## Alcance y controles
+<a id="alcance-y-controles"></a>
+## scope and controls
 
-Este benchmark invocó OpenRouter directamente desde el ejecutor de pruebas.
-Reutiliza de forma de solo lectura el prompt y el esquema de
-`api/generate-asertions/main.py`; no llama a servicios de Assermetry, Kafka,
-base de datos ni Kubernetes. No se modificó configuración de producción.
+This benchmark invoked OpenRouter directly from the test performer.
+Reuse the prompt and the scheme of the
+`api/generate-asertions/main.py`; does not call Assermetry, Kafka, services
+database and Kubernetes. No change in production configuration.
 
-Antes de la ejecución se verificó que `EVIDENCE_EXTRACTION_MODE` estaba en
-`DIRECT`. Gemini (B4) se excluyó de esta ejecución.
+Before the execution it was verified that `EVIDENCE_EXTRACTION_MODE` was in
+`DIRECT`. Gemini (B4) was excluded from this execution.
 
-La campaña principal usó cinco casos *gold*, dos repeticiones y tres
-configuraciones: B0, B1 y B2. El plan publicado antes de las llamadas preveía
-30 ejecuciones principales, 3 *preflights*, 33 llamadas mínimas y un coste de
-USD 0,0191014. Cada intento HTTP, incluido un reintento de transporte o una
-reparación de esquema, queda registrado y consume el límite.
+The main campaign used five *gold * cases, two repetitions and three cases
+configurations: B0, B1 and B2. The plan published before the calls provided for
+30 main executions, 3 *preflights*, 33 minimum calls and a cost of
+USD 0,0191014. Each HTTP attempt, including a transport retraction or a
+scheme repair, is recorded and consumes the limit.
 
-## Resultado de la campaña completa
+<a id="resultado-de-la-campaña-completa"></a>
+## The result of the full campaign
 
-Artefactos: [manifest](../../tests/data/evaluation/artifacts/generate-assertions-openrouter-two-more-b0-b2-20261031/manifest.json), [métricas](../../tests/data/evaluation/artifacts/generate-assertions-openrouter-two-more-b0-b2-20261031/metrics.json) y [detalle tabular](../../tests/data/evaluation/artifacts/generate-assertions-openrouter-two-more-b0-b2-20261031/comparison.csv).
+Articles: [manifest](../../tests/data/evaluation/artifacts/generate-assertions-openrouter-two-more-b0-b2-20261031/manifest.json), [metric](../../tests/data/evaluation/artifacts/generate-assertions-openrouter-two-more-b0-b2-20261031/metrics.json) and [detail tabular](../../tests/data/evaluation/artifacts/generate-assertions-openrouter-two-more-b0-b2-20261031/comparison.csv).
 
-| Configuración | Ejecuciones | Éxito | p50 | p95 | F1 de extracción | Reparaciones | Coste de ejecuciones (USD) | Coste incluido *preflight* (USD) |
+| Configuration | Executions | Success | p50 | p95 | F1 of extraction | Repairs | Cost of executions (USD) | Cost included *preflight* (USD) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | B0 · `openai/gpt-5-nano` | 10 | 100% | 12,019 s | 17,565 s | 1,000 | 0% | 0,01131150 | 0,01214800 |
-| B1 · `openai/gpt-5-nano` con `reasoning=minimal` | 10 | 90% | 2,181 s | 6,609 s | 0,667 | 20% | 0,00152409 | 0,00186946 |
+| B1 · `openai/gpt-5-nano` with `reasoning=minimal` | 10 | 90% | 2,181 s | 6,609 s | 0,667 | 20% | 0,00152409 | 0,00186946 |
 | B2 · `openai/gpt-4.1-nano` | 10 | 70% | 4,478 s | 5,183 s | 0,286 | 80% | 0,00285152 | 0,00319264 |
 
-La campaña completó las 30 ejecuciones y registró 45 llamadas al proveedor:
-30 intentos principales, 10 reparaciones de esquema y 5 *preflights*. El coste
-real conocido es USD 0,01721010, un 9,9% por debajo de la estimación previa.
-Los costes se calculan desde la bitácora de cada llamada del proveedor, también
-cuando una fila de ejecución acaba fallando después de una respuesta facturable.
+The campaign completed the 30 executions and recorded 45 calls to the provider:
+30 main attempts, 10 schema repairs and 5 *preflights*. The cost
+real known is USD 0,01721010, a 9,9% below the previous estimate.
+The costs are calculated from the work log of each call of the provider, too.
+when an execution row ends up failing after a billing response.
 
-## Lectura de los resultados
+<a id="lectura-de-los-resultados"></a>
+## Reading of the results
 
-- B0 fue la única configuración con éxito y F1 perfectos en los diez casos.
-  Es la opción de referencia de calidad, con mayor latencia y coste.
-- B1 reduce mucho la latencia y el coste, pero pierde calidad y presenta un
-  fallo. El modo `minimal` no reportó tokens de razonamiento en esta muestra.
-- B2 tuvo la mayor tasa de reparación y tres fallos; no es una alternativa
-  fiable para este flujo pese a su coste bajo.
+- B0 was the only successful and perfect F1 configuration in the ten cases.
+  It is the quality reference option, with the highest latency and cost.
+- B1 greatly reduces latency and cost, but it loses quality and presents a
+  I failed. `minimal` mode did not report tokens of reasoning in this sample.
+- B2 had the highest repair rate and three failures; it is not an alternative
+  reliable for this flow despite its low cost.
 
-El percentil p95 es descriptivo: cada configuración dispone únicamente de diez
-ejecuciones, por lo que no debe interpretarse como una estimación robusta de
-producción.
+The p95 percentile is descriptive: each configuration has only ten
+and so should not be interpreted as a robust estimate of
+production.
 
-## Muestra parcial B3
+<a id="muestra-parcial-b3"></a>
+## Partial sample B3
 
-La sesión inicial sin Gemini dejó una campaña interrumpida antes de completar
-la matriz. Sus artefactos permanecen conservados en
-[el manifiesto parcial](../../tests/data/evaluation/artifacts/generate-assertions-openrouter-two-more-no-gemini-20261031/manifest.json).
+The initial session without Gemini left a campaign interrupted before completing
+the matrix. Their artifacts remain in
+[the partial manifest](../../tests/data/evaluation/artifacts/generate-assertions-openrouter-two-more-no-gemini-20261031/manifest.json).
 
-Solo B3 tiene dos ejecuciones principales completas en esa campaña: latencia
-media de 265,315 s, F1 0,000 y coste de USD 0,00889644. No se mezcla con la
-comparativa de arriba porque no alcanza las dos repeticiones de los cinco
-casos. No se enviaron más llamadas B3 para respetar el límite total acordado.
+Only B3 has two complete main executions in that campaign: latency
+average 265,315 s, F1 0,000 and USD cost 0,00889644. It does not mix with the
+comparison from above because it does not reach the two repetitions of the five
+cases. No more B3 calls were sent to respect the agreed total limit.
 
-## Límites y contabilidad global
+<a id="límites-y-contabilidad-global"></a>
+## Global accounting and limits
 
-Las dos campañas de esta tanda registraron 65 llamadas y USD 0,03770656. Al
-incluir los artefactos persistidos de las tandas previas, el total es de 84
-llamadas y USD 0,06124167 conocidos. Ambos valores permanecen por debajo de
-los límites autorizados de 100 llamadas y EUR 0,50.
+The two campaigns of this band recorded 65 calls and USD 0,03770656. Al
+include the persistent artifacts of the previous tandas, the total is 84
+known calls and USD 0,06124167. Both values remain below
+the authorised limits of 100 calls and EUR 0,50.
 
-## Reproducibilidad
+<a id="reproducibilidad"></a>
+## Reproducibility
 
-El ejecutor y sus pruebas están en:
+The executor and his tests are in:
 
 - `tests/llm-benchmark/generate_assertions_isolated.py`
 - `tests/llm-benchmark/test_generate_assertions_isolated.py`
 
-La suite unitaria terminó con 12 pruebas correctas. El ejecutor admite un
-límite de llamadas, presupuesto explícito, exclusión genérica de
-configuraciones, reanudación por segmentos y acumulación correcta de los
-costes de llamadas facturables fallidas.
+The unit suite ended with 12 tests. The executor supports a
+Community policy, economic policy, economic policy, economic policy
+configurations, segment resumption and correct accumulation of the
+Failed billing costs.

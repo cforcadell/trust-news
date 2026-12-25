@@ -102,7 +102,7 @@ sync_group docs/security 0640 \
   docs/security/s03-campaign-json-contracts.md \
   docs/security/s03-campaign-example.json \
   docs/security/s03-campaign-oauth-only.json \
-  docs/security/plan-pruebas-identidad-oauth-cuotas-2026-11-29.md
+  docs/security/identity-oauth-quota-test-plan-2026-11-29.md
 sync_group tests/frontend/e2e 0750 \
   tests/frontend/e2e/ui-smoke-test.js
 sync_group tests/data/frontend-e2e/resources/cases 0640 \

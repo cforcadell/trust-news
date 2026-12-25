@@ -1,32 +1,34 @@
-# S03 — migración de propietarios legacy
+<a id="s03--migración-de-propietarios-legacy"></a>
+# S03 - migration of legal owners
 
-`scripts/security/migrate_s03_owners.py` genera asociaciones de membresía para
-claves legacy exactas presentes en órdenes o cuotas. Resuelve los `sub` de
-usuarios humanos habilitados desde el realm indicado por `KEYCLOAK_ISSUER_URL`
-y solo propone claves configuradas como `<prefijo>_<sub>`. Calcula el `org_id`
-determinísticamente desde emisor y sujeto.
+`scripts/security/migrate_s03_owners.py` generates membership associations for
+exact legacy keys present in orders or quotas. Solve the `sub` of
+human users enabled from the realm indicated by `KEYCLOAK_ISSUER_URL`
+and only proposes configured keys like `<prefijo>_<sub>`. Calculates the `org_id`
+deterministically from issuer and subject.
 
-El motor es reutilizable en cualquier contexto Kubernetes accesible. Siempre
-recibe `--context`; por defecto solo consulta. El modo de aplicación requiere
-repetir el contexto y el SHA-256 del plan revisado. Antes de aplicar, vuelve a
-leer Keycloak y MongoDB y aborta si el plan cambió. No imprime `sub`, IDs de
-propietario ni claves legacy. La revisión muestra el nombre de usuario y los
-recuentos por asociación.
+The engine is reusable in any accessible Kubernetes context. Always
+receive `--context`; by default only consult. The application mode requires
+repeat the context and SHA-256 of the revised plan. Before applying, go back to
+read Keycloak and MongoDB and abort if the plan changed. Do not print `sub`, IDs of
+owner or legacy keys. The review shows the user name and the
+A number of counts per association.
 
-El motor bloquea la aplicación si encuentra claves ambiguas, una clave ya
-asociada a otra identidad/organización o una asociación inactiva. No reactiva
-membresías suspendidas, no reasigna claves y no reescribe órdenes ni cuotas.
-La actualización es idempotente: crea los índices requeridos y añade aliases
-sin borrar los existentes. Una ejecución posterior debe volver a pasar por
-inventario y revisión.
+The engine blocks the application if you find ambiguous keys, a key already
+associated with another identity / organization or an inactive association. Non-reactive
+suspended membranes, not reassign keys and not rewrite orders or quotas.
+The update is idempotent: create the required indices and add aliases
+without deleting existing ones. A subsequent execution must be reintroduced
+inventory and review.
 
-## Ejecución operativa
+<a id="ejecución-operativa"></a>
+## Operational implementation
 
-1. Mantener activo y verificado el maintenance lock durante la ventana de
-   migración. Ejecutar desde un host autorizado con `kubectl` hacia el destino,
-   el checkout de la versión autorizada del script y un entorno Python con
-   `httpx` y `pymongo`.
-2. Comparar el contexto elegido con el destino previsto y generar el plan:
+1. Keep the maintenance lock active and verified during the window
+   migration. Run from an authorized host with `kubectl` to destination,
+   the checkout of the authorized version of the script and a Python environment with
+   `httpx` and `pymongo`.
+2. Compare the chosen context with the intended destination and generate the plan:
 
    ```bash
    CONTEXT=$(kubectl config current-context)
@@ -34,12 +36,12 @@ inventario y revisión.
      --context "$CONTEXT"
    ```
 
-3. Revisar `owner username`, `aliases`, `legacy_prefixes`, `orders`, `quotas`,
-   los recuentos de claves sin asignar y `plan_sha256`. Si hay conflictos, no
-   aplicar: resolverlos mediante un procedimiento separado con propietario
-   verificado. No se deben asociar claves por aproximación o solo por nombre.
-4. Solo con el contexto y plan exactos revisados, volver a ejecutar con
-   aplicación explícita:
+3. Check `owner username`, `aliases`, `legacy_prefixes`, `orders`, `quotas`,
+   unassigned key counts and `plan_sha256`. If there are conflicts, no
+   to: to resolve them by a separate procedure with owner
+   verified. No keys should be associated by approach or by name only.
+4. Only with the exact context and plan revised, rerun with
+   explicit application:
 
    ```bash
    "$HOME/trust-news-ops-venv/bin/python" scripts/security/migrate_s03_owners.py \
@@ -49,13 +51,13 @@ inventario y revisión.
      --confirm-plan '<SHA256 revisado>'
    ```
 
-   Si el inventario cambió, el motor rechaza el hash y no escribe.
-5. Confirmar `s03_owner_migration=APPLIED`, volver a contar las membresías
-   activas sin mostrar identificadores y probar el listado autenticado desde la
-   aplicación. Mantener el maintenance lock hasta terminar las verificaciones
-   de aislamiento y el resto de la ventana.
+   If the inventory changed, the engine rejects the hash and does not write.
+5. Confirm `s03_owner_migration=APPLIED`, recount the membranes
+   active without showing identifiers and testing the authenticated listing from the
+   implementation. Maintaining the maintenance lock until the verification is completed
+   of isolation and the rest of the window.
 
-El reconciliador no abre Cloudflare, no modifica Keycloak y no despliega
-servicios. La publicación del script al host operativo sigue el flujo
-autorizado de `sync-scripts`; ejecutar el script desde un árbol local sin
-publicar ese SHA no demuestra que el host operativo use la misma versión.
+The conciliator does not open Cloudflare, does not modify Keycloak and does not deploy
+services. The publication of the script to the operating host follows the flow
+`sync-scripts`'s authorized; run the script from a local tree without
+publish that SHA does not show that the operating host uses the same version.

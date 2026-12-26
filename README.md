@@ -231,8 +231,9 @@ Private credentials and PKI stay outside versioned operational files. The
 static Nginx artifact must contain only GUI runtime assets. It must not expose
 tests, fixtures, skills, credentials or development configuration.
 
-The perimeter retains the owner's [four independent Cloudflare BLOCK
-constraints](docs/security/cloudflare-ux2-constraints.md). General mTLS remains
+The perimeter must retain the owner's four independent Cloudflare BLOCK
+constraints. The [Hetzner Cloudflare runbook](docs/deploy/skaffold-server.md#12-cloudflare)
+covers deployment checks. General mTLS remains
 in place pending a separately approved beta cutover; permanent administrative
 mTLS, server permissions and organization isolation remain required.
 `trust-admin` and `trust-read-all` grant different capabilities.
@@ -242,7 +243,7 @@ mTLS, server permissions and organization isolation remain required.
 - [Documentation index](docs/README.md).
 - [Test catalog and local suites](docs/tests/tests.md).
 - [Frontend E2E guide](tests/frontend/e2e/README.md).
-- [Security and OAuth integration contract](docs/security/s03-api-integrations.md).
+- [OAuth integration design](docs/architecture/designs/oauth-api-integrations-design.md) and [S03 identity design](docs/architecture/designs/s03-design.md).
 - [Known issues](docs/issues.md) and [backlog](docs/backlog.md).
 - [v0.0.14 scope and evidence](docs/releases/v0.0.14.md), [next cycle](docs/version.md) and [working log](working.md).
 

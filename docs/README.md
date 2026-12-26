@@ -16,12 +16,12 @@ The latest consolidated software scope is [v0.0.14](releases/v0.0.14.md), with G
   [Hetzner Secrets](deploy/secrets-hetzner.md),
   [candidate sheet](deploy/candidate-v0.0.13b-k3s.md), and
   [GitLab/GitHub workflow](deploy/gitlab-github-release-workflow.md).
-- **Security:** [S00 inventory](security/s00-inventory.md),
-  [S02 design](architecture/designs/s02-design.md), [S03 design](architecture/designs/s03-design.md),
-  [S03 in Skaffold](security/s03-skaffold.md),
-  [owner migration](security/s03-owner-migration.md),
-  [GUI user provisioning and quotas](security/s03-gui-user-provisioning.md), [OAuth integrations](security/s03-api-integrations.md), [S03 campaign](security/run-s03-campaign.md), and
-  [Kafka TLS S07a](security/s07a-kafka-tls.md).
+- **Security and integrations:** [S02 design](architecture/designs/s02-design.md),
+  [S03 identity design](architecture/designs/s03-design.md),
+  [OAuth integration design](architecture/designs/oauth-api-integrations-design.md),
+  [Cloudflare perimeter and Hetzner deployment](deploy/skaffold-server.md#12-cloudflare),
+  [Secrets inventory and preparation](deploy/secrets-hetzner.md), and
+  [security tooling](../scripts/security/).
 - **Tests:** [suite catalog and selection](tests/tests.md),
   [browser E2E](../tests/frontend/e2e/README.md),
   [evaluation](tests/evaluation.md), [LLM benchmark](tests/llm-benchmark.md),
@@ -33,8 +33,10 @@ The latest consolidated software scope is [v0.0.14](releases/v0.0.14.md), with G
   [LLM configuration](architecture/llm-runtime-configuration.md).
 
 The non-secret S03 JSON inventories used by scripts live in
-[`../scripts/security/config/`](../scripts/security/config/). Local-only reports
-and procedures under `security/` are not distributed with the repository.
+[`../scripts/security/config/`](../scripts/security/config/). Detailed S03
+campaign, provisioning, migration and TLS procedures, along with security
+reports under `security/`, are local-only and are not distributed with the
+repository.
 
 <a id="evidencia-y-documentos-históricos"></a>
 ## Evidence and Historical Documents

@@ -642,3 +642,25 @@ def test_light_assignment_freezes_strategy_and_excludes_unavailable_validator(mo
     assert state["consensus_validator_weights"]["external"]["effective_weight"] == 1
     assert state["assertion_results"]["1"]["counts"]["pending"] == 2
     assert state["assertion_results"]["1"]["indicators"]["provisional"] is True
+
+
+@pytest.mark.parametrize("mode", ["LIGHT", "BLOCKCHAIN"])
+def test_get_order_projects_stored_result_with_frozen_assignment(monkeypatch, mode):
+    from copy import deepcopy
+    from unittest.mock import AsyncMock
+
+    module = load_news_handler_module()
+    document = {"order_id": "sample", "client_id": "client", "status": "VALIDATION_PENDING",
+                "created_at": "2026-12-26T00:00:00Z",
+                "validation_mode": mode, "consensus_snapshot": {"version": "consensus-v3"},
+                "validators": [{"idAssertion": "1", "validatorAddresses": ["a", "b"]}],
+                "consensus_validator_weights": {"a": {"effective_weight": 2}, "b": {"effective_weight": 3}},
+                "validations": {"1": {"a": {"execution_status": "COMPLETED", "approval": "TRUE"}}},
+                "assertion_results": {"1": {"verdict": "TRUE", "decision_status": "WEIGHTED_MAJORITY"}}}
+    monkeypatch.setattr(module, "orders_collection", SimpleNamespace(find_one=AsyncMock(return_value=deepcopy(document))))
+    monkeypatch.setattr(module, "load_validator_type_weights", AsyncMock())
+    returned = asyncio.run(module.get_order("sample", client_id="client", admin=False))
+    result = returned["assertion_results"]["1"]
+    assert result["verdict"] == "TRUE" and result["decision_status"] == "WEIGHTED_MAJORITY"
+    assert result["assessment"]["category"] == "favourable"
+    assert result["assessment"]["percentages"] == {"TRUE": 40, "FALSE": 0, "UNKNOWN": 0, "PENDING": 60, "FAILED": 0}

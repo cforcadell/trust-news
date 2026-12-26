@@ -1584,59 +1584,36 @@ function buildVerificationSummary(order, events = []) {
         return sum + Object.values(validators || {}).filter(isValidationError).length;
     }, 0);
 
-    const assertionIds = new Set(Object.keys(validations).map(String));
+    const assertionIds = new Set([...Object.keys(validations), ...Object.keys(weightedResults)]);
     collectOrderAssertions(order.assertions, order).forEach((assertion, index) => assertionIds.add(getAssertionId(assertion, index + 1)));
 
     const validatorVotes = { true: 0, false: 0, unknown: 0 };
-    let confirmedAssertions = 0;
-    let contradictedAssertions = 0;
-    let inconclusiveAssertions = 0;
+    const categoryCounts = Object.fromEntries(assessmentCategories().map(key => [key, 0]));
     let noConsensusAssertions = 0;
     let insufficientEvidenceAssertions = 0;
     let noValidResponsesAssertions = 0;
 
     assertionIds.forEach(assertionId => {
         const weighted = weightedResults[String(assertionId)];
-        if (weighted?.decision_status === "NO_VALID_RESPONSES" && orderValidationPending(order)) return;
+        if (!weighted?.assessment && weighted?.decision_status === "NO_VALID_RESPONSES" && orderValidationPending(order)) return;
         if (weighted) {
+            const category = assessmentCategory(weighted);
+            categoryCounts[category]++;
             const scores = weighted.distribution?.raw_weight || weighted.scores || {};
             validatorVotes.true += scores.TRUE || 0;
             validatorVotes.false += scores.FALSE || 0;
             validatorVotes.unknown += scores.UNKNOWN || 0;
-            const verdict = weighted.verdict || weighted.winner || "UNKNOWN";
-            if (verdict === "TRUE") confirmedAssertions++;
-            else if (verdict === "FALSE") contradictedAssertions++;
-            else {
-                inconclusiveAssertions++;
+            if (category === "inconclusive") {
                 if (weighted.decision_status === "NO_CONSENSUS") noConsensusAssertions++;
                 else if (weighted.decision_status === "NO_VALID_RESPONSES") noValidResponsesAssertions++;
                 else insufficientEvidenceAssertions++;
             }
-            return;
         }
-
-        const validators = completedValidations(validations[assertionId] || {});
-        if (!validators.length) return;
-        let trueVotes = 0;
-        let falseVotes = 0;
-        let unknownVotes = 0;
-
-        validators.forEach(v => {
-            const lit = getValidationLiteral(v?.approval);
-            if (lit === "True") trueVotes++;
-            else if (lit === "False") falseVotes++;
-            else unknownVotes++;
-        });
-
-        validatorVotes.true += trueVotes;
-        validatorVotes.false += falseVotes;
-        validatorVotes.unknown += unknownVotes;
-
-        if (trueVotes > falseVotes) confirmedAssertions++;
-        else if (falseVotes > trueVotes) contradictedAssertions++;
-        else inconclusiveAssertions++;
     });
 
+    const confirmedAssertions = categoryCounts.supported + categoryCounts.favourable;
+    const contradictedAssertions = categoryCounts.refuted + categoryCounts.unfavourable;
+    const inconclusiveAssertions = categoryCounts.inconclusive;
     const totalAssertions = assertionIds.size;
     const scoredAssertions = confirmedAssertions + contradictedAssertions + inconclusiveAssertions;
     const unscoredAssertions = Math.max(0, totalAssertions - scoredAssertions);
@@ -1682,8 +1659,7 @@ function buildVerificationSummary(order, events = []) {
     };
 
     const assertionBreakdown = [
-        pluralizeEs(confirmedAssertions, t("summary.confirmedOne"), t("summary.confirmedMany")),
-        pluralizeEs(contradictedAssertions, t("summary.disprovedOne"), t("summary.disprovedMany")),
+        ...Object.entries(categoryCounts).filter(([, count]) => count).map(([key, count]) => `${count} · ${t("assessment." + key)}`),
         pluralizeEs(noConsensusAssertions, t("summary.noConsensusOne"), t("summary.noConsensusMany")),
         pluralizeEs(insufficientEvidenceAssertions, t("summary.insufficientOne"), t("summary.insufficientMany")),
         pluralizeEs(noValidResponsesAssertions, t("summary.noResponsesOne"), t("summary.noResponsesMany"))
@@ -1714,6 +1690,7 @@ function buildVerificationSummary(order, events = []) {
 
     return {
         statusKey,
+        categoryCounts,
         documentStatus,
         statusLabel: failed ? t("ui.noDecisionAvailable") : statusMap[statusKey].statusLabel,
         statusIcon: statusMap[statusKey].statusIcon,
@@ -1745,36 +1722,20 @@ function buildVerificationSummary(order, events = []) {
 function assertionOutcome(orderData, assertionId) {
     const result = getAssertionResult(orderData, assertionId);
     const waiting = orderValidationPending(orderData);
-    if (waiting && result?.decision_status === "NO_VALID_RESPONSES") return "pending";
-    if (result) {
-        const verdict = result.verdict || result.winner || "UNKNOWN";
-        if (verdict === "TRUE") return "confirmed";
-        if (verdict === "FALSE") return "contradicted";
-        return result.decision_status === "NO_VALID_RESPONSES" ? "error" : "inconclusive";
-    }
-
-    const validators = orderData?.validations?.[String(assertionId)] || {};
-    const completed = completedValidations(validators);
-    if (waiting && !completed.length) return "pending";
-    if (!completed.length && Object.values(validators).some(isValidationError)) return "error";
-    const votes = completed.map(item => getValidationLiteral(item?.approval));
-    const approved = votes.filter(vote => vote === "True").length;
-    const rejected = votes.filter(vote => vote === "False").length;
-    if (approved > rejected) return "confirmed";
-    if (rejected > approved) return "contradicted";
-    return "inconclusive";
+    if (waiting && !result?.assessment && result?.decision_status === "NO_VALID_RESPONSES") return "pending";
+    if (result) return assessmentCategory(result);
+    return waiting ? "pending" : "unavailable";
 }
 
 function outcomeMeta(outcome) {
-    const singular = key => t(key).replace(/^./u, letter => letter.toLocaleUpperCase());
-    const values = {
-        pending: { label: t("summary.pending"), icon: "…", className: "pending" },
-        confirmed: { label: singular("summary.confirmedOne"), icon: "✓", className: "confirmed" },
-        contradicted: { label: singular("summary.disprovedOne"), icon: "×", className: "contradicted" },
-        inconclusive: { label: singular("summary.inconclusiveOne"), icon: "?", className: "inconclusive" },
-        error: { label: "Error", icon: "!", className: "error" }
-    };
-    return values[outcome] || values.inconclusive;
+    const icons = { supported: "✓", favourable: "+", inconclusive: "?", unfavourable: "−", refuted: "×" };
+    if (outcome === "pending") return { label: t("summary.pending"), icon: "…", className: "pending" };
+    if (!Object.hasOwn(icons, outcome)) return { label: t("ui.noDecision"), icon: "—", className: "pending" };
+    return { label: t("assessment." + outcome), icon: icons[outcome], className: outcome };
+}
+
+function assessmentCategories() {
+    return ["supported", "favourable", "inconclusive", "unfavourable", "refuted"];
 }
 
 
@@ -1792,13 +1753,7 @@ function generationDiscardNotice(metrics = {}) {
 function renderOrderSummary(container, data, events = []) {
     const summary = buildVerificationSummary(data, events);
     const assertions = collectOrderAssertions(data.assertions, data);
-    const totalAssertions = summary.totalAssertions || assertions.length;
-    const scoredAssertions = summary.confirmedAssertions + summary.contradictedAssertions + summary.inconclusiveAssertions;
-    const groups = [
-        ["confirmed", "confirmed", summary.confirmedAssertions],
-        ["contradicted", "disproved", summary.contradictedAssertions],
-        ["inconclusive", "inconclusive", summary.inconclusiveAssertions]
-    ];
+    const groups = Object.entries(summary.categoryCounts);
     const reasons = [
         [summary.noConsensusAssertions, "decision.noConsensusShort"],
         [summary.insufficientEvidenceAssertions, "decision.insufficientShort"],
@@ -1806,28 +1761,33 @@ function renderOrderSummary(container, data, events = []) {
     ].filter(([count]) => count).map(([count, key]) => `${count} ${t(key)}`).join(" · ");
     const assertionRows = assertions.map((assertion, index) => {
         const assertionId = getAssertionId(assertion, index + 1);
-        const meta = outcomeMeta(assertionOutcome(data, assertionId));
+        const outcome = assertionOutcome(data, assertionId);
+        const meta = outcomeMeta(outcome);
+        const individual = getAssertionResult(data, assertionId)?.assessment?.individual;
         return `<li><button type="button" class="summary-assertion-link" data-assertion-id="${safeText(assertionId)}">
-            <span>${safeText(assertionId)}. ${safeText(extractAssertionText(assertion) || t("ui.assertionWithoutText"))}</span>
+            <span>${safeText(assertionId)}. ${safeText(extractAssertionText(assertion) || t("ui.assertionWithoutText"))}${individual ? ` · ${safeText(t("assessment.individual"))}` : ""}</span>
             <b class="outcome-badge ${meta.className}">${safeText(meta.label)}</b>
         </button></li>`;
     }).join("");
 
+    const totalAssertions = summary.totalAssertions;
+    const unscored = summary.unscoredAssertions;
+    const scoredAssertions = totalAssertions - unscored;
     container.innerHTML = `
         <div class="order-summary">
             <article class="assertion-overview">
-                <h3>${t("ui.assertionSummary")} <span>${t("ui.coverage", { scored: scoredAssertions, total: totalAssertions })}</span></h3>
+                <h3>${safeText(t(orderValidationPending(data) ? "ui.provisionalResult" : "ui.finalResult"))} · ${t("ui.assertionSummary")} <span>${t("ui.coverage", { scored: scoredAssertions, total: totalAssertions })}</span></h3>
                 ${generationDiscardNotice(data.generation_execution_metrics)}
                 <div class="assertion-distribution" aria-hidden="true">
-                    ${groups.map(([kind, , count]) => `<span class="${kind}" style="flex:${count}"></span>`).join("")}
-                    <span style="flex:${summary.unscoredAssertions}"></span>
+                    ${groups.map(([kind, count]) => `<span class="${kind}" style="flex:${count}"></span>`).join("")}
+                    <span style="flex:${unscored}"></span>
                 </div>
                 <div class="assertion-counts">
-                    ${groups.map(([kind, key, count]) => `<div><i class="${kind}" aria-hidden="true">${outcomeMeta(kind).icon}</i>
-                        <strong>${pluralizeEs(count, t("summary." + key + "One"), t("summary." + key + "Many"))}</strong>
+                    ${groups.map(([kind, count]) => `<div><i class="${kind}" aria-hidden="true">${outcomeMeta(kind).icon}</i>
+                        <strong>${count} · ${outcomeMeta(kind).label}</strong>
                         ${kind === "inconclusive" && reasons ? `<small>${safeText(reasons)}</small>` : ""}</div>`).join("")}
                 </div>
-                ${summary.unscoredAssertions ? `<p>${t("ui.unscored", { count: summary.unscoredAssertions })}</p>` : ""}
+                ${unscored ? `<p>${t("ui.unscored", { count: unscored })}</p>` : ""}
                 <div class="validation-coverage">
                     <strong>${t("ui.validationSummary")}</strong>
                     <span>${t("ui.validationsCount", { valid: summary.validValidations, errors: summary.errorValidations, total: summary.totalValidations })}</span>
@@ -1867,7 +1827,7 @@ const workbenchState = { orderId: null, assertionId: null, filter: "all", catego
 function assertionFilterMatches(item, filter) {
     if (filter === "all") return true;
     if (filter === "pending") return item.pending;
-    if (filter === "errors") return item.errors > 0 || item.result?.decision_status === "NO_VALID_RESPONSES";
+    if (filter === "errors") return item.errors > 0 || Boolean(item.result?.assessment?.validators.some(row => row.result === "UNANSWERED"));
     if (filter === "insufficient") return item.result?.decision_status === "INSUFFICIENT_EVIDENCE";
     if (filter === "no-consensus") return item.result?.decision_status === "NO_CONSENSUS";
     if (filter === "unchecked-citations") return Object.values(item.validators).some(info => {
@@ -1892,7 +1852,7 @@ function renderOrderWorkbench(container, assertions, orderData) {
         const result = getAssertionResult(orderData, id);
         const errors = Object.values(validators).filter(isValidationError).length;
         const outcome = assertionOutcome(orderData, id);
-        const pending = outcome === "pending";
+        const pending = outcome === "pending" || Boolean(result?.assessment?.validators.some(row => row.result === "PENDING"));
         const category = String(getAssertionCategory(assertion) ?? "");
         const evidenceCount = Object.values(validators).reduce((count, info) => count + validationEvidenceItems(info).length, 0);
         return { assertion, id, validators, result, errors, outcome, pending, category, evidenceCount };
@@ -1905,8 +1865,7 @@ function renderOrderWorkbench(container, assertions, orderData) {
     }
     const selected = visible.find(item => item.id === workbenchState.assertionId);
     const filterOptions = [
-        ["all", t("ui.allAssertions")], ["confirmed", t("ui.confirmed")],
-        ["contradicted", t("ui.disproved")], ["inconclusive", t("ui.inconclusive")],
+        ["all", t("ui.allAssertions")], ...assessmentCategories().map(key => [key, outcomeMeta(key).label]),
         ["pending", t("ui.pendingAssertions")], ["errors", t("ui.errorAssertions")],
         ["insufficient", t("decision.insufficientEvidence")], ["no-consensus", t("decision.noConsensus")],
         ["unchecked-citations", t("ui.uncheckedCitations")]
@@ -1924,7 +1883,7 @@ function renderOrderWorkbench(container, assertions, orderData) {
                 const meta = outcomeMeta(item.outcome);
                 return `<button type="button" class="workbench-item" role="option" data-assertion-id="${safeText(item.id)}" aria-selected="${item.id === selected?.id}">
                     <span class="workbench-item-content"><strong>${safeText(item.id)}. ${safeText(extractAssertionText(item.assertion) || t("ui.assertionWithoutText"))}</strong>
-                    <small>${safeText(categoryLabel(item.category) || item.category || "-")} · ${safeText(t("ui.validators"))}: ${Object.keys(item.validators).length} · ${safeText(t("ui.evidenceSubtab"))}: ${item.evidenceCount}${item.result?.indicators?.disagreement ? ` · ${safeText(t("decision.disagreement"))}` : ""}${item.result?.indicators?.provisional ? ` · ${safeText(t("decision.provisional"))}` : ""}</small></span>
+                    <small>${safeText(item.category ? categoryLabel(item.category) : "—")} · ${safeText(t("ui.validators"))}: ${item.result?.assessment?.assigned ?? Object.keys(item.validators).length} · ${safeText(t("ui.evidenceSubtab"))}: ${item.evidenceCount}${item.result?.indicators?.disagreement ? ` · ${safeText(t("decision.disagreement"))}` : ""}${item.result?.assessment?.individual ? ` · ${safeText(t("assessment.individual"))}` : ""}${item.result ? ` · ${safeText(t(orderValidationPending(orderData) ? "decision.provisional" : "ui.definitive"))}` : ""}</small>${item.result ? renderAssignedDistribution(item.result, true) : ""}</span>
                     <b class="outcome-badge ${meta.className}">${safeText(meta.label)}</b>
                 </button>`;
             }).join("") || `<p class="empty-state">${safeText(t("ui.noData"))}</p>`}</div>
@@ -2016,7 +1975,7 @@ function renderWorkbenchSubcontent(container, item, assertions, orderData) {
         return;
     }
     if (workbenchState.subtab === "consensus") {
-        target.innerHTML = item.result && (!pending || item.result.indicators?.provisional)
+        target.innerHTML = item.result && (!pending || item.result.assessment || item.result.indicators?.provisional)
             ? renderConsensusDetail(item.result)
             : `<p class="empty-state">${safeText(t(pending ? "ui.awaitingValidation" : "ui.noDecision"))}</p>`;
     } else if (workbenchState.subtab === "validators") {
@@ -3969,6 +3928,21 @@ function validatorTypeLabel(value) {
     return Number.isFinite(typeId) && typeId >= 1 && typeId <= 5 ? t(`ui.validatorTypes.${typeId}`) : String(value);
 }
 
+function validatorIdentityIcons(type, strategy) {
+    const typeId = validatorTypeId(type);
+    const typeIcons = { 1: "icon-code", 2: "icon-audit", 3: "icon-validators", 4: "icon-settings", 5: "icon-user" };
+    const subtypeIcons = {
+        EXT_ONLY_OFFICIAL: "icon-official-only",
+        EXT_OFFICIAL_FIRST: "icon-official-first",
+        LOCAL: "icon-preselected-domains"
+    };
+    const icons = [];
+    if (typeIcons[typeId]) icons.push([typeIcons[typeId], validatorTypeLabel(type)]);
+    const subtype = typeId === 3 ? normalizeEvidenceStrategy(strategy) : null;
+    if (subtype) icons.push([subtypeIcons[subtype], t(`ui.sourcePolicies.${subtype}.label`)]);
+    return icons.map(([icon, label]) => `<span class="validator-identity-icon" role="img" aria-label="${safeText(label)}" title="${safeText(label)}"><svg class="icon" aria-hidden="true"><use href="#${icon}"/></svg></span>`).join("");
+}
+
 function syntaxHighlightJson(json) {
     let str = typeof json === "string" ? json : JSON.stringify(json, null, 2);
     try {
@@ -4258,6 +4232,26 @@ function renderScorePill(value, label, className) {
     return `<span class="vote-pill ${className}${zeroClass}">${safeText(label)} · ${safeText(t("decision.weight"))} ${formatMaxTwoDecimals(numericWeight)}</span>`;
 }
 
+function assessmentCategory(result) {
+    const category = result.assessment?.category;
+    if (assessmentCategories().includes(category)) return category;
+    const verdict = result.verdict || result.winner;
+    return { TRUE: "favourable", FALSE: "unfavourable" }[verdict] || "inconclusive";
+}
+
+function renderAssignedDistribution(result, compact = false) {
+    const assessment = result.assessment;
+    if (!assessment?.percentages) {
+        return compact ? "" : `<p>${safeText(t(assessment?.assigned === 0 ? "assessment.none" : "assessment.unavailable"))}</p>`;
+    }
+    const parts = Object.entries(assessment.percentages);
+    const label = ([key, value]) => `${t("assessment." + key)} ${formatWeightPercent(value / 100)}`;
+    const description = parts.filter(([, value]) => value > 0).map(label).join(" · ");
+    const bar = `<span class="assigned-distribution" role="img" aria-label="${safeText(description)}" title="${safeText(description)}">${parts.map(([key, value]) =>
+        `<i class="consensus-weight-fill ${safeText(key.toLowerCase())}" style="width:${Number(value)}%"></i>`).join("")}</span>`;
+    return compact ? bar : bar + `<ul class="weight-legend">${parts.map(item => `<li>${safeText(label(item))}</li>`).join("")}</ul>`;
+}
+
 function decisionPresentation(result = {}) {
     const verdict = result.verdict || result.winner || "UNKNOWN";
     const status = result.decision_status || (verdict === "UNKNOWN" ? "INSUFFICIENT_EVIDENCE" : "WEIGHTED_MAJORITY");
@@ -4269,15 +4263,6 @@ function decisionPresentation(result = {}) {
         decisive: result.validations_count || 0,
         abstentions: 0,
         errors: result.errors_count || 0
-    };
-    const titleKeys = {
-        "TRUE:CONSENSUS": "decision.trueConsensus",
-        "FALSE:CONSENSUS": "decision.falseConsensus",
-        "TRUE:WEIGHTED_MAJORITY": "decision.trueMajority",
-        "FALSE:WEIGHTED_MAJORITY": "decision.falseMajority",
-        "UNKNOWN:NO_CONSENSUS": "decision.noConsensus",
-        "UNKNOWN:INSUFFICIENT_EVIDENCE": "decision.insufficientEvidence",
-        "UNKNOWN:NO_VALID_RESPONSES": "decision.noValidResponses"
     };
     let explanation = "";
     if (status === "WEIGHTED_MAJORITY") {
@@ -4294,19 +4279,25 @@ function decisionPresentation(result = {}) {
         explanation = t("decision.noCompletedReason");
     }
     const indicators = result.indicators || {};
+    const assessment = result.assessment;
+    const provisional = assessment?.provisional ?? indicators.provisional;
+    const pending = assessment?.validators.filter(row => row.result === "PENDING").length ?? indicators.pending_count ?? 0;
+    const phase = provisional ? t("decision.provisionalWithPending", { count: pending }) : t("ui.definitive");
     const notes = [
-        indicators.unanimous ? t("decision.unanimous") : "",
+        assessment?.individual ? t("assessment.individual") : "",
+        assessment?.limited_coverage ? t("assessment.limited") : "",
+        assessment?.incomplete ? t("assessment.incomplete") : "",
+        assessment?.unanimous ? t("decision.unanimous") : "",
         indicators.disagreement ? t("decision.disagreement") : "",
         indicators.preselected_disagreement ? t("decision.preselectedDisagreement") : "",
         indicators.preselected_unconfirmed ? t("decision.preselectedUnconfirmed") : "",
-        indicators.provisional ? t("decision.provisionalWithPending", {count: indicators.pending_count || 0}) : ""
+        assessment || provisional ? phase : ""
     ].filter(Boolean);
     explanation = [explanation, ...notes].filter(Boolean).join(" · ");
     return {
         verdict,
         status,
-        title: t(indicators.provisional && status === "NO_VALID_RESPONSES"
-            ? "ui.awaitingValidation" : (titleKeys[`${verdict}:${status}`] || "decision.inconclusive")),
+        title: t("assessment." + assessmentCategory(result)),
         explanation,
         countsText: t("decision.counts", {
             decisive: Number(counts.decisive || 0),
@@ -4323,44 +4314,35 @@ function renderScorePills(result) {
     return `
         <div class="consensus-result">
             <div class="consensus-decision"><strong>${safeText(decision.title)}</strong>${decision.explanation ? `<span>${safeText(decision.explanation)}</span>` : ""}<small>${safeText(decision.countsText)}</small></div>
-            <div class="vote-pills score-pills">
+            ${result.assessment ? renderAssignedDistribution(result) : `<div class="vote-pills score-pills">
                 ${renderScorePill(scores.TRUE, "TRUE", "vote-true")}
                 ${renderScorePill(scores.FALSE, "FALSE", "vote-false")}
                 ${renderScorePill(scores.UNKNOWN, "UNKNOWN", "vote-unknown")}
                 ${errors ? `<span class="vote-pill vote-error">ERROR ${errors}</span>` : ""}
-            </div>
+            </div>`}
         </div>
     `;
 }
 
 function renderConsensusDetail(result) {
     const decision = decisionPresentation(result);
-    const scores = result?.distribution?.raw_weight || result?.scores || {};
-    const weights = ["TRUE", "FALSE", "UNKNOWN"].map(key => {
-        const value = Number(scores[key] || 0);
-        return { key, value: Number.isFinite(value) && value > 0 ? value : 0 };
-    });
-    const total = weights.reduce((sum, item) => sum + item.value, 0);
-    const labels = { TRUE: t("ui.voteTrue"), FALSE: t("ui.voteFalse"), UNKNOWN: t("ui.voteUnknown") };
-    const bars = weights.map(item => `<div class="consensus-weight-row">
-        <span>${safeText(labels[item.key])}</span>
-        <div class="consensus-weight-track"><span class="consensus-weight-fill ${item.key.toLowerCase()}" style="width:${total ? (item.value / total * 100).toFixed(2) : 0}%"></span></div>
-        <strong>${safeText(formatMaxTwoDecimals(item.value))}</strong>
-    </div>`).join("");
-    const details = Array.isArray(result?.details) ? result.details : [];
+    const assessment = result.assessment;
+    const details = assessment?.assigned != null ? assessment.validators : (result.details || []);
     const votes = details.map((detail, index) => {
         const vote = String(detail.result || "UNKNOWN").toUpperCase();
-        const voteLabel = labels[vote] || labels.UNKNOWN;
-        const weight = Number(detail.effective_weight || 0);
+        const voteLabel = t("assessment." + vote);
+        const weight = detail.legacy_dynamic_weight ? null : detail.effective_weight;
         const type = detail.preselected_domains ? t("decision.preselectedDomains") : (detail.validator_type ? validatorTypeLabel(detail.validator_type) : "");
         return `<li><span>${safeText(type || t("ui.validatorNumber", { number: index + 1 }))} <small>(${safeText(detail.validator || "-")})</small></span>
             <span class="consensus-vote ${["TRUE", "FALSE", "UNKNOWN"].includes(vote) ? vote.toLowerCase() : "unknown"}">${safeText(voteLabel)}</span>
-            <span>${safeText(t("decision.weight"))} ${safeText(formatMaxTwoDecimals(Number.isFinite(weight) ? weight : 0))}</span></li>`;
+            <span>${safeText(t("decision.weight"))} ${safeText(Number.isFinite(weight) ? formatMaxTwoDecimals(weight) : "—")}</span></li>`;
     }).join("");
     return `<div class="workbench-consensus">
         <div class="consensus-decision"><strong>${safeText(decision.title)}</strong>${decision.explanation ? `<span>${safeText(decision.explanation)}</span>` : ""}<small>${safeText(decision.countsText)}</small></div>
-        <div class="consensus-weight-panel"><h3>${safeText(t("ui.weightDistribution"))}</h3>${bars}<p>${safeText(t("ui.weightNotProbability"))}</p></div>
-        <div class="consensus-votes-panel"><h3>${safeText(t("ui.countedValidatorVotes"))}</h3>
+        <div class="consensus-weight-panel"><h3>${safeText(t("ui.weightDistribution"))}</h3>${renderAssignedDistribution(result)}
+            ${assessment?.decisive_coverage != null ? `<p>${t("assessment.coverage", { percent: formatWeightPercent(assessment.decisive_coverage) })}</p>` : ""}<p>${safeText(t("ui.weightNotProbability"))}</p></div>
+        <div class="consensus-votes-panel"><h3>${safeText(t(assessment?.assigned != null ? "assessment.validators" : "ui.countedValidatorVotes"))}</h3>
+            ${assessment?.assigned != null ? `<p>${t("assessment.completion", assessment)}</p>` : ""}
             ${votes ? `<ol>${votes}</ol>` : `<p>${safeText(t("ui.noIndividualVotes"))}</p>`}
         </div>
     </div>`;
@@ -4374,6 +4356,7 @@ function evidenceStrategyStatus(value) {
         label: t(`ui.sourcePolicies.${strategy}.label`),
         title: t(`ui.sourcePolicies.${strategy}.hint`),
         className: "preferred-domains-on",
+        strategy,
     };
 }
 
@@ -4768,16 +4751,17 @@ function renderValidationsTree(container, validations, assertions, orderData = n
             const typeHint = t(typeId >= 1 && typeId <= 5 ? `ui.validatorTypeHints.${typeId}` : "ui.validatorUnknownHint");
             const typeBadge = `<span class="validator-type-badge" tabindex="0" title="${safeText(typeHint)}" aria-label="${safeText(`${typeLabel}. ${typeHint}`)}">${safeText(typeLabel)}<span aria-hidden="true" class="validator-type-info">ⓘ</span></span>`;
             const policy = evidenceStrategyInfoForValidation(info);
+            const identityIcons = validatorIdentityIcons(type, policy.strategy || weightedDetail?.evidence_search_strategy);
             const preferredDomainsBadge = typeId === 3 && !policy.domains ? renderPreferredDomainsBadge(policy) : "";
             const evidenceHtml = renderEvidenceLinks(info, policy) + (opinion ? renderModelOpinionAudit(info, opinion) : "");
             return `
                 <div class="validator-card${validationError ? " validation-error-card" : ""}${tx ? " has-transaction" : ""}">
-                    <div class="validator-name"><a href="#" ${validatorTooltip} onclick="event.preventDefault(); showValidatorDetail('${validatorHashForJs(validator)}')">${safeText(info.validator_alias || validator)}</a></div>
+                    <div class="validator-name"><a href="#" ${validatorTooltip} onclick="event.preventDefault(); showValidatorDetail('${validatorHashForJs(validator)}')">${safeText(info.validator_alias || validator)}</a>${identityIcons}</div>
                     <div class="validator-result ${opinion ? "partial-news" : litClass}">${opinion ? safeText(t("ui.modelOpinion", { verdict: opinion.original_verdict })) : safeText(["True", "False", "Unknown"].includes(lit) ? t("ui.vote" + lit) : lit)}</div>
                     <div class="validator-desc">${opinion ? `<p class="model-opinion-notice">${safeText(t("ui.unverifiedCitation"))} · ${safeText(t("ui.opinionExcluded"))}</p>` : ""}${safeText(desc)}</div>
                     <div class="validator-meta">
                         ${typeBadge}
-                        ${weightedDetail ? `<small>${safeText(t("decision.weight"))} ×${safeText(formatMaxTwoDecimals(weightedDetail.effective_weight))}</small>` : ""}
+                        ${weightedDetail && !weightedDetail.legacy_dynamic_weight ? `<small>${safeText(t("decision.weight"))} ×${safeText(formatMaxTwoDecimals(weightedDetail.effective_weight))}</small>` : ""}
                         ${preferredDomainsBadge}
                         ${validationError ? `<span class="validation-error-badge">${safeText(info.error_details?.stage || "VALIDATION")} · ${safeText(info.error_details?.code || "ERROR")}</span>` : ""}
                         <div class="validator-response-time" title="${safeText(t("ui.requestResponseTime"))}"><span class="clock-icon" aria-hidden="true"></span><span class="validator-duration-label">${safeText(t("ui.validationDuration"))}</span> ${safeText(responseTime)}</div>
@@ -4793,7 +4777,7 @@ function renderValidationsTree(container, validations, assertions, orderData = n
             : `
             <details class="validation-node">
                 <summary class="validation-summary">
-                    <div class="assertion-title ${status}">▸ ${safeText(assertionId)}. ${safeText(assertionText)}${assertionResult ? ` → ${safeText(assertionResult.verdict || assertionResult.winner || "UNKNOWN")}` : errorCount ? " → ERROR" : ""}</div>
+                    <div class="assertion-title ${status}">▸ ${safeText(assertionId)}. ${safeText(assertionText)}${assertionResult ? ` → ${safeText(decisionPresentation(assertionResult).title)}` : errorCount ? " → ERROR" : ""}</div>
                     ${awaitingResponses ? `<span class="vote-pill vote-unknown">${safeText(t("ui.awaitingValidation"))}</span>` : assertionResult ? renderScorePills(assertionResult) : `<div class="vote-pills">
                         ${renderVotePill(approvedCount, "True", "vote-true")}
                         ${renderVotePill(rejectedCount, "False", "vote-false")}
@@ -4964,7 +4948,7 @@ function renderValidatorsTable(validators) {
                     return `
                         <tr>
                             <td><a class="order-id-link" href="#" onclick="event.preventDefault(); showValidatorDetail('${validatorHashForJs(validator)}')">${shortValue(validator, 18)}</a></td>
-                            <td>${safeText(cfg.name || "-")}</td>
+                            <td><span class="validator-identity">${safeText(cfg.name || "-")}${validatorIdentityIcons(cfg.type ?? v.validator_type, cfg.evidence_search_strategy)}</span></td>
                             <td>${safeText(validatorTypeLabel(cfg.type))}</td>
                             <td>${safeText(cfg.provider || "-")}</td>
                             <td>${safeText(cfg.model || "-")}</td>
@@ -5029,7 +5013,7 @@ async function showValidatorDetail(validatorHash) {
                     <tbody>
                         <tr><th>${t("ui.validatorHash")}</th><td>${safeText(data.validator || validatorHash)}</td></tr>
                         <tr><th>${t("ui.ipfsConfig")}</th><td>${safeText(data.ipfs_hash || "-")}</td></tr>
-                        <tr><th>${t("ui.name")}</th><td>${safeText(cfg.name || "-")}</td></tr>
+                        <tr><th>${t("ui.name")}</th><td><span class="validator-identity">${safeText(cfg.name || "-")}${validatorIdentityIcons(cfg.type ?? data.validator_type, cfg.evidence_search_strategy)}</span></td></tr>
                         <tr><th>${t("ui.type")}</th><td>${safeText(validatorTypeLabel(cfg.type))}</td></tr>
                         <tr><th>${t("ui.provider")}</th><td>${safeText(cfg.provider || "-")}</td></tr>
                         <tr><th>${t("ui.model")}</th><td>${safeText(cfg.model || "-")}</td></tr>

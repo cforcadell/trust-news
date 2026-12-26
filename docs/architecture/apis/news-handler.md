@@ -21,6 +21,21 @@
 
 `GET /internal/orders/{order_id}/execution` is the authorized internal evaluation export used for generation/validation hydration; it is not a new public namespace. Capture authorization and OFF/SUMMARY/FULL are defined in [the viewer contract](../../tests/benchmark-viewer-contract.md). New orders snapshot consensus-v3 configuration; historical orders retain their earlier semantics.
 
+## Assertion assessment in the order response
+
+Each `assertion_results[id].assessment` projects the recorded verdict against that assertion’s assignment when the order is read. Consumers can continue using `verdict`, `decision_status`, `scores`, `details` and the existing completed-weight distribution. LIGHT and BLOCKCHAIN use the same projection.
+
+| Field | Meaning |
+| --- | --- |
+| `category` | `supported`, `favourable`, `inconclusive`, `unfavourable` or `refuted` |
+| `provisional`, `individual`, `unanimous`, `incomplete` | Order still open, one assigned validator, full decisive agreement across multiple validators, and assigned executions lacking a completed vote, respectively |
+| `assigned`, `completed` | Size of the recorded assignment and number of assigned validators with a completed vote, including abstentions. A missing roster gives a null assigned count. |
+| `validators` | Assigned identifiers, individual outcome, frozen effective weight when known, validator type when available and preselected-domain marker. Rows distinguish `ERROR`, `PENDING` and `UNANSWERED`. A historical response with indeterminate execution state is `UNAVAILABLE`. |
+| `percentages` | Percent of all assigned weight in each of `TRUE`, `FALSE`, `UNKNOWN`, `PENDING` and `FAILED`. The last bucket includes errors and validations unanswered at closure. |
+| `decisive_coverage`, `limited_coverage` | Unrounded decisive fraction on a 0–1 scale and an informational flag for coverage ≤ 0.5. |
+
+Percentages use frozen assignment or response weights. The largest-remainder method distributes hundredths of a percentage point so the five displayed values sum to 100. Ties in remainders follow the bucket order above. Empty assignments, zero total weight and insufficient historical data yield null percentages and coverage. The distribution describes the validators’ assessments. It has no calibrated interpretation as a truth probability. Full unanimity in the GUI uses `assessment.unanimous`; older consensus indicators retain their original semantics.
+
 ## Daemons
 
 - Consumer Kafka `consume_responses_loop`: listen `TOPIC_RESPONSES` and `TOPIC_LIGHT_VALIDATION_RESPONSES` with `group_id=fake-news-orchestrator-group`. Processes actions such as generated assertions, upload to IPFS, blockchain log, requests/completados validation and validation configuration events. Updates command status, events, validations and cache of validators.

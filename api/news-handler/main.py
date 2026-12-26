@@ -73,7 +73,7 @@ from common.models.order_models import EventRecord as EventModel
 from common.utils.quotas_client import fetch_client_quotas as fetch_admin_client_quotas
 from common.utils.ipfs_client import get_ipfs_text
 from common.utils.scoring import (
-    calculate_order_assertion_results as calculate_order_assertion_results_common,
+    attach_assertion_assessments, calculate_order_assertion_results as calculate_order_assertion_results_common,
     validation_weight_snapshot, PHASE1_POLICY, PHASE1_CONFIG_ID, phase1_weights, phase1_weight_snapshot,
 )
 from common.utils.validator_registry import light_validators_for_category
@@ -2562,6 +2562,7 @@ async def get_order(
         order["assertion_results"] = calculate_order_assertion_results(order)
     elif order.get("consensus_snapshot"):
         attach_consensus_detail_evidence(order)
+    attach_assertion_assessments(order)
     if include_evaluation:
         if not may_read_evaluation(request):
             raise HTTPException(403, "Evaluation export is not authorized")

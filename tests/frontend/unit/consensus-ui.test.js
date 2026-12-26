@@ -42,6 +42,7 @@ function createContext(language = 'es') {
     `, context);
     vm.runInContext(functionBlock('formatMaxTwoDecimals', 'parseApiTimestamp'), context);
     vm.runInContext(functionBlock('parseApiTimestamp', 'formatDurationMinutesSeconds'), context);
+    vm.runInContext(functionBlock('assessmentCategories', 'generationDiscardNotice'), context);
     vm.runInContext(functionBlock('formatWeightPercent', 'evidenceStrategyStatus'), context);
     return context;
 }
@@ -70,8 +71,8 @@ test('renders TRUE consensus and FALSE weighted majority as weight, never probab
     const majority = context.decisionPresentation(result('FALSE', 'WEIGHTED_MAJORITY', 'FALSE_WEIGHT_EXCEEDS_TRUE_WEIGHT'));
     const html = context.renderScorePills(result('FALSE', 'WEIGHTED_MAJORITY', 'FALSE_WEIGHT_EXCEEDS_TRUE_WEIGHT'));
 
-    assert.equal(consensus.title, 'Verdadero — consenso de los validadores decisivos');
-    assert.equal(majority.title, 'Falso — mayoría ponderada');
+    assert.equal(consensus.title, 'Balance favorable');
+    assert.equal(majority.title, 'Balance desfavorable');
     assert.match(majority.explanation, /peso decisivo/);
     assert.match(html, /TRUE · peso 1/);
     assert.doesNotMatch(html.toLowerCase(), /probabilidad|probability|confidence/);
@@ -89,7 +90,7 @@ test('workbench consensus shows decision, weights and validator votes without JS
     assert.match(html, /Votos computados por validador/);
     assert.match(html, /validator-one/);
     assert.match(html, /validator-two/);
-    assert.match(html, /width:57\.14%/);
+    assert.match(html, /Distribución no disponible/);
     assert.doesNotMatch(html, /json-tree|<pre|<section|\"validator\"|\"distribution\"/);
 });
 
@@ -99,11 +100,11 @@ test('explains every inconclusive decision in Spanish', () => {
     const low = context.decisionPresentation(result('UNKNOWN', 'INSUFFICIENT_EVIDENCE', 'DECISIVE_COVERAGE_TOO_LOW'));
     const none = context.decisionPresentation(result('UNKNOWN', 'NO_VALID_RESPONSES', 'ALL_VALIDATIONS_FAILED'));
 
-    assert.equal(tie.title, 'No concluyente — sin consenso');
+    assert.equal(tie.title, 'No concluyente');
     assert.match(tie.explanation, /mismo peso/);
-    assert.equal(low.title, 'No concluyente — evidencia insuficiente');
+    assert.equal(low.title, 'No concluyente');
     assert.match(low.explanation, /40 % del peso completado/);
-    assert.equal(none.title, 'No concluyente — sin respuestas válidas');
+    assert.equal(none.title, 'No concluyente');
 });
 
 test('decision translations are available in English', () => {
@@ -111,9 +112,9 @@ test('decision translations are available in English', () => {
     const tie = context.decisionPresentation(result('UNKNOWN', 'NO_CONSENSUS', 'TRUE_FALSE_WEIGHT_TIE'));
     const majority = context.decisionPresentation(result('TRUE', 'WEIGHTED_MAJORITY', 'TRUE_WEIGHT_EXCEEDS_FALSE_WEIGHT'));
 
-    assert.equal(tie.title, 'Inconclusive — no consensus');
+    assert.equal(tie.title, 'Inconclusive');
     assert.equal(tie.explanation, 'TRUE and FALSE have the same weight');
-    assert.equal(majority.title, 'True — weighted majority');
+    assert.equal(majority.title, 'Favourable assessment');
     assert.match(majority.explanation, /of decisive weight/);
 });
 
@@ -144,7 +145,7 @@ test('API timestamps accept zoned ISO or epoch and reject ambiguous dates', () =
     assert.equal(context.parseApiTimestamp('2026-10-06T14:32:18'), null);
 });
 
-test('summary falls back to current completed validations without weighted results', () => {
+test('summary counts responses without inferring an assertion decision from unweighted votes', () => {
     const context = createContext('es');
     installSummaryFunction(context);
     const summary = context.buildVerificationSummary({
@@ -158,7 +159,7 @@ test('summary falls back to current completed validations without weighted resul
         assertion_results: {}
     });
 
-    assert.equal(summary.confirmedAssertions, 1);
+    assert.equal(summary.confirmedAssertions, 0);
     assert.equal(summary.completedValidations, 2);
     assert.equal(summary.errorValidations, 1);
     assert.equal(summary.validValidations, 1);
@@ -176,6 +177,7 @@ test('automatic completion is terminal, shows unanswered validations, and transl
         const order = {
             status: 'VALIDATED_AUTOMATICALLY',
             unanswered_validations_count: 1,
+            assertion_results: { 1: result("TRUE", "WEIGHTED_MAJORITY", "TRUE_WEIGHT_EXCEEDS_FALSE_WEIGHT") },
             validation_requests: { 1: ['a', 'b'] },
             assertions: [{ idAssertion: '1' }],
             validations: { 1: { a: { execution_status: 'COMPLETED', approval: 'TRUE' } } }
@@ -324,4 +326,37 @@ test('phase 1 shows weighted tie, preselected discrepancy and provisional count'
     assert.match(html, /Discrepancia con el validador de dominios preseleccionados/);
     assert.match(html, /1 pendientes/);
     assert.match(html, /Dominios preseleccionados/);
+});
+
+test('summary counts, badges, filters and detail use the API category in both languages', () => {
+    for (const language of ['en', 'es']) {
+        const ctx = createContext(language);
+        installSummaryFunction(ctx);
+        ctx.getAssertionResult = (order, id) => order.assertion_results[id];
+        ctx.orderValidationPending = () => false;
+        vm.runInContext(functionBlock('assertionOutcome', 'activateOrderTab'), ctx);
+        vm.runInContext(functionBlock('assertionFilterMatches', 'renderOrderWorkbench'), ctx);
+        const percentages = { TRUE: 50, FALSE: 0, UNKNOWN: 50, PENDING: 0, FAILED: 0 };
+        const results = {};
+        for (const [index, category] of ctx.assessmentCategories().entries()) {
+            const verdict = ['TRUE', 'TRUE', 'UNKNOWN', 'FALSE', 'FALSE'][index];
+            results[index] = result(verdict, 'CONSENSUS', '', {
+                assessment: { category, assigned: 3, completed: 3, validators: [], percentages, decisive_coverage: .5 }
+            });
+        }
+        const order = { status: 'VALIDATED', assertion_results: results };
+        const summary = ctx.buildVerificationSummary(order);
+        for (const [id, data] of Object.entries(results)) {
+            const outcome = ctx.assertionOutcome(order, id);
+            const label = ctx.outcomeMeta(outcome).label;
+            assert.equal(outcome, data.assessment.category);
+            assert.equal(summary.categoryCounts[outcome], 1);
+            assert.ok(ctx.assertionFilterMatches({ outcome }, outcome));
+            assert.equal(ctx.decisionPresentation(data).title, label);
+            const html = ctx.renderConsensusDetail(data);
+            assert.ok(html.includes(label));
+            assert.ok(html.includes(ctx.t('assessment.UNKNOWN') + ' 50 %'));
+            assert.ok(html.includes(ctx.t('ui.definitive')));
+        }
+    }
 });

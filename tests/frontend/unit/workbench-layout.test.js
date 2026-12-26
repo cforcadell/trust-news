@@ -27,15 +27,16 @@ test('workbench keeps one assertion per row visible beside the selected detail',
     };
     const context = vm.createContext({
         window: { innerHeight: 720, scrollBy: (_, distance) => { restored = distance; } },
-        t: key => ({ 'summary.confirmedOne': 'confirmada', 'summary.disprovedOne': 'desmentida', 'summary.inconclusiveOne': 'no concluyente' })[key] || key,
+        t: key => ({ 'assessment.favourable': 'Balance favorable', 'assessment.refuted': 'Refutada', 'summary.inconclusiveOne': 'no concluyente' })[key] || key,
         safeText: value => String(value), categoryLabel: value => value,
         getAssertionId: assertion => assertion.idAssertion,
         getAssertionCategory: () => 'SOCIAL', getAssertionResult: () => null,
-        assertionOutcome: (_order, id) => id === '2' ? 'contradicted' : 'confirmed', isValidationError: () => false,
+        assertionOutcome: (_order, id) => id === '2' ? 'refuted' : 'favourable', isValidationError: () => false,
         validationEvidenceItems: () => [],
         extractAssertionText: assertion => assertion.text,
     });
     vm.runInContext('const workbenchState = { orderId:null, assertionId:null, filter:"all", category:"all", subtab:"validators", detailOpen:false };', context);
+    vm.runInContext(functionSource('assessmentCategories'), context);
     vm.runInContext(functionSource('outcomeMeta'), context);
     vm.runInContext(functionSource('assertionFilterMatches'), context);
     vm.runInContext(functionSource('renderOrderWorkbench'), context);
@@ -46,8 +47,8 @@ test('workbench keeps one assertion per row visible beside the selected detail',
     context.renderOrderWorkbench(container, assertions, order);
     assert.match(container.innerHTML, /class="workbench-layout"/);
     assert.match(container.innerHTML, /Primera aserción/);
-    assert.match(container.innerHTML, /<b class="outcome-badge confirmed">Confirmada<\/b>/);
-    assert.match(container.innerHTML, /<b class="outcome-badge contradicted">Desmentida<\/b>/);
+    assert.match(container.innerHTML, /<b class="outcome-badge favourable">Balance favorable<\/b>/);
+    assert.match(container.innerHTML, /<b class="outcome-badge refuted">Refutada<\/b>/);
     assert.doesNotMatch(container.innerHTML, /SOCIAL · Confirmada/);
     assert.ok(container.innerHTML.indexOf('class="workbench-list"') < container.innerHTML.indexOf('class="workbench-detail"'));
     assert.doesNotMatch(container.innerHTML, /workbench-original|order-original-section/);

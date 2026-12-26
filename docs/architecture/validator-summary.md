@@ -239,6 +239,20 @@ Example with two FALSE votes of weight 1 and one LOCAL TRUE vote of weight 2:
 
 Historical orders use their existing consensus and frozen weights. Historical records without a stored result remain readable with the legacy consensus-v2 algorithm and its historical weight lookup. Existing records are not backfilled. No Kafka or IPFS/blockchain document schema change is required.
 
+### Reading a graded assessment
+
+Summary groups assertions by category. Workbench uses the same category for its badge and filter. The consensus detail shows the recorded verdict's explanation, individual validator outcomes and frozen weights. The order phase distinguishes provisional from final conclusions, including orders closed with outstanding validations.
+
+| Recorded verdict | Agreement across the assigned validators | Category |
+| --- | --- | --- |
+| TRUE | All completed TRUE, at least two assigned | Supported |
+| TRUE | Any other case | Favourable assessment |
+| UNKNOWN | Any case | Inconclusive |
+| FALSE | Any case except full agreement | Unfavourable assessment |
+| FALSE | All completed FALSE, at least two assigned | Refuted |
+
+A single assigned validator is identified as an individual assessment. Decisive coverage is the fraction of total assigned weight cast as TRUE or FALSE. At or below one half, the GUI flags limited coverage. For example, two abstentions of weight 1 and one TRUE vote of weight 2 produce a favourable assessment with 50% in favour, 50% abstaining and limited coverage. LOCAL disagreement describes conflicting decisive votes involving the preselected-domain validator.
+
 ### Historical consensus-v2
 
 Consensus-v2 froze the validator type weight and reputation for each

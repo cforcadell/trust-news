@@ -19,6 +19,36 @@ for (const name of ['escapeHTML', 'safeText', 'compactText', 'validationEvidence
     vm.runInContext(source.slice(start, end), context);
 }
 
+for (const name of ['validatorTypeId', 'validatorTypeLabel', 'validatorIdentityIcons', 'renderValidatorsTable']) {
+    const start = source.indexOf(`function ${name}(`);
+    assert.ok(start >= 0, `Missing function ${name}`);
+    const end = source.indexOf('\n}', start) + 2;
+    vm.runInContext(source.slice(start, end), context);
+}
+context.renderValidatorCategories = () => 'Category';
+context.shortValue = value => String(value);
+context.validatorHashForJs = value => String(value);
+
+test('validator identity icons distinguish each source policy in validation and catalog', () => {
+    const policies = [
+        ['EXT_ONLY_OFFICIAL', 'icon-official-only'],
+        ['EXT_OFFICIAL_FIRST', 'icon-official-first'],
+        ['LOCAL', 'icon-preselected-domains']
+    ];
+    for (const [strategy, icon] of policies) {
+        const info = { validator_config: { config: { type: 3, evidence_search_strategy: strategy } } };
+        const recorded = context.evidenceStrategyInfoForValidation(info);
+        const validationIcon = context.validatorIdentityIcons(3, recorded.strategy);
+        const catalog = context.renderValidatorsTable([{ validator: 'worker', config: { name: 'Worker', type: 3, evidence_search_strategy: strategy } }]);
+        assert.match(validationIcon, new RegExp(icon));
+        assert.match(catalog, new RegExp(icon));
+        assert.match(validationIcon, new RegExp(`aria-label="ui.sourcePolicies.${strategy}.label"`));
+    }
+    assert.doesNotMatch(context.validatorIdentityIcons(1, 'LOCAL'), /icon-preselected-domains/);
+    assert.match(context.validatorIdentityIcons(5), /icon-user/);
+    assert.equal(context.validatorIdentityIcons(null, 'LOCAL'), '');
+});
+
 for (const url of ['javascript:alert(1)', 'data:text/html,<script>alert(1)</script>',
     'file:///tmp/test', '//example.test', 'https://[invalid', 'https://user@',
     'https://exa mple.com', 'https://example.test:invalid', 'https://example.test:99999',

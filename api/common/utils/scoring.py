@@ -1,7 +1,9 @@
 import math
 from decimal import Decimal
+from fractions import Fraction
 from typing import Any, Callable, Dict, Optional
 
+from common.utils.order_lifecycle import assigned_validators
 from common.models.async_models import ValidatorType, get_validator_type_weight, normalize_validation_result
 
 
@@ -308,6 +310,95 @@ def calculate_assertion_result(
     }
 
 
+def order_consensus_provisional(order: dict) -> bool:
+    return order.get("status") in {"CREATED", "ASSERTIONS_REQUESTED", "DOCUMENT_CREATED",
+                                   "IPFS_PENDING", "IPFS_UPLOADED", "BLOCKCHAIN_REQUESTED", "VALIDATION_PENDING"}
+
+
+def assigned_percentages(weights: dict) -> dict:
+    """Allocate hundredths of a percent by largest remainder, in stable bucket order."""
+    total = sum(weights.values())
+    shares = {key: weight * 10000 / total for key, weight in weights.items()}
+    units = {key: int(value) for key, value in shares.items()}
+    ranked = sorted(shares, key=lambda key: shares[key] - units[key], reverse=True)
+    for key in ranked[:10000 - sum(units.values())]:
+        units[key] += 1
+    return {key: value / 100 for key, value in units.items()}
+
+
+def frozen_effective_weight(snapshot: dict, record: dict, detail: dict):
+    payload = record.get("payload") or {}
+    weight = snapshot.get("effective_weight", record.get("effective_weight", payload.get("effective_weight")))
+    if weight is None and detail.get("legacy_dynamic_weight") is False:
+        weight = detail.get("effective_weight")
+    if type(weight) in (int, float) and math.isfinite(weight) and weight >= 0:
+        return weight
+    return None
+
+
+def assertion_assessment(result, assigned, validations, snapshots, provisional):
+    verdict = result.get("verdict") or result.get("winner") or "UNKNOWN"
+    details = {row["validator"]: row for row in result.get("details", [])}
+    weights = dict.fromkeys(("TRUE", "FALSE", "UNKNOWN", "PENDING", "FAILED"), Fraction(0))
+    roster_known = assigned is not None and (validations.keys() | details.keys()) <= assigned
+    weights_known = roster_known
+    failed = set(result.get("excluded_validators") or [])
+    rows = []
+    for validator in sorted(assigned or ()):
+        record = validations.get(validator, {})
+        detail = details.get(validator, {})
+        frozen = snapshots.get(validator, {})
+        payload = record.get("payload") or {}
+        weight = frozen_effective_weight(frozen, record, detail)
+        status = record.get("execution_status")
+        if status == "ERROR" or validator in failed:
+            vote = "ERROR"
+        elif status == "COMPLETED" or detail:
+            vote = detail.get("result") or normalize_validation_result(record.get("approval", payload.get("approval")))
+        elif validator in validations and status != "PENDING":
+            vote = "UNAVAILABLE"
+        else:
+            vote = "PENDING" if provisional else "UNANSWERED"
+        bucket = "FAILED" if vote in {"ERROR", "UNANSWERED"} else vote
+        if weight is not None and bucket in weights:
+            weights[bucket] += Fraction(str(weight))
+        else:
+            weights_known = False
+        rows.append({"validator": validator, "result": vote, "effective_weight": weight,
+                     "validator_type": frozen.get("validator_type", detail.get("validator_type")),
+                     "preselected_domains": frozen.get("preselected_domains", detail.get("preselected_domains", False))})
+
+    completed = sum(row["result"] in {"TRUE", "FALSE", "UNKNOWN"} for row in rows)
+    reported_completed = (result.get("counts") or {}).get("completed", result.get("validations_count"))
+    if reported_completed is not None and reported_completed != completed:
+        roster_known = weights_known = False
+    unanimous = (verdict in {"TRUE", "FALSE"} and len(rows) > 1 and
+                 all(row["result"] == verdict for row in rows) and
+                 roster_known)
+    grades = {"TRUE": "supported" if unanimous else "favourable",
+              "FALSE": "refuted" if unanimous else "unfavourable"}
+    total = sum(weights.values())
+    coverage = (weights["TRUE"] + weights["FALSE"]) / total if weights_known and total else None
+    return {
+        "category": grades.get(verdict, "inconclusive"), "provisional": provisional,
+        "assigned": len(rows) if assigned is not None else None, "completed": completed,
+        "validators": rows, "unanimous": unanimous, "individual": roster_known and len(rows) == 1,
+        "incomplete": completed < len(rows), "limited_coverage": coverage is not None and coverage <= Fraction(1, 2),
+        "decisive_coverage": float(coverage) if coverage is not None else None,
+        "percentages": assigned_percentages(weights) if coverage is not None else None,
+    }
+
+
+def attach_assertion_assessments(order: dict) -> None:
+    """Project the stored assignment and result at read time, without consulting configuration."""
+    assignments = assigned_validators(order)
+    provisional = order.get("status") == "PENDING" or order_consensus_provisional(order)
+    for aid, result in (order.get("assertion_results") or {}).items():
+        result["assessment"] = assertion_assessment(
+            result, assignments.get(aid), (order.get("validations") or {}).get(aid, {}),
+            order.get("consensus_validator_weights") or {}, provisional)
+
+
 def calculate_order_assertion_results(
     order: dict,
     get_cached_validator_config: Optional[Callable[[str], Optional[dict]]] = None,
@@ -315,8 +406,8 @@ def calculate_order_assertion_results(
 ) -> Dict[str, dict]:
     validations = order.get("validations") or {}
     phase1 = (order.get("consensus_snapshot") or {}).get("version") == PHASE1_POLICY["version"]
-    expected = {str(item["idAssertion"]): item.get("validatorAddresses", []) for item in order.get("validators") or []}
-    provisional = order.get("status") in {"CREATED", "ASSERTIONS_REQUESTED", "DOCUMENT_CREATED", "IPFS_PENDING", "IPFS_UPLOADED", "BLOCKCHAIN_REQUESTED", "VALIDATION_PENDING"}
+    expected = assigned_validators(order)
+    provisional = order_consensus_provisional(order)
     assertion_ids = set(str(k) for k in validations.keys())
     if phase1:
         assertion_ids.update(expected)

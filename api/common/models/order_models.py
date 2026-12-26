@@ -89,6 +89,7 @@ class AssertionResultDetail(BaseModel):
 
 class AssertionResult(BaseModel):
     assertion_id: str
+    assessment: Optional[Dict[str, Any]] = None
     verdict: str = "UNKNOWN"
     decision_status: str = "NO_VALID_RESPONSES"
     reason_code: str = "ALL_VALIDATIONS_FAILED"

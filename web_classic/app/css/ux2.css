@@ -425,6 +425,9 @@ input.table-column-filter { min-height:32px; padding:5px 8px; font-size:var(--co
 .evidence-group-list .validator-evidence-summary > ul { margin-block:4px 8px; }
 .validator-card, .validation-node, .assertion-card { background:var(--bg-surface); color:var(--text-primary); border-color:var(--border-color); box-shadow:none; }
 .validator-desc, .validator-meta, .validator-name { color:var(--text-primary); }
+.validator-name, .validator-identity { display:flex; align-items:center; flex-wrap:wrap; gap:4px; min-width:0; overflow-wrap:anywhere; }
+.validator-identity-icon { display:inline-flex; align-items:center; justify-content:center; flex:none; width:24px; height:24px; color:var(--accent-color); border:1px solid var(--border-color); border-radius:var(--radius-md); background:var(--bg-surface-2); }
+.validator-identity-icon .icon { width:16px; height:16px; }
 .brand-copy .brand-name { display:block; font-size:var(--section-size); line-height:1.1; color:var(--text-primary); }
 .header-title h1 { margin:0; color:var(--text-secondary); font-weight:500; font-size:var(--control-size); line-height:1.25; }
 .visually-hidden { position:absolute !important; width:1px !important; height:1px !important; padding:0 !important; margin:-1px !important; overflow:hidden !important; clip:rect(0,0,0,0) !important; white-space:nowrap !important; border:0 !important; }
@@ -436,5 +439,16 @@ input.table-column-filter { min-height:32px; padding:5px 8px; font-size:var(--co
 :is(.assertion-distribution,.assertion-counts,.vote-legend) .confirmed, .outcome-badge.confirmed { background:var(--accent-green); }
 :is(.assertion-distribution,.assertion-counts,.vote-legend) .contradicted, .outcome-badge:is(.contradicted,.error) { background:var(--accent-red); }
 :is(.assertion-distribution,.assertion-counts,.vote-legend) .inconclusive, .outcome-badge.inconclusive { background:var(--accent-yellow); }
+.outcome-badge.supported,
+:is(.assertion-distribution,.assertion-counts) .supported { background:var(--accent-green); }
+.outcome-badge.refuted, :is(.assertion-distribution,.assertion-counts) .refuted { background:var(--accent-red); }
+.outcome-badge.favourable, :is(.assertion-distribution,.assertion-counts) .favourable { background:color-mix(in srgb,var(--accent-green) 80%, var(--text-secondary)); }
+.outcome-badge.unfavourable, :is(.assertion-distribution,.assertion-counts) .unfavourable { background:color-mix(in srgb,var(--accent-red) 80%, var(--text-secondary)); }
+.assigned-distribution { display:flex; height:6px; border-radius:4px; overflow:hidden; }
+.workbench-item-content .assigned-distribution { margin-top:3px; max-width:9rem; }
+.consensus-weight-fill.pending { background:var(--text-secondary); }
+.consensus-weight-fill.failed { background:repeating-linear-gradient(45deg,var(--text-secondary) 0 2px,var(--bg-surface-2) 2px 4px); }
+.weight-legend { display:flex; flex-wrap:wrap; gap:.3rem 1rem; padding:0; list-style:none; font-variant-numeric:tabular-nums; }
+.assertion-counts { grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr)); gap:.5rem; }
 .outcome-badge, .assertion-counts i { color:var(--result-text); }
 .outcome-badge.pending { background:var(--bg-surface-2); color:var(--text-secondary); border:1px solid var(--border-color); }

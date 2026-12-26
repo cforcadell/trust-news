@@ -68,7 +68,11 @@ test('all four owner-provided Cloudflare BLOCK expressions remain documented sep
 test('navigation icons are local and keep translated names when collapsed', () => {
     const symbols = new Set(Array.from(html.matchAll(/<symbol id="(icon-[\w-]+)" viewBox="0 0 24 24">/g), m => m[1]));
     for (const [, ref] of (html + js).matchAll(/<use href="([^"]+)"/g)) {
+        if (ref === '#${icon}') continue;
         assert.ok(ref.startsWith('#') && symbols.has(ref.slice(1)), ref);
+    }
+    for (const [, icon] of js.matchAll(/(?:EXT_ONLY_OFFICIAL|EXT_OFFICIAL_FIRST|LOCAL): "(icon-[\w-]+)"/g)) {
+        assert.ok(symbols.has(icon), icon);
     }
     const items = html.match(/<button class="nav-btn[^\n]+/g);
     assert.ok(items.length > 0);

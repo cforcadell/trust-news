@@ -16,6 +16,8 @@ This document contains only future milestones, from v0.0.15. The v0.0.14 softwar
 
 **Prerequisite:** close the [backlog.md](backlog.md)'s autonomous-access gates and the required functional acceptance. The mTLS cutover requires its own window and rollback.
 
+Local implementation for beta review includes graded assertion assessments, assigned-weight distributions and bilingual Workbench filters. Deployed acceptance remains open. See the [consensus design](architecture/validator-summary.md#reading-a-graded-assessment).
+
 ### Objective
 
 Allow a maximum of two external organizations to evaluate the platform for a defined period, with pseudonim identities and manually provided OIDC access. The controlled removal of the mTLS general temporary rule belongs to this version and is its first operating step, before opening autonomous access.

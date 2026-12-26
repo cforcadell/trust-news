@@ -131,6 +131,8 @@ reputation multiplier in v3. Disagreement and provisional indicators remain
 visible. Historical orders retain their earlier policy, including v2 and
 legacy lookup where applicable, without an automatic backfill.
 
+The Summary counts assertions across five grades. **Supported** and **Refuted** require matching decisive votes from every assigned validator and at least two validators. Other decisive results receive a **Favourable assessment** or **Unfavourable assessment**. An **Inconclusive** result includes weighted ties. The Workbench identifies individual assessments and shows how the frozen assigned weight divides between votes, abstentions, pending validations and failures or missing responses. These shares describe validator assessments and do not estimate the probability that a claim is true.
+
 The [validator architecture](docs/architecture/validator-summary.md) describes
 both algorithms and their limitations.
 

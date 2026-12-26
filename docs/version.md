@@ -1,7 +1,7 @@
 <a id="ciclo-v0015--beta-cerrada-por-invitación"></a>
 # v0.0.15 Cycle — Closed Beta by Invitation
 
-**Status as of 24-12-2026: planning; no new implementation or acceptance attributed to v0.0.15.**
+**Status on 26 December 2026.** Graded assertion assessments are implemented and tested locally for the v0.0.15 cycle. Deployed acceptance remains open. See the [work log](../working.md).
 
 `version.md` serves as the sheet for the next cycle. The consolidated v0.0.14 software sheet is archived in [releases/v0.0.14.md](releases/v0.0.14.md); its operational acceptance criteria remain pending there. The [catalog](releases.md) distinguishes documentation closure from Git publication and deployment.
 

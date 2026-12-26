@@ -312,3 +312,92 @@ def test_phase1_pending_and_disabled_validators_and_snapshot_compatibility():
     assert result["indicators"]["preselected_disagreement"] is True
     assert result["indicators"]["provisional"] is False
     assert result["scores"] == {"TRUE": 2, "FALSE": 1, "UNKNOWN": 0}
+
+
+def assessed_order(votes, weights, status="VALIDATED"):
+    from common.utils.scoring import attach_assertion_assessments, calculate_order_assertion_results
+
+    frozen = {str(i): {"effective_weight": weight} for i, weight in enumerate(weights)}
+    records = {str(i): errored() if vote == "ERROR" else completed(vote, weights[i])
+               for i, vote in enumerate(votes) if vote is not None}
+    order = {"status": status, "consensus_snapshot": {"version": "consensus-v3"},
+             "validators": [{"idAssertion": "1", "validatorAddresses": list(frozen)}],
+             "validations": {"1": records}, "consensus_validator_weights": frozen}
+    order["assertion_results"] = calculate_order_assertion_results(order)
+    attach_assertion_assessments(order)
+    return order
+
+
+@pytest.mark.parametrize(("votes", "category", "percentages"), [
+    (["TRUE"] * 3, "supported", [100, 0, 0]),
+    (["TRUE", "FALSE", "TRUE"], "favourable", [75, 25, 0]),
+    (["TRUE", "TRUE", "FALSE"], "inconclusive", [50, 50, 0]),
+    (["UNKNOWN", "UNKNOWN", "TRUE"], "favourable", [50, 0, 50]),
+    (["FALSE"] * 3, "refuted", [0, 100, 0]),
+    (["FALSE", "TRUE", "FALSE"], "unfavourable", [25, 75, 0]),
+    (["UNKNOWN"] * 3, "inconclusive", [0, 0, 100]),
+])
+def test_assigned_weight_grade(votes, category, percentages):
+    result = assessed_order(votes, [1, 1, 2])["assertion_results"]["1"]
+    assessment = AssertionResult.model_validate(result).assessment
+    assert assessment["category"] == category
+    assert list(assessment["percentages"].values()) == percentages + [0, 0]
+    assert assessment["limited_coverage"] == (sum(percentages[:2]) <= 50)
+    assert assessment["unanimous"] == (category in {"supported", "refuted"})
+
+
+def test_assigned_distribution_lifecycle_rounding_and_historical_snapshots():
+    from common.utils.scoring import attach_assertion_assessments
+
+    order = assessed_order(["TRUE", "ERROR", None], [.7, .7, .7], "VALIDATION_PENDING")
+    result = order["assertion_results"]["1"]
+    before = result["assessment"]
+    assert before["percentages"] == {"TRUE": 33.34, "FALSE": 0, "UNKNOWN": 0, "PENDING": 33.33, "FAILED": 33.33}
+    assert before["provisional"] and before["incomplete"] and before["limited_coverage"]
+    order["status"] = "VALIDATED_AUTOMATICALLY"
+    attach_assertion_assessments(order)
+    after = result["assessment"]
+    assert not after["provisional"] and after["assigned"] == 3 and after["completed"] == 1
+    assert [row["result"] for row in after["validators"]] == ["TRUE", "ERROR", "UNANSWERED"]
+    assert after["percentages"]["FAILED"] == 66.67
+    del order["consensus_validator_weights"]["2"]
+    attach_assertion_assessments(order)
+    assert result["assessment"]["percentages"] is None
+    del order["validators"]
+    attach_assertion_assessments(order)
+    assert result["assessment"]["assigned"] is None and not result["assessment"]["unanimous"]
+
+
+def test_individual_and_empty_assignments():
+    single = assessed_order(["FALSE"], [3.75])["assertion_results"]["1"]["assessment"]
+    assert single["individual"] and not single["unanimous"] and single["category"] == "unfavourable"
+    empty = assessed_order([], [])["assertion_results"]["1"]["assessment"]
+    assert empty["assigned"] == 0 and empty["percentages"] is None
+
+
+def test_historical_dynamic_weight_cannot_supply_an_assigned_percentage():
+    from common.utils.scoring import attach_assertion_assessments, calculate_order_assertion_results
+
+    order = {"validators": [{"idAssertion": "1", "validatorAddresses": ["a", "b"]}],
+             "status": "VALIDATED", "validations": {"1": {
+                 "a": {"execution_status": "COMPLETED", "approval": "TRUE"},
+                 "b": completed("FALSE", 2)}}}
+    order["assertion_results"] = calculate_order_assertion_results(order)
+    result = order["assertion_results"]["1"]
+    attach_assertion_assessments(order)
+    assessment = result["assessment"]
+    assert assessment["percentages"] is None and assessment["decisive_coverage"] is None
+    assert [row["effective_weight"] for row in assessment["validators"]] == [None, 2]
+    assert result["consensus_policy_version"] == "consensus-v2"
+
+
+
+def test_partial_history_keeps_a_received_record_distinct_from_no_response():
+    from common.utils.scoring import attach_assertion_assessments
+
+    order = assessed_order(["TRUE", None], [1, 2])
+    order["validations"]["1"]["1"] = {"approval": "FALSE"}
+    attach_assertion_assessments(order)
+    assessment = order["assertion_results"]["1"]["assessment"]
+    assert assessment["validators"][1]["result"] == "UNAVAILABLE"
+    assert assessment["percentages"] is None

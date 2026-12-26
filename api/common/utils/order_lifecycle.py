@@ -7,15 +7,23 @@ AUTOMATIC_STATUS = "VALIDATED_AUTOMATICALLY"
 PENDING_STATUS = "VALIDATION_PENDING"
 
 
-def expected_pairs(order: dict) -> set[tuple[str, str]]:
-    pairs = set()
+def assigned_validators(order: dict) -> dict[str, set[str]]:
+    assignments = {}
     for assertion in order.get("validators") or []:
-        assertion_id = str(assertion.get("idAssertion"))
-        for validator in assertion.get("validatorAddresses") or []:
-            validator_id = validator.get("address") if isinstance(validator, dict) else validator
-            if validator_id:
-                pairs.add((assertion_id, str(validator_id)))
-    return pairs
+        addresses = assertion.get("validatorAddresses")
+        if not isinstance(addresses, list) or assertion.get("idAssertion") is None:
+            continue
+        assigned = assignments.setdefault(str(assertion["idAssertion"]), set())
+        for validator in addresses:
+            address = validator.get("address") if isinstance(validator, dict) else validator
+            if address:
+                assigned.add(str(address))
+    return assignments
+
+
+def expected_pairs(order: dict) -> set[tuple[str, str]]:
+    return {(aid, validator) for aid, validators in assigned_validators(order).items()
+            for validator in validators}
 
 
 def missing_pairs(order: dict, validations: dict | None = None) -> set[tuple[str, str]]:

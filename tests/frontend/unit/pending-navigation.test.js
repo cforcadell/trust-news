@@ -13,16 +13,16 @@ function contextFor(names, stubs = {}) {
     }
     return context;
 }
-test('waiting for responses is pending; a terminal failure is still an error', () => {
-    const context = contextFor(['isTerminalOrderStatus', 'orderValidationPending', 'assertionOutcome'], {
+test('waiting for responses is pending; a terminal failure is graded inconclusive', () => {
+    const context = contextFor(['isTerminalOrderStatus', 'orderValidationPending', 'assessmentCategories', 'assessmentCategory', 'assertionOutcome'], {
         getAssertionResult: order => order.result,
         completedValidations: () => [], isValidationError: () => false
     });
     const result = { verdict: 'UNKNOWN', decision_status: 'NO_VALID_RESPONSES' };
     assert.equal(context.assertionOutcome({ status: 'VALIDATION_PENDING', result }, '1'), 'pending');
     assert.equal(context.assertionOutcome({ status: 'VALIDATION_PENDING' }, '1'), 'pending');
-    assert.equal(context.assertionOutcome({ status: 'VALIDATED_WITH_ERRORS', result }, '1'), 'error');
-    assert.equal(context.assertionOutcome({ status: 'VALIDATION_PENDING', result: { verdict: 'TRUE' } }, '1'), 'confirmed');
+    assert.equal(context.assertionOutcome({ status: 'VALIDATED_WITH_ERRORS', result }, '1'), 'inconclusive');
+    assert.equal(context.assertionOutcome({ status: 'VALIDATION_PENDING', result: { verdict: 'TRUE' } }, '1'), 'favourable');
 });
 test('switching to Workbench reads the latest assertions and global order state', () => {
     let rendered;

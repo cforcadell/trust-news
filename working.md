@@ -1,6 +1,20 @@
 <a id="bitácora-de-assermetry--siguiente-ciclo"></a>
 # Assermetry Work Log — Next Cycle
 
+## 2026-12-26 — Validator type and evidence strategy icons
+
+- Added shared validator identity icons beside names in validation details, the validator catalog and its detail view. The type icon covers each known validator type. Source-based validation adds a distinct icon for official-only search, official-first search or preselected domains.
+- The validation view resolves the strategy recorded for that execution through its existing evidence policy helper. The catalog reads the configured strategy. Each icon has an ES/EN accessible label and tooltip.
+- Local checks covered the three source policies, other validator types, unknown types, JavaScript syntax, all 14 frontend unit files and the offline E2E configuration. A synthetic mobile Chrome rendering checked icon legibility in dark mode. No live order or deployment was used.
+
+## 2026-12-26 — Graded assertion consensus
+
+- Implemented an additive order-read assessment for LIGHT and BLOCKCHAIN. Summary and Workbench share the five category keys. The detail uses frozen assigned weights, distinguishes abstentions from missing votes, and marks individual assessments, limited coverage and order phase.
+- The API derives the assessment in memory. Persisted verdicts, weight configuration and publication workflows retain their existing contracts. Historical records without a reliable denominator show unavailable percentages.
+- Backend regression covered scoring, order deadlines, document shape and validator cache safety. All 106 tests passed with three dependency deprecation warnings. All 14 frontend unit files passed. The two E2E campaign configurations validated offline.
+- Synthetic Chrome checks compared Summary and Workbench/Consensus across ES/EN, light/dark and 1280/390 CSS pixels. All 16 combinations passed, including category filters and horizontal overflow checks. Two pre-change desktop captures provide a baseline. [Visual evidence](docs/tests/consensus-assessment) and [test procedure](tests/frontend/e2e/README.md#graded-consensus-checks).
+- Acceptance evidence is local. Deployed OIDC journeys and operational release acceptance remain open.
+
 <a id="2026-12-24--cierre-documental-de-v0014"></a>
 ## 2026-12-24 — v0.0.14 Documentation Closure
 

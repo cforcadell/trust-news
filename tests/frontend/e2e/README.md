@@ -262,3 +262,17 @@ The code is zero only when:
 - the mandatory baseline is fully captured.
 
 A bug still generates `report.json` and `summary.json` whenever it has been possible to initialize your directories, facilitating the diagnosis without turning the error into a false positive.
+
+## Graded consensus checks
+
+Run the following from the repository root with the backend dependencies installed.
+
+```bash
+PYTHONPATH=api python -m pytest -q tests/api/test_validation_scoring.py tests/api/test_order_validation_deadline.py tests/api/test_news_handler_document_shape.py tests/api/test_validator_cache_safety.py
+node --test tests/frontend/unit/*.test.js
+node tests/frontend/e2e/run-regression.js --validate
+```
+
+The backend matrix covers both modes at the order read endpoint, grade boundaries, frozen weights, missing historical data, rounding and deadline closure. The GUI checks cover the five category keys, summary counts, labels, filters, decision reasons and translations. The runner’s validation command checks the campaign configuration offline.
+
+For visual regression, use the same synthetic assignment in Summary and Workbench. Filter each of the five categories, select an assertion and open Consensus. Verify the badge and detail title agree, percentages and validator weights remain readable, and the page has no horizontal overflow. Repeat at 1280 and 390 CSS pixels in ES and EN with both themes. Reference images use a six-assertion sample and weights 1, 1 and 2. [Desktop summary](../../../docs/tests/consensus-assessment/after-1280-es-light-summary.png) · [Mobile consensus](../../../docs/tests/consensus-assessment/after-390-en-dark-detail.png).

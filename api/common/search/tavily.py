@@ -4,7 +4,12 @@ from typing import Any
 
 import httpx
 
-from .errors import SearchConfigurationError, SearchProviderError
+from .errors import (
+    SearchConfigurationError,
+    SearchProviderError,
+    provider_http_error_code,
+    provider_transport_error_code,
+)
 from .limits import effective_max_results
 from .models import ExtractResult, SearchRequest, SearchResult
 from .normalization import normalize_url
@@ -44,10 +49,13 @@ def normalize_tavily_result(row: dict[str, Any]) -> dict[str, Any]:
 class TavilySearchProvider(SearchProvider):
     name = "tavily"
 
+    def supports_extract(self, *, require_live: bool = False) -> bool:
+        return not require_live
+
     async def extract(self, url: str, *, require_live: bool = False) -> ExtractResult:
         if require_live:
             return ExtractResult(requested_url=url, status="unsupported", error="LIVE_FRESHNESS_UNSUPPORTED")
-        api_key = os.getenv("TAVILY_API_KEY") or os.getenv("API_KEY_PROVIDER", "")
+        api_key = os.getenv("API_KEY_PROVIDER", "")
         if not api_key:
             raise SearchConfigurationError("API_KEY_PROVIDER is not configured")
         payload = {"urls": [url], "extract_depth": "basic", "format": "text", "include_usage": True}
@@ -60,9 +68,20 @@ class TavilySearchProvider(SearchProvider):
                 response.raise_for_status()
                 body = response.json()
         except httpx.HTTPStatusError as exc:
-            raise SearchProviderError(self.name, f"Tavily returned HTTP {exc.response.status_code}", status_code=exc.response.status_code) from exc
+            status = exc.response.status_code
+            raise SearchProviderError(
+                self.name,
+                f"Tavily returned HTTP {status}",
+                status_code=status,
+                retry_after=exc.response.headers.get("Retry-After"),
+                error_code=provider_http_error_code(status),
+            ) from exc
         except httpx.HTTPError as exc:
-            raise SearchProviderError(self.name, str(exc) or exc.__class__.__name__) from exc
+            raise SearchProviderError(
+                self.name,
+                str(exc) or exc.__class__.__name__,
+                error_code=provider_transport_error_code(exc),
+            ) from exc
         target = normalize_url(url)
         row = next((item for item in body.get("results") or [] if normalize_url(item.get("url") or "") == target), None)
         failed = next((item for item in body.get("failed_results") or [] if normalize_url(item.get("url") or "") == target), None)
@@ -94,7 +113,7 @@ class TavilySearchProvider(SearchProvider):
                 "include_raw_content": os.getenv("SEARCH_INCLUDE_RAW_CONTENT", "true")}
 
     async def search(self, request: SearchRequest) -> list[SearchResult]:
-        api_key = os.getenv("TAVILY_API_KEY") or os.getenv("API_KEY_PROVIDER", "")
+        api_key = os.getenv("API_KEY_PROVIDER", "")
         if not api_key:
             raise SearchConfigurationError("API_KEY_PROVIDER is not configured")
         raw_content = os.getenv("SEARCH_INCLUDE_RAW_CONTENT", "true").strip().lower()
@@ -115,9 +134,20 @@ class TavilySearchProvider(SearchProvider):
                 response.raise_for_status()
                 rows = response.json().get("results") or []
         except httpx.HTTPStatusError as exc:
-            raise SearchProviderError(self.name, f"Tavily returned HTTP {exc.response.status_code}", status_code=exc.response.status_code) from exc
+            status = exc.response.status_code
+            raise SearchProviderError(
+                self.name,
+                f"Tavily returned HTTP {status}",
+                status_code=status,
+                retry_after=exc.response.headers.get("Retry-After"),
+                error_code=provider_http_error_code(status),
+            ) from exc
         except httpx.HTTPError as exc:
-            raise SearchProviderError(self.name, str(exc) or exc.__class__.__name__) from exc
+            raise SearchProviderError(
+                self.name,
+                str(exc) or exc.__class__.__name__,
+                error_code=provider_transport_error_code(exc),
+            ) from exc
         results = []
         for row in rows:
             normalized = normalize_tavily_result(row)

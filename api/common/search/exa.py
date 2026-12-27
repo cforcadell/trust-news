@@ -3,7 +3,12 @@ from typing import Any
 
 import httpx
 
-from .errors import SearchConfigurationError, SearchProviderError
+from .errors import (
+    SearchConfigurationError,
+    SearchProviderError,
+    provider_http_error_code,
+    provider_transport_error_code,
+)
 from .limits import effective_max_results
 from .models import ExtractResult, SearchRequest, SearchResult
 from .normalization import normalize_url
@@ -33,8 +38,11 @@ def normalize_exa_result(row: dict[str, Any]) -> dict[str, Any]:
 class ExaSearchProvider(SearchProvider):
     name = "exa"
 
+    def supports_extract(self, *, require_live: bool = False) -> bool:
+        return True
+
     async def extract(self, url: str, *, require_live: bool = False) -> ExtractResult:
-        api_key = os.getenv("EXA_API_KEY") or os.getenv("API_KEY_PROVIDER", "")
+        api_key = os.getenv("API_KEY_PROVIDER", "")
         if not api_key:
             raise SearchConfigurationError("API_KEY_PROVIDER is not configured")
         payload: dict[str, Any] = {"urls": [url], "text": True}
@@ -49,9 +57,20 @@ class ExaSearchProvider(SearchProvider):
                 response.raise_for_status()
                 body = response.json()
         except httpx.HTTPStatusError as exc:
-            raise SearchProviderError(self.name, f"Exa returned HTTP {exc.response.status_code}", status_code=exc.response.status_code) from exc
+            status = exc.response.status_code
+            raise SearchProviderError(
+                self.name,
+                f"Exa returned HTTP {status}",
+                status_code=status,
+                retry_after=exc.response.headers.get("Retry-After"),
+                error_code=provider_http_error_code(status),
+            ) from exc
         except httpx.HTTPError as exc:
-            raise SearchProviderError(self.name, str(exc) or exc.__class__.__name__) from exc
+            raise SearchProviderError(
+                self.name,
+                str(exc) or exc.__class__.__name__,
+                error_code=provider_transport_error_code(exc),
+            ) from exc
         rows = body.get("results") or []
         statuses = body.get("statuses") or []
         # A successful API request can contain a failed URL. Match the one URL
@@ -100,7 +119,7 @@ class ExaSearchProvider(SearchProvider):
                 "include_text": os.getenv("EXA_INCLUDE_TEXT", "true")}
 
     async def search(self, request: SearchRequest) -> list[SearchResult]:
-        api_key = os.getenv("EXA_API_KEY") or os.getenv("API_KEY_PROVIDER", "")
+        api_key = os.getenv("API_KEY_PROVIDER", "")
         if not api_key:
             raise SearchConfigurationError("API_KEY_PROVIDER is not configured")
         payload: dict[str, Any] = {
@@ -127,9 +146,20 @@ class ExaSearchProvider(SearchProvider):
                 body = response.json()
                 rows = body.get("results") or body.get("data") or []
         except httpx.HTTPStatusError as exc:
-            raise SearchProviderError(self.name, f"Exa returned HTTP {exc.response.status_code}", status_code=exc.response.status_code) from exc
+            status = exc.response.status_code
+            raise SearchProviderError(
+                self.name,
+                f"Exa returned HTTP {status}",
+                status_code=status,
+                retry_after=exc.response.headers.get("Retry-After"),
+                error_code=provider_http_error_code(status),
+            ) from exc
         except httpx.HTTPError as exc:
-            raise SearchProviderError(self.name, str(exc) or exc.__class__.__name__) from exc
+            raise SearchProviderError(
+                self.name,
+                str(exc) or exc.__class__.__name__,
+                error_code=provider_transport_error_code(exc),
+            ) from exc
         results = []
         for row in rows:
             normalized = normalize_exa_result(row)

@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, field_validator
 
 from common.utils.logging_utils import configure_single_line_json_logging
 from common.utils.llm_runtime import fetch_llm_runtime_override
+from common.search import get_search_provider, initialize_rate_limiter
 
 from .app.config import get_settings
 from .app.repository import SourceRouteRepository
@@ -61,6 +62,9 @@ class LLMRuntimeConfigUpdate(BaseModel):
 
 @app.on_event("startup")
 async def startup() -> None:
+    search_provider = os.getenv("SEARCH_PROVIDER", "tavily").strip().lower()
+    get_search_provider(search_provider)
+    initialize_rate_limiter("source-router", search_provider)
     client = AsyncIOMotorClient(settings.mongo_uri, tz_aware=True)
     database = client[settings.mongo_dbname]
     repository = SourceRouteRepository(

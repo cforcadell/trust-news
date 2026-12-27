@@ -82,12 +82,13 @@ async def test_legacy_exa_type_cannot_leak_into_tavily():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("provider, module_name, key_name, url_name, expected_url", [
-    (ExaSearchProvider(), "common.search.exa", "EXA_API_KEY", "EXA_API_URL", "https://exa.example/search"),
-    (TavilySearchProvider(), "common.search.tavily", "TAVILY_API_KEY", "TAVILY_API_URL", "https://tavily.example/search"),
+@pytest.mark.parametrize("provider, module_name, url_name, expected_url", [
+    (ExaSearchProvider(), "common.search.exa", "EXA_API_URL", "https://exa.example/search"),
+    (TavilySearchProvider(), "common.search.tavily", "TAVILY_API_URL", "https://tavily.example/search"),
 ])
-async def test_provider_specific_endpoint_and_key_override_legacy(monkeypatch, provider, module_name,
-                                                                  key_name, url_name, expected_url):
+async def test_provider_uses_generic_key_and_provider_specific_endpoint(
+    monkeypatch, provider, module_name, url_name, expected_url,
+):
     import importlib
 
     captured = {}
@@ -115,16 +116,17 @@ async def test_provider_specific_endpoint_and_key_override_legacy(monkeypatch, p
 
     module = importlib.import_module(module_name)
     monkeypatch.setattr(module.httpx, "AsyncClient", Client)
-    monkeypatch.setenv("API_KEY_PROVIDER", "legacy-key")
+    monkeypatch.setenv("API_KEY_PROVIDER", "selected-provider-key")
     monkeypatch.setenv("SEARCH_API_URL", "https://legacy.example/search")
-    monkeypatch.setenv(key_name, "specific-key")
+    monkeypatch.setenv("EXA_API_KEY", "provider-specific-key-must-be-ignored")
+    monkeypatch.setenv("TAVILY_API_KEY", "provider-specific-key-must-be-ignored")
     monkeypatch.setenv(url_name, expected_url)
     await provider.search(SearchRequest(query="data", max_results=2))
     assert captured["url"] == expected_url
     if provider.name == "exa":
-        assert captured["kwargs"]["headers"]["x-api-key"] == "specific-key"
+        assert captured["kwargs"]["headers"]["x-api-key"] == "selected-provider-key"
     else:
-        assert captured["kwargs"]["json"]["api_key"] == "specific-key"
+        assert captured["kwargs"]["json"]["api_key"] == "selected-provider-key"
 
 
 def test_search_provider_selection_and_url_normalization():

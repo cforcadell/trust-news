@@ -7,6 +7,7 @@ from common.utils.evaluation_projection import project_evaluation
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from common.security.engine import require_internal_route
+from common.search.errors import SearchConfigurationError, SearchProviderError
 
 from ..models import ResolveRouteRequest, ResolveRouteResponse, StoredRouteResponse
 from ..repository import utc_now
@@ -38,6 +39,27 @@ async def resolve_route(payload: ResolveRouteRequest, source_router=Depends(serv
             raise
         logging.getLogger(__name__).warning("Source Router request budget exhausted route_key=%s", route_key(build_route_signature(payload)))
         raise HTTPException(status_code=504, detail={"code": "SOURCE_ROUTER_TIMEOUT", "message": "Source Router request budget exhausted"}) from exc
+    except SearchProviderError as exc:
+        status_code = 503 if exc.status_code in {408, 429, 500, 502, 503, 504} or exc.error_code in {
+            "RATE_LIMIT_WAIT_TIMEOUT", "PROVIDER_TIMEOUT", "PROVIDER_NETWORK_ERROR",
+            "PROVIDER_TRANSPORT_ERROR", "PROVIDER_UNAVAILABLE",
+        } else 502
+        raise HTTPException(
+            status_code=status_code,
+            detail={
+                "code": exc.error_code or "SEARCH_PROVIDER_FAILED",
+                "message": "Source discovery provider failed",
+                "provider": exc.provider,
+            },
+        ) from exc
+    except SearchConfigurationError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "SEARCH_PROVIDER_CONFIGURATION_ERROR",
+                "message": "Source discovery provider is not configured",
+            },
+        ) from exc
     if run_id:
         planned = build_discovery_queries(build_route_signature(payload), payload)
         executed = {item["query"]: item for item in trace.get("query_execution", [])}

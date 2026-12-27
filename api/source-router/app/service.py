@@ -438,12 +438,20 @@ class SourceRouterService:
                 diagnostics=route.diagnostics,
             )
         except Exception as exc:
+            error_code = getattr(exc, "error_code", None)
             if evaluation_trace is not None:
                 evaluation_trace["refresh_error_type"] = type(exc).__name__
+                if error_code:
+                    evaluation_trace["refresh_error_code"] = error_code
             if previous:
                 if evaluation_trace is not None:
                     evaluation_trace["diagnostics_origin"] = "stored_route"
-                logger.warning("Route refresh failed route_key=%s; reusing stale route", key, exc_info=True)
+                logger.warning(
+                    "Route refresh failed route_key=%s error_code=%s; reusing stale route",
+                    key,
+                    error_code,
+                    exc_info=True,
+                )
                 return ResolveRouteResponse(execution_metrics=execution_metrics,
                     route_key=key,
                     route_state="STALE",

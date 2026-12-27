@@ -24,6 +24,18 @@ classification failure/timeout from legitimate absence of eligible sources.
 These limits do not establish a universal individual-validator deadline.
 Prod uses OFF/WARM; explicit authorized FULL/COLD belongs to development.
 
+External discovery uses the provider selected by `SEARCH_PROVIDER`; Source
+Router supports either Exa or Tavily. Common Search applies a process-local
+minimum interval before each provider attempt. The configured initial rate is
+0.8 calls/s, with a 1.25 s spacing and up to 30 s total wait budget per
+provider operation. The pod runs one Uvicorn worker; each replica has its own
+limiter and cooldown. Replica count and rolling updates multiply aggregate
+throughput, while restarts reset state. This is not a provider-account-wide
+quota guarantee. Configure `API_KEY_PROVIDER` in the existing Secret with a
+key for the provider selected by `SEARCH_PROVIDER`. Change the provider and
+corresponding Secret value together, then restart/roll out the deployment.
+There is no automatic switch to another provider.
+
 ## API
 
 `POST /routes/resolve` accepts `topic_code`, `evidence_kind`, `jurisdiction`,
@@ -124,6 +136,6 @@ Persistence variables: `SOURCE_ROUTES_COLLECTION=source_routes_v2`, `SOURCE_DOMA
 
 The search engine uses provide -neutral `primary` and `fallback` profiles. A provide adapter maps those profiles to its own modes and declar whether a fallback exists. The router requests fallback only when primary discovery yields not eligible source; Evidence Search requests it only when full-text retrieval yields too few citable documents. Exa maps `EXA_PRIMARY_MODE=lite` and `EXA_FALLBACK_MODE=auto`; the older `EXA_SEARCH_TYPE_PRIMARY/FALLBACK` variables remain accepted. Tavily defaults to `TAVILY_PRIMARY_DEPTH=advanced` with no fallback; `TAVILY_FALLBACK_DEPTH` can opt into a second search depth. Source Traces include `search_profile`, the current `search_mode`, and the legacy-compatible `search_type` field.
 
-Provider adapters own their URL and credentials: `EXA_API_URL`/`EXA_API_KEY` and `TAVILY_API_URL`/`TAVILY_API_KEY` override defaults. `SEARCH_API_URL` and `API_KEY_PROVIDER` remain as compatibility fallbacks; do not leave an Exa `SEARCH_API_URL` configured when switching to Tavily. Evidence-cache keys include only effective settings of the active adapter. New router documents store `discovery_config`; routes from another provider or a changed policy are neither served fresh nor reused after a failed refresh. Older routes without this field remain readable for the same provider until refreshed.
+Provider adapters own their endpoints (`EXA_API_URL` and `TAVILY_API_URL`, with `SEARCH_API_URL` as a compatibility fallback) and read credentials from the shared `API_KEY_PROVIDER` setting. Do not leave an Exa `SEARCH_API_URL` configured when switching to Tavily. Evidence-cache keys include only effective settings of the active adapter. New router documents store `discovery_config`; routes from another provider or a changed policy are neither served fresh nor reused after a failed refresh. Older routes without this field remain readable for the same provider until refreshed.
 
 `SOURCE_ROUTER_DISCOVERY_MAX_RESULTS` controls the candidates requested by the router (12 application default; 10 in the Kubernetes ConfigMap). The shared search layer respects that value; `SEARCH_PROVIDER_MAX_RESULTS` is a common technical guardrail (50 application default; 10 in the Kubernetes ConfigMaps for Router and Evidence Search), not the functional limit of Evidence Search.

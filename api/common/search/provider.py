@@ -29,3 +29,7 @@ class SearchProvider(ABC):
     async def extract(self, url: str, *, require_live: bool = False) -> ExtractResult:
         """Optional URL extraction capability; providers may leave it unsupported."""
         return ExtractResult(requested_url=url, status="unsupported", error="EXTRACT_UNSUPPORTED")
+
+    def supports_extract(self, *, require_live: bool = False) -> bool:
+        """Return whether extraction performs a provider request for this policy."""
+        return type(self).extract is not SearchProvider.extract

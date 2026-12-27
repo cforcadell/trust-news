@@ -1,6 +1,14 @@
 <a id="bitácora-de-assermetry--siguiente-ciclo"></a>
 # Assermetry Work Log — Next Cycle
 
+## 2026-12-27 — Local search-provider rate limiting
+
+- Added a shared per-process limiter for Common Search operations and retries. The configured start rate is 0.8 calls/s (1.25 s spacing) with a 30 s operation wait budget; 429 responses honor `Retry-After` or apply local jittered backoff. Rate-limit failures remain explicit technical errors.
+- Kubernetes defaults now select Tavily for Source Router and Exa for Evidence Search. Each existing Secret supplies its selected provider's credential through the shared `API_KEY_PROVIDER` key; the key value is provider-specific, not its name. No secret values were changed. Both deployments run one Uvicorn worker per pod, so replicas and rolling updates multiply effective aggregate throughput.
+- Updated Common Search, service and Kubernetes operations documentation. The focused suites passed: 170 tests across Common Search, Source Router and Evidence Search; Kustomize validation passed for local and prod overlays.
+- KIND nodes are available, but the cluster has no Source Router/Evidence Search deployments, ConfigMaps or required Secrets. E2E deployment was not run because its prerequisites (especially provider credentials and S03/local service setup) are absent. No cluster resources were changed.
+- No production deployment, commit or push was performed.
+
 ## 2026-12-26 — Validator type and evidence strategy icons
 
 - Added shared validator identity icons beside names in validation details, the validator catalog and its detail view. The type icon covers each known validator type. Source-based validation adds a distinct icon for official-only search, official-first search or preselected domains.

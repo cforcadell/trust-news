@@ -380,6 +380,28 @@ kubectl rollout restart deployment/source-router -n apis
 kubectl logs deployment/source-router -n apis
 ```
 
+Source Router and Evidence Search can each select Exa or Tavily independently
+through `SEARCH_PROVIDER`. Each service Secret uses the same provider-neutral
+key name, `API_KEY_PROVIDER`; its value must match that service's selected provider.
+Do not put credentials in ConfigMaps or commit populated local secret env files.
+
+Both services use a local per-process limiter, initially enabled at
+`RATE_LIMITING_PER_SECOND=0.8` and `RATE_LIMITING_MAX_WAIT_SECONDS=30`.
+`RATE_LIMITING_ENABLED=false` disables normal spacing but still honors
+provider-mandated 429 cooldowns; invalid rates fail startup when enabled. With
+one Uvicorn worker per pod, this is per pod, not global: multiply
+the rate by the replica count and account for temporary rolling-update pods.
+Restarts reset state, and replicas may make simultaneous first calls. Tune the
+rate against the provider account quota and maintain a safety margin. A 429
+cooldown is local to the process; logs report provider, wait, latency, retry
+and cooldown without recording credentials. Rate-limit wait exhaustion is a
+technical dependency error, not a no-results response. There is no automatic
+cross-provider fallback.
+
+For local Kustomize, add `API_KEY_PROVIDER` with the selected provider's
+credential to each existing unversioned secret env file before applying. Safe
+placeholder examples are adjacent to the overlay configuration.
+
 ---
 
 ## 10. MongoDB: consultations and cleaning

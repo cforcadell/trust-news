@@ -251,7 +251,7 @@ apply_tls_secret kube-system trustnews-origin-tls \
 
 `MONGO_APP_USER` and `MONGO_APP_PWD` must match the user created by MongoDB's bootstrap. After lifting MongoDB the [`k8s-common.md`](k8s-common.md#7-mongodb-bootstrap)'s idepotent procedure is executed.
 
-The Secrets S03 / S07a are provided by the [S03](../security/s03-skaffold.md) and [S07a](../security/s07a-kafka-tls.md) procedures; the names and keys are requirements of the manifesto, not Git credentials generators. The `source-router.env` contains `OPENROUTER_API_KEY` and an Exa credential low `EXA_API_KEY` or `API_KEY_PROVIDER`. Reuse the credentials of other consumers only if the policy of quotation and traceability of the environment allows.
+The Secrets S03 / S07a are provided by the [S03](../security/s03-skaffold.md) and [S07a](../security/s07a-kafka-tls.md) procedures; the names and keys are requirements of the manifesto, not Git credentials generators. The `source-router.env` contains `OPENROUTER_API_KEY` and `API_KEY_PROVIDER` with a credential for the provider selected by `SEARCH_PROVIDER`. Reuse the credentials of other consumers only if the policy of quota and traceability of the environment allows.
 
 Before each Hetzner deployment, check the Secrets from the GitLab preflight (same SHA and tunnel to K3s). For manual validation from the SHA candidate checkout:
 

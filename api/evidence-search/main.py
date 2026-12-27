@@ -33,6 +33,7 @@ from app.acquisition import ExtractionPolicy, acquire_document
 from app.document_store import load_snapshot, save_snapshot
 from app.document_fetcher import MAX_DOCUMENT_BYTES, classify_attempt_outcome, classify_fetch_outcome, fetch_main_text
 from common.search import extract_with_provider, get_search_plan, search_with_provider
+from common.search import get_search_provider, initialize_rate_limiter
 
 load_dotenv()
 
@@ -91,6 +92,19 @@ UNUSABLE_HISTORY_SUCCESS_TTL_SECONDS = int(
 )
 UNUSABLE_HISTORY_POLICY = os.getenv("EVIDENCE_UNUSABLE_HISTORY_POLICY", "fetch-outcomes-v1")
 _recent_unusable_urls: Dict[str, float] = {}
+
+
+def provider_failure_response(errors: List[Dict[str, str]]) -> tuple[int, str]:
+    error_codes = {item.get("error_code") for item in errors}
+    if error_codes & {"PROVIDER_RATE_LIMITED", "RATE_LIMIT_WAIT_TIMEOUT"}:
+        return 503, "EVIDENCE_PROVIDER_RATE_LIMITED"
+    if error_codes & {
+        "PROVIDER_TIMEOUT", "PROVIDER_NETWORK_ERROR", "PROVIDER_TRANSPORT_ERROR",
+        "PROVIDER_UNAVAILABLE",
+    }:
+        return 503, "EVIDENCE_PROVIDER_UNAVAILABLE"
+    return 502, "EVIDENCE_PROVIDER_FAILED"
+
 
 QUERY_OPERATIONAL_TERMS = {
     "comprobar", "comprobacion", "confirmar", "confirmacion", "evidencia", "evidencias",
@@ -1357,6 +1371,9 @@ async def startup_event():
     """Initialize Mongo collections and indexes when the FastAPI app starts."""
     # Create the shared Mongo client and bind the collections used by handlers.
     global mongo_client, db, cache_collection, unusable_url_collection, document_collection
+    search_provider = SEARCH_PROVIDER or "tavily"
+    get_search_provider(search_provider)
+    initialize_rate_limiter("evidence-search", search_provider)
     mongo_client = AsyncIOMotorClient(MONGO_URI)
     db = mongo_client[MONGO_DBNAME]
     cache_collection = db[MONGO_CACHE_COLLECTION]
@@ -1608,9 +1625,17 @@ async def search_evidence(req: EvidenceSearchRequestV2, request: Request = None)
             trace_request["status"] = "FAILED"
             trace_request["error_type"] = type(e).__name__
             trace_request["error"] = str(e) or e.__class__.__name__
+            trace_request["error_code"] = getattr(e, "error_code", None) or "PROVIDER_FAILED"
+            trace_request["http_status"] = getattr(e, "status_code", None)
             trace_request["outcome"] = "ERROR"
             logger.warning(f"[evidence-search] search provider failed provider='{provider_name}' query='{query}': {e}")
-            provider_errors.append({"provider": provider_name, "query": query, "error": str(e) or e.__class__.__name__})
+            provider_errors.append({
+                "provider": provider_name,
+                "query": query,
+                "error": str(e) or e.__class__.__name__,
+                "error_code": getattr(e, "error_code", None) or "PROVIDER_FAILED",
+                "http_status": str(getattr(e, "status_code", None) or ""),
+            })
         finally:
             trace_request["completed_at"] = iso(utc_now())
             trace_request["duration_ms"] = round((time.perf_counter() - call_started) * 1000, 3)
@@ -1622,6 +1647,7 @@ async def search_evidence(req: EvidenceSearchRequestV2, request: Request = None)
 
     # Zero results is valid. Zero successful requests is a dependency failure.
     if search_requests and successful_searches == 0 and not fallback_search_type:
+        failure_status, failure_code = provider_failure_response(provider_errors)
         failed_provider_trace = {
             "provider": provider_name,
             "cache_hit": False,
@@ -1630,9 +1656,10 @@ async def search_evidence(req: EvidenceSearchRequestV2, request: Request = None)
             "summary": provider_trace_summary(trace_requests),
         }
         raise HTTPException(
-            status_code=502,
+            status_code=failure_status,
             detail={
-                "code": "EVIDENCE_PROVIDER_FAILED", "message": "All evidence provider requests failed",
+                "code": failure_code,
+                "message": "All evidence provider requests failed",
                 "provider": provider_name, "errors": provider_errors, "search_policy": effective_search_policy,
                 "evaluation_capture": project_evaluation({"provider_trace": failed_provider_trace}, capture_policy,
                     stage="retrieval", order_id=capture_order_id,
@@ -1859,7 +1886,16 @@ async def search_evidence(req: EvidenceSearchRequestV2, request: Request = None)
                 trace_request["status"] = "FAILED"
                 trace_request["error_type"] = type(exc).__name__
                 trace_request["error"] = str(exc) or exc.__class__.__name__
+                trace_request["error_code"] = getattr(exc, "error_code", None) or "PROVIDER_FAILED"
+                trace_request["http_status"] = getattr(exc, "status_code", None)
                 trace_request["outcome"] = "ERROR"
+                provider_errors.append({
+                    "provider": provider_name,
+                    "query": fallback_request["query"],
+                    "error": str(exc) or exc.__class__.__name__,
+                    "error_code": getattr(exc, "error_code", None) or "PROVIDER_FAILED",
+                    "http_status": str(getattr(exc, "status_code", None) or ""),
+                })
                 logger.warning(
                     f"[evidence-search] policy-safe refill provider failed "
                     f"provider='{provider_name}' query='{fallback_request['query']}': {exc}"
@@ -1969,7 +2005,16 @@ async def search_evidence(req: EvidenceSearchRequestV2, request: Request = None)
                 trace_request["outcome"] = "RESULTS" if returned else "EMPTY"
             except Exception as exc:
                 trace_request.update(status="FAILED", error_type=type(exc).__name__,
-                                     error=str(exc) or exc.__class__.__name__, outcome="ERROR")
+                                     error=str(exc) or exc.__class__.__name__,
+                                     error_code=getattr(exc, "error_code", None) or "PROVIDER_FAILED",
+                                     http_status=getattr(exc, "status_code", None), outcome="ERROR")
+                provider_errors.append({
+                    "provider": provider_name,
+                    "query": seed["query"],
+                    "error": str(exc) or exc.__class__.__name__,
+                    "error_code": getattr(exc, "error_code", None) or "PROVIDER_FAILED",
+                    "http_status": str(getattr(exc, "status_code", None) or ""),
+                })
             finally:
                 trace_request["completed_at"] = iso(utc_now())
                 trace_request["duration_ms"] = round((time.perf_counter() - call_started) * 1000, 3)
@@ -2001,12 +2046,14 @@ async def search_evidence(req: EvidenceSearchRequestV2, request: Request = None)
             domain_resolution["fallback_reason"] = "INSUFFICIENT_CITABLE_SOURCES"
 
     if search_requests and successful_searches == 0:
+        failure_status, failure_code = provider_failure_response(provider_errors)
         failed_provider_trace = {
             "provider": provider_name, "cache_hit": False, "capture_status": "CAPTURED",
             "requests": trace_requests, "summary": provider_trace_summary(trace_requests),
         }
-        raise HTTPException(status_code=502, detail={
-            "code": "EVIDENCE_PROVIDER_FAILED", "message": "All evidence provider requests failed",
+        raise HTTPException(status_code=failure_status, detail={
+            "code": failure_code,
+            "message": "All evidence provider requests failed",
             "provider": provider_name, "errors": provider_errors,
             "search_policy": effective_search_policy, "evaluation_capture": project_evaluation({"provider_trace": failed_provider_trace}, capture_policy,
                     stage="retrieval", order_id=capture_order_id,

@@ -8,6 +8,22 @@ The code default for acquisition is DIRECT; the current Kubernetes ConfigMap
 selects SMART. Runtime settings and per-response extraction policy determine
 what was actually used. [Evaluation contract](../../tests/benchmark-viewer-contract.md).
 
+Assertion evidence search and provider extraction use the backend selected by
+`SEARCH_PROVIDER`; Evidence Search supports either Exa or Tavily. The shared Common Search layer
+applies a process-local 0.8 calls/s limit (1.25 s minimum spacing) to external
+attempts, with a 30 s total wait budget per provider operation. Retries consume
+new turns; HTTP 429 responses establish a local cooldown. Each of the current
+two pods runs one Uvicorn worker and has independent limiter state, so their
+aggregate rate can reach 1.6 calls/s. Rolling updates can temporarily increase
+it, and restarts reset state; this is not a global provider-quota guarantee.
+Configure `API_KEY_PROVIDER` in the existing Secret with a key for the provider
+selected by `SEARCH_PROVIDER`. Provider changes require updating the setting
+and matching Secret value; the service does not automatically fail over to
+another provider.
+Tavily's adapter cannot prove live freshness for URL extraction, so validate
+the configured acquisition policy before switching a deployment that requires
+provider-proven live extraction.
+
 ## Contract v2
 
 `POST /search/evidence` receives:

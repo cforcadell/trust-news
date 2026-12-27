@@ -2152,6 +2152,20 @@ async def test_search_endpoint_raises_when_every_provider_call_fails(monkeypatch
     assert provider_trace["requests"][0]["provider_call_id"] == "exa-1"
 
 
+@pytest.mark.parametrize(
+    ("error_code", "expected"),
+    [
+        ("PROVIDER_RATE_LIMITED", (503, "EVIDENCE_PROVIDER_RATE_LIMITED")),
+        ("RATE_LIMIT_WAIT_TIMEOUT", (503, "EVIDENCE_PROVIDER_RATE_LIMITED")),
+        ("PROVIDER_TIMEOUT", (503, "EVIDENCE_PROVIDER_UNAVAILABLE")),
+        ("PROVIDER_NETWORK_ERROR", (503, "EVIDENCE_PROVIDER_UNAVAILABLE")),
+        ("PROVIDER_AUTHENTICATION_FAILED", (502, "EVIDENCE_PROVIDER_FAILED")),
+    ],
+)
+def test_provider_failure_response_preserves_failure_category(error_code, expected):
+    assert evidence.provider_failure_response([{"error_code": error_code}]) == expected
+
+
 def test_evidence_search_does_not_call_source_router():
     source = Path(evidence.__file__).read_text()
     assert "SOURCE_ROUTER_URL" not in source

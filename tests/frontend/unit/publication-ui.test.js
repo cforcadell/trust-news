@@ -97,3 +97,63 @@ test('review button keeps its label for sizing and returns to idle after loading
     assert.equal(button['is-loading'], false);
     assert.equal(button['aria-busy'], 'false');
 });
+
+test('review rows offer an editable category for generated and new assertions', () => {
+    const start = source.indexOf('function assertionDraftRow(');
+    const end = source.indexOf('\n}', start) + 2;
+    const context = vm.createContext({
+        getAssertionId: assertion => assertion.idAssertion,
+        getAssertionCategory: assertion => assertion.categoryId,
+        extractAssertionText: assertion => assertion.text,
+        encodeAssertionDraft: assertion => encodeURIComponent(JSON.stringify(assertion)),
+        safeText: value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;'),
+        t: key => key, categoryLabel: id => `Category ${id}`, CATEGORY_IDS: [1, 2]
+    });
+    vm.runInContext(source.slice(start, end), context);
+    const generated = context.assertionDraftRow({ idAssertion: '1', text: '<claim>', categoryId: 2, topic_code: 'ENERGY' }, 0);
+    assert.match(generated, /<textarea[^>]*>\&lt;claim>/);
+    assert.match(generated, /data-assertion=/);
+    assert.match(generated, /<select class="assertion-category"/);
+    assert.match(generated, /<option value="2" selected>/);
+    const added = context.assertionDraftRow({ idAssertion: '2', text: '', categoryId: 1, topic_code: 'UNKNOWN' }, 1);
+    assert.match(added, /<textarea[^>]*required>/);
+    assert.match(added, /<select class="assertion-category"/);
+});
+
+test('review publication sends category changes without conflicting generated topics', async () => {
+    const start = source.indexOf('async function publishWithAssertions(');
+    const end = source.indexOf('\n}', start) + 2;
+    const original = { idAssertion: '1', assertion_id: 1, assertion_index: 0, text: 'Old', categoryId: 1,
+        topic_code: 'ENERGY', evidence_kind: 'GENERAL', context: { jurisdiction: { scope: 'UNKNOWN' } } };
+    const added = { idAssertion: '2', assertion_id: 2, assertion_index: 1, text: '', categoryId: 1,
+        topic_code: 'UNKNOWN', evidence_kind: 'UNKNOWN', context: { jurisdiction: { scope: 'UNKNOWN' } } };
+    const unchanged = { ...original, idAssertion: '3', assertion_id: 3, assertion_index: 2 };
+    const makeRow = (draft, value, category) => ({
+        dataset: { id: draft.idAssertion, assertion: encodeURIComponent(JSON.stringify(draft)) },
+        querySelector: selector => selector === '.assertion-text' ? { value, focus: () => {} }
+            : selector === '.assertion-category' && category ? { value: category } : null
+    });
+    const rows = [makeRow(original, 'Revised claim', '2'), makeRow(added, 'New claim', '2'),
+        makeRow(unchanged, 'Unchanged category', '1')];
+    const calls = [];
+    const context = vm.createContext({
+        document: { getElementById: id => id === 'newsText' ? { value: 'Article' }
+            : id === 'news-assertions-container' ? { querySelectorAll: () => rows } : null },
+        decodeAssertionDraft: value => JSON.parse(decodeURIComponent(value)),
+        submitPublication: async (route, payload) => calls.push({ route, payload }),
+        getSelectedValidationMode: () => 'LIGHT', newsSourceMetadata: () => ({}),
+        alertMessage: () => assert.fail('Unexpected validation error'), t: key => key
+    });
+    vm.runInContext(source.slice(start, end), context);
+    await context.publishWithAssertions();
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].route, '/orders/publishWithAssertions');
+    assert.equal(calls[0].payload.assertions[0].text, 'Revised claim');
+    assert.equal(calls[0].payload.assertions[0].categoryId, 2);
+    assert.equal(calls[0].payload.assertions[0].topic_code, 'UNKNOWN');
+    assert.equal(calls[0].payload.assertions[0].evidence_kind, 'GENERAL');
+    assert.equal(calls[0].payload.assertions[1].text, 'New claim');
+    assert.equal(calls[0].payload.assertions[1].categoryId, 2);
+    assert.equal(calls[0].payload.assertions[1].topic_code, 'UNKNOWN');
+    assert.equal(calls[0].payload.assertions[2].topic_code, 'ENERGY');
+});

@@ -256,7 +256,7 @@ input[type="text"], input[type="search"], textarea, select {
   font-family: inherit; font-weight: 400;
 }
 input::placeholder, textarea::placeholder { color: var(--text-muted); opacity: 1; }
-#news textarea { display:block; min-height:clamp(240px,32vh,360px); margin:0; font:400 1rem/1.6 Inter,sans-serif; }
+#newsText { display:block; min-height:clamp(240px,32vh,360px); margin:0; font:400 1rem/1.6 Inter,sans-serif; }
 #news .validation-mode-panel { border:0; border-radius:0; background:transparent; padding:0; margin:var(--space-4) 0; }
 #news .blockchain-audit-toggle { font-weight:500; }
 .blockchain-help { margin: 7px 0 0 30px; color: var(--text-secondary); font-size:var(--meta-size); font-weight: 400; line-height: 1.5; }
@@ -428,6 +428,30 @@ input.table-column-filter { min-height:32px; padding:5px 8px; font-size:var(--co
 .validator-name, .validator-identity { display:flex; align-items:center; flex-wrap:wrap; gap:4px; min-width:0; overflow-wrap:anywhere; }
 .validator-identity-icon { display:inline-flex; align-items:center; justify-content:center; flex:none; width:24px; height:24px; color:var(--accent-color); border:1px solid var(--border-color); border-radius:var(--radius-md); background:var(--bg-surface-2); }
 .validator-identity-icon .icon { width:16px; height:16px; }
+.dynamic-panel .assertion-review-table { table-layout:fixed; width:100%; }
+.assertion-review-table .review-id { width:2.5rem; }
+.assertion-review-table .review-category { width:9.5rem; }
+.assertion-review-table .review-action { width:2.75rem; }
+.assertion-review-table :is(th,td) { padding:4px; vertical-align:top; overflow-wrap:anywhere; }
+.assertion-review-table tbody tr:focus-within { background:var(--bg-surface-2); }
+.assertion-editor { display:grid; grid-template-columns:minmax(0,1fr); }
+.assertion-editor > * {
+  grid-area:1 / 1; box-sizing:border-box; width:100%; min-width:0; min-height:2rem;
+  margin:0; padding:5px 8px; border-width:1px; border-style:solid;
+  font:inherit; line-height:1.35; white-space:pre-wrap; overflow-wrap:anywhere;
+}
+.assertion-editor .assertion-text { height:100%; overflow:hidden; resize:none; }
+.assertion-editor .assertion-measure { visibility:hidden; pointer-events:none; }
+/* Preserve the editable line after a trailing newline. */
+.assertion-measure::after { content:"\200b"; }
+.assertion-review-table :is(.assertion-category,.btn-delete-row) {
+  box-sizing:border-box; width:100%; min-width:0; height:2rem; min-height:0; margin:0; padding:3px 6px;
+}
+@media (max-width:600px) {
+  .assertion-review-table .review-id { width:1.75rem; }
+  .assertion-review-table .review-category { width:6.25rem; }
+  .assertion-review-table .review-action { width:2.25rem; }
+}
 .brand-copy .brand-name { display:block; font-size:var(--section-size); line-height:1.1; color:var(--text-primary); }
 .header-title h1 { margin:0; color:var(--text-secondary); font-weight:500; font-size:var(--control-size); line-height:1.25; }
 .visually-hidden { position:absolute !important; width:1px !important; height:1px !important; padding:0 !important; margin:-1px !important; overflow:hidden !important; clip:rect(0,0,0,0) !important; white-space:nowrap !important; border:0 !important; }

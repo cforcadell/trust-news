@@ -833,48 +833,62 @@ async function handleGenerateAssertions() {
 }
 
 function attachAssertionTableEvents(container) {
-
-    // ======================
-    // Borrar fila existente
-    // ======================
-    container.querySelectorAll(".btn-delete-row").forEach(btn => {
-        btn.addEventListener("click", e => {
-            e.target.closest("tr").remove();
-        });
+    container.querySelector("tbody").addEventListener("input", ({ target }) => {
+        if (target.matches(".assertion-text")) {
+            target.nextElementSibling.textContent = target.value;
+        }
     });
+    container.querySelector("tbody")?.addEventListener("click", event => {
+        event.target.closest(".btn-delete-row")?.closest("tr")?.remove();
+    });
+    container.querySelector("#btn-add-assertion")?.addEventListener("click", () => {
+        const rows = [...container.querySelectorAll("tbody tr")];
+        const nextId = Math.max(0, ...rows.map(row => Number(row.dataset.id) || 0)) + 1;
+        const assertion = {
+            idAssertion: String(nextId), assertion_id: nextId, assertion_index: nextId - 1,
+            text: "", categoryId: 1, topic_code: "UNKNOWN", evidence_kind: "UNKNOWN",
+            taxonomy_version: "routing-taxonomy-v2", context: { jurisdiction: { scope: "UNKNOWN" } }
+        };
+        container.querySelector("tbody").insertAdjacentHTML("beforeend", assertionDraftRow(assertion, rows.length));
+        container.querySelector("tbody tr:last-child .assertion-text")?.focus();
+    });
+}
 
+function assertionDraftRow(assertion, index) {
+    const id = getAssertionId(assertion, index + 1);
+    const category = Number(getAssertionCategory(assertion) || 1);
+    const text = safeText(extractAssertionText(assertion));
+    return `<tr data-id="${safeText(id)}" data-assertion="${safeText(encodeAssertionDraft(assertion))}">
+        <td>${safeText(id)}</td>
+        <td><div class="assertion-editor"><textarea class="assertion-text" aria-label="${safeText(t("ui.assertionNumber", { number: id }))}" rows="1" required>${text}</textarea><span class="assertion-measure" aria-hidden="true">${text}</span></div></td>
+        <td><select class="assertion-category" aria-label="${safeText(`${t("ui.category")}: ${t("ui.assertionNumber", { number: id })}`)}">${CATEGORY_IDS.map(value => `<option value="${safeText(value)}" ${Number(value) === category ? "selected" : ""}>${safeText(categoryLabel(value))}</option>`).join("")}</select></td>
+        <td><button type="button" class="btn-delete-row" aria-label="${safeText(t("ui.deleteAssertion", { number: id }))}">✖</button></td>
+    </tr>`;
 }
 
 
 function renderAssertionsTable(container, assertions) {
     container.innerHTML = `
-        <table class="compact-table">
+        <table class="compact-table assertion-review-table">
+            <colgroup><col class="review-id"><col><col class="review-category"><col class="review-action"></colgroup>
             <thead>
                 <tr>
-                    <th>ID</th>
-                    <th>${t("ui.assertion")}</th>
-                    <th>${t("ui.category")}</th>
-                    <th style="width:60px;"></th>
+                    <th scope="col">ID</th>
+                    <th scope="col">${safeText(t("ui.assertion"))}</th>
+                    <th scope="col">${safeText(t("ui.category"))}</th>
+                    <th scope="col"><span class="visually-hidden">${safeText(t("ui.actions"))}</span></th>
                 </tr>
             </thead>
             <tbody>
-                ${assertions.map((a, index) => {
-                    const assertionId = getAssertionId(a, index + 1);
-                    return `
-                    <tr data-id="${safeText(assertionId)}" data-assertion="${safeText(encodeAssertionDraft(a))}">
-                        <td>${safeText(assertionId)}</td>
-                        <td class="assertion-text">${safeText(extractAssertionText(a))}</td>
-                        <td>${safeText(categoryLabel(getAssertionCategory(a) || 1))}</td>
-                        <td><button class="btn-delete-row">✖</button></td>
-                    </tr>`;
-                }).join("")}
+                ${assertions.map(assertionDraftRow).join("")}
             </tbody>
         </table>
 
-        <button id="btn-publish-with-assertions" class="btn btn-tertiary">${t("ui.publishWithAssertions")}</button>
+        <button id="btn-add-assertion" type="button" class="btn-secondary">${safeText(t("ui.addAssertion"))}</button>
+        <button id="btn-publish-with-assertions" type="button" class="btn btn-tertiary">${safeText(t("ui.publishWithAssertions"))}</button>
     `;
 
-    // Conectar el borrado de aserciones sin alterar sus metadatos normalizados.
+    // Keep review actions on the same table used to build the publication payload.
     attachAssertionTableEvents(container);
 
     // -----------------------------
@@ -951,18 +965,27 @@ async function publishWithAssertions() {
 
     // Construir lista de aserciones desde la tabla
     const assertions = [];
-    const rows = container.querySelectorAll("tbody tr");
+    const rows = [...container.querySelectorAll("tbody tr")];
+    const emptyText = rows.map(row => row.querySelector(".assertion-text"))
+        .find(field => !field?.value.trim());
+    if (emptyText) {
+        emptyText.focus();
+        return alertMessage(t("ui.assertionTextRequired"), "error");
+    }
     rows.forEach(row => {
         const originalAssertion = decodeAssertionDraft(row.dataset.assertion);
         const idAssertion = row.dataset.id || originalAssertion.idAssertion || originalAssertion.assertion_id || crypto.randomUUID();
         const textCell = row.querySelector(".assertion-text");
 
         if (textCell) {
+            const categoryId = Number(row.querySelector(".assertion-category")?.value || originalAssertion.categoryId);
             const assertion = {
                 ...originalAssertion,
                 idAssertion: String(idAssertion),
-                text: textCell.innerText.trim(),
-                categoryId: Number(originalAssertion.categoryId)
+                text: textCell.value.trim(),
+                categoryId,
+                topic_code: categoryId === Number(originalAssertion.categoryId)
+                    ? originalAssertion.topic_code : "UNKNOWN"
             };
             if (assertion.assertion_id == null && /^\d+$/.test(String(idAssertion))) {
                 assertion.assertion_id = Number(idAssertion);

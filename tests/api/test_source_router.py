@@ -52,6 +52,7 @@ def profile(source=None, now=None):
     source = source or classified()
     now = now or repository_module.utc_now()
     return models.DomainProfile(
+        eligibility_policy_version=2,
         domain=source.domain,
         source_type=source.source_type,
         authority_level=source.authority_level,
@@ -73,6 +74,7 @@ def route_document(*sources, stale=False):
     now = repository_module.utc_now()
     signature = signatures.build_route_signature(request())
     return models.RouteDocument(
+        eligibility_policy_version=2,
         route_key=signatures.route_key(signature),
         route_signature=signature,
         candidates=[ranking.route_candidate(signature, source) for source in sources],
@@ -970,7 +972,7 @@ async def test_evaluation_trace_records_discovery_decisions_rejections_and_score
     assert query["provider"] == "exa"
     assert query["returned_urls"][0] == "https://idescat.cat/first"
     assert [item["decision"] for item in query["result_decisions"]] == [
-        "RETAINED", "DUPLICATE_DOMAIN", "EMPTY_URL", "RETAINED"]
+        "RETAINED", "RETAINED_DOCUMENT", "EMPTY_URL", "RETAINED"]
     assert trace["rejected_domains"] == [{"domain": "wrong.example", "reasons": ["JURISDICTION_MISMATCH"]}]
     good = next(item for item in trace["classification"] if item["domain"] == "idescat.cat")
     assert good["eligible"] is True
@@ -1114,3 +1116,334 @@ async def test_evaluation_trace_explains_profile_fallback_candidates(monkeypatch
     assert "PROFILE_EXPIRED" in decisions["expired.example"]["precheck_reasons"]
     assert "PROFILE_NOT_FOUND" in decisions["missing.example"]["precheck_reasons"]
     assert {item["domain"] for item in trace["unclassified_domains"]} == set(decisions)
+
+
+@pytest.mark.parametrize('region', ['CT', 'es-ct'])
+def test_shared_region_normalization(region):
+    value = models.ResolveRouteRequest(**request().model_dump(exclude={'jurisdiction'}),
+        jurisdiction={'scope': 'REGION', 'country_code': 'es', 'region_code': region})
+    assert value.jurisdiction.region_code == 'ES-CT'
+
+
+@pytest.mark.parametrize('country,region', [('ZZ', None), ('ES', 'FR-IDF'), ('ES', 'ES-XYZ')])
+def test_shared_iso_validation(country, region):
+    from common.models.protocol_models import JurisdictionContext
+    with pytest.raises(ValueError):
+        JurisdictionContext(scope='REGION' if region else 'COUNTRY', country_code=country, region_code=region)
+
+
+def test_municipal_coverage_requires_same_local_identifier():
+    signature = signatures.build_route_signature(request(jurisdiction={
+        'scope': 'LOCAL', 'country_code': 'ES', 'region_code': 'ES-MD', 'jurisdiction_code': 'ES-MADRID'}))
+    other = classified(jurisdiction={'scope': 'LOCAL', 'country_code': 'ES',
+        'region_code': 'ES-MD', 'jurisdiction_code': 'ES-ALCALA'})
+    assert not eligibility.jurisdiction_is_eligible(signature, other)
+    other.jurisdictions[0].jurisdiction_code = 'ES-MADRID'
+    assert eligibility.jurisdiction_is_eligible(signature, other)
+    regional = classified(jurisdiction={'scope': 'REGION', 'country_code': 'ES', 'region_code': 'ES-MD'})
+    assert eligibility.jurisdiction_is_eligible(signature, regional)
+
+
+def test_unknown_resolution_requires_unambiguous_explicit_location():
+    from common.jurisdiction import resolve_context_jurisdiction
+    from common.models.protocol_models import JurisdictionContext, LocationContext
+    unknown = JurisdictionContext(scope='UNKNOWN')
+    location = LocationContext(scope='REGION', country_code='ES', region_code='ES-CT',
+                               origin='explicit', confidence=0.95)
+    assert resolve_context_jurisdiction(unknown, [location]).region_code == 'ES-CT'
+    assert resolve_context_jurisdiction(unknown, [location, location]) is unknown
+    assert resolve_context_jurisdiction(unknown, [location.model_copy(update={'confidence': 0.5})]) is unknown
+    assert resolve_context_jurisdiction(unknown, [location.model_copy(update={'origin': 'inferred'})]) is unknown
+
+
+def test_recovery_query_uses_taxonomy_and_sanitized_context():
+    req = request(discovery_context={'entity_terms': ['statistics site:malicious.example']})
+    query = query_builder.build_recovery_query(signatures.build_route_signature(req), req,
+                                             ['SOURCE_TYPE_INELIGIBLE'])
+    assert 'statistical office' in query
+    assert 'site:' not in query
+    assert 'Spain' in query
+
+
+@pytest.mark.asyncio
+async def test_old_policy_profile_is_not_reused():
+    source = classified()
+    old = profile(source).model_copy(update={'eligibility_policy_version': 0})
+    repo = MemoryRepository()
+    repo.profiles = {old.domain: old}
+    router = service_module.SourceRouterService(repo, settings())
+    assert await router._profile_fallback(signatures.build_route_signature(request()),
+        [old.domain], repository_module.utc_now()) == []
+
+
+@pytest.mark.parametrize('target,coverage,expected', [
+    ({'scope': 'COUNTRY', 'country_code': 'ES'}, {'scope': 'REGION', 'country_code': 'ES', 'region_code': 'ES-CT'}, 'PARTIAL'),
+    ({'scope': 'GLOBAL'}, {'scope': 'COUNTRY', 'country_code': 'JP'}, 'PARTIAL'),
+    ({'scope': 'REGION', 'country_code': 'ES', 'region_code': 'ES-CT'},
+     {'scope': 'LOCAL', 'country_code': 'ES', 'region_code': 'ES-CT', 'jurisdiction_code': 'ES-08019'}, 'PARTIAL'),
+    ({'scope': 'LOCAL', 'country_code': 'ES', 'region_code': 'ES-CT', 'jurisdiction_code': 'ES-08019'},
+     {'scope': 'COUNTRY', 'country_code': 'ES'}, 'FULL'),
+    ({'scope': 'COUNTRY', 'country_code': 'ES'}, {'scope': 'COUNTRY', 'country_code': 'JP'}, 'UNKNOWN'),
+])
+def test_territorial_exploration_retains_actual_coverage(target, coverage, expected):
+    signature = signatures.build_route_signature(request(jurisdiction=target))
+    source = classified(jurisdiction=coverage)
+    assert eligibility.territorial_coverage(signature, source) == expected
+    assert eligibility.jurisdiction_is_eligible(signature, source) == (expected != 'UNKNOWN')
+    assert ranking.route_candidate(signature, source).territorial_coverage == expected
+
+
+def producer_classification():
+    source = classified('publisher.example', authority='OTHER')
+    return source.model_copy(update={'source_type': models.SourceType.COMPANY,
+        'source_data_relationship': 'PRODUCER', 'producer_name': 'Research Group',
+        'relationship_document_urls': ['https://publisher.example/report'],
+        'documents': [models.SourceDocument(url='https://publisher.example/report')]})
+
+
+def test_producer_eligibility_does_not_change_institutional_authority():
+    source = producer_classification()
+    signature = signatures.build_route_signature(request())
+    assert eligibility.is_eligible(signature, source)
+    assert source.authority_level.value == 'OTHER'
+    assert not eligibility.is_eligible(signature, source.model_copy(update={'relationship_document_urls': []}))
+    assert not eligibility.is_eligible(signature, source.model_copy(update={'topic_match': models.MatchLevel.PARTIAL}))
+    assert not eligibility.is_eligible(signatures.build_route_signature(request(evidence_kind='LEGAL_TEXT')), source)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('declared_url,entity,accepted', [
+    ('https://publisher.example/report', 'Research Group', True),
+    ('https://publisher.example/invented', 'Research Group', False),
+    ('https://publisher.example/report', 'Different Group', False),
+])
+async def test_producer_requires_explicit_entity_and_discovered_document(monkeypatch, declared_url, entity, accepted):
+    raw = producer_classification().model_dump(mode='json')
+    raw['relationship_document_urls'] = [declared_url]
+    async def complete(*args):
+        return SimpleNamespace(content=json.dumps({'classifications': [raw]}))
+    monkeypatch.setattr(classifier, 'acomplete', complete)
+    req = request(discovery_context={'source_entity_terms': [entity], 'claim_text': 'The report states a value.'})
+    candidate = models.CandidateSource(domain='publisher.example', url='https://publisher.example/report')
+    if accepted:
+        result = await classifier.classify_candidates(signatures.build_route_signature(req), req, [candidate], settings())
+        assert result[0].documents[0].url == candidate.url
+        routed = ranking.rank_sources([ranking.route_candidate(signatures.build_route_signature(req), result[0])],
+            {candidate.domain: profile(result[0])}, 'es', 1)[0]
+        from common.models.evidence_models import PreferredSource
+        assert PreferredSource.model_validate(routed.model_dump()).source_data_relationship == 'PRODUCER'
+    else:
+        result = await classifier.classify_candidates(signatures.build_route_signature(req), req, [candidate], settings())
+        assert len(result) == 1 and not result.failed_domains
+        assert result[0].source_data_relationship == 'UNKNOWN'
+        assert result[0].relationship_document_urls == []
+        assert result.relationship_warnings
+        assert not eligibility.is_eligible(signatures.build_route_signature(req), result[0])
+
+
+@pytest.mark.asyncio
+async def test_discovery_retains_specific_documents_from_later_queries(monkeypatch):
+    async def search(provider, query, limit, **kwargs):
+        if 'specific report' in query:
+            return {'results': [{'url': f'https://publisher.example/report-{n}', 'title': 'Report'} for n in range(8)]}
+        return {'results': [{'url': 'https://publisher.example/', 'title': 'Home'},
+                            {'url': 'https://publisher.example/archive', 'title': 'Archive'}]}
+    monkeypatch.setattr(service_module, 'search_with_provider', search)
+    router = service_module.SourceRouterService(MemoryRepository(), settings())
+    req = request(discovery_context={'entity_terms': ['Research Group'], 'search_terms': ['specific report']})
+    candidates = await router._discover(req)
+    assert len(candidates) == 1
+    assert len(candidates[0].documents) == 5
+    assert candidates[0].url == 'https://publisher.example/report-0'
+    assert [d.url for d in candidates[0].documents] == [f'https://publisher.example/report-{n}' for n in range(5)]
+
+
+def test_relationship_changes_invalidate_context_cache():
+    a = request(discovery_context={'source_entity_terms': ['Producer A'], 'claim_text': 'Report A'})
+    b = request(discovery_context={'source_entity_terms': ['Producer B'], 'claim_text': 'Report A'})
+    assert signatures.route_key(signatures.build_route_signature(a)) != signatures.route_key(signatures.build_route_signature(b))
+
+
+def test_producer_relation_is_route_specific_and_prioritized():
+    source = producer_classification()
+    sig = signatures.build_route_signature(request())
+    primary = ranking.route_candidate(sig, source)
+    official = classified()
+    general = ranking.route_candidate(sig, official)
+    assert primary.base_score < general.base_score
+    results = ranking.rank_sources([general, primary],
+        {source.domain: profile(source), official.domain: profile(official)}, 'es', 1)
+    assert results[0].domain == source.domain
+    assert 'source_data_relationship' not in profile(source).model_dump()
+    assert ranking.route_candidate(sig, classified(source.domain)).source_data_relationship == 'UNKNOWN'
+
+
+def test_unknown_source_coverage_does_not_hide_later_known_global_candidate():
+    source = classified()
+    from common.models.protocol_models import JurisdictionContext
+    source.jurisdictions = [JurisdictionContext(scope='UNKNOWN'),
+                            JurisdictionContext(scope='COUNTRY', country_code='JP')]
+    signature = signatures.build_route_signature(request(jurisdiction={'scope': 'GLOBAL'}))
+    assert eligibility.jurisdiction_is_eligible(signature, source)
+    assert eligibility.territorial_coverage(signature, source) == 'PARTIAL'
+
+
+@pytest.mark.asyncio
+async def test_force_refresh_bypasses_common_search_cache(monkeypatch):
+    from common.search.cache import MemorySearchCache, SearchCacheSettings
+    cache, calls = MemorySearchCache(), []
+    router = service_module.SourceRouterService(MemoryRepository(), settings())
+    async def resolve(*args, **kwargs):
+        async def load():
+            calls.append(True)
+            return {'results': [{'url': f'https://example.test/{len(calls)}'}]}
+        return await cache.get_or_load('query', load, SearchCacheSettings())
+    monkeypatch.setattr(router, '_resolve', resolve)
+    assert (await router.resolve(request()))[1] == 'MISS'
+    assert (await router.resolve(request(), force_refresh=True))[1] == 'BYPASS'
+    value, status = await router.resolve(request())
+    assert status == 'HIT' and value['results'][0]['url'].endswith('/1')
+    assert len(calls) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('relationship', [
+    {'source_data_relationship': 'PRODUCER', 'producer_name': 'Statistical Office',
+     'relationship_document_urls': ['https://official.example/report']},
+    {'source_data_relationship': 'PRODUCER', 'producer_name': 'Statistical Office',
+     'relationship_document_urls': []},
+    {'source_data_relationship': 'PRODUCER', 'producer_name': 'Statistical Office',
+     'relationship_document_urls': ['https://invented.example/report']},
+    {'source_data_relationship': 'UNRECOGNIZED', 'producer_name': None},
+    {'source_data_relationship': 'SECONDARY', 'relationship_document_urls': 'bad-list'},
+])
+async def test_invalid_optional_relationship_keeps_official_source_without_retry(monkeypatch, relationship):
+    calls = []
+    raw = classified('official.example').model_dump(mode='json')
+    raw.update(relationship)
+    async def complete(*args):
+        calls.append(args[1])
+        return SimpleNamespace(content=json.dumps({'classifications': [raw]}))
+    monkeypatch.setattr(classifier, 'acomplete', complete)
+    req = request()
+    result = await classifier.classify_candidates(signatures.build_route_signature(req), req,
+        [models.CandidateSource(domain='official.example', url='https://official.example/report')], settings())
+    assert len(calls) == 1 and not result.failed_domains
+    assert result[0].source_data_relationship == 'UNKNOWN'
+    assert result[0].producer_name == '' and result[0].relationship_document_urls == []
+    assert result[0].source_type == models.SourceType.STATISTICAL_OFFICE
+    assert eligibility.is_eligible(signatures.build_route_signature(req), result[0])
+    assert result.relationship_warnings[0]['domain'] == 'official.example'
+
+
+@pytest.mark.asyncio
+async def test_compact_decision_schema_and_server_owned_documents(monkeypatch):
+    requests = []
+    raw = classified('official.example').model_dump(mode='json')
+    raw['documents'] = [{'url': 'https://invented.example/replacement', 'snippet': 'untrusted'}]
+    raw['provider_score'] = 1
+    raw['territorial_coverage'] = 'FULL'
+    async def complete(*args):
+        requests.append(args[1])
+        return SimpleNamespace(content=json.dumps({'classifications': [raw]}))
+    monkeypatch.setattr(classifier, 'acomplete', complete)
+    req = request()
+    candidate = models.CandidateSource(domain='official.example', url='https://official.example/report',
+        title='Original report', snippet='Original discovery hint', provider_score=0.25,
+        provider_metadata={'opaque': 'x' * 10000})
+    result = await classifier.classify_candidates(signatures.build_route_signature(req), req, [candidate], settings())
+    schema = requests[0].response_schema
+    properties = schema['$defs']['ClassificationDecision']['properties']
+    assert not {'documents', 'territorial_coverage', 'provider_score'} & properties.keys()
+    assert 'SourceDocument' not in schema['$defs']
+    payload = json.loads(requests[0].prompt.split('Input:\n', 1)[1].split('\nUse ISO', 1)[0])
+    assert set(payload['candidates'][0]) == {'domain', 'documents'}
+    assert 'opaque' not in requests[0].prompt
+    assert result[0].documents[0].url == candidate.url
+    assert result[0].documents[0].snippet == candidate.snippet
+    assert result[0].provider_score == 0.25
+    assert result[0].territorial_coverage == 'UNKNOWN'
+
+
+@pytest.mark.asyncio
+async def test_profile_recovery_precedes_additional_discovery_and_preserves_age(monkeypatch):
+    source = classified('official.example')
+    saved = profile(source)
+    repo = MemoryRepository(profiles={source.domain: saved})
+    original = saved.model_dump()
+    router = service_module.SourceRouterService(repo, settings())
+    calls = []
+    async def search(*args, **kwargs):
+        calls.append('search')
+        return {'results': [{'url': 'https://official.example/report', 'title': 'Specific report'}]}
+    async def fail(*args, **kwargs):
+        calls.append('classify')
+        raise LLMResponseError('invalid core fields')
+    monkeypatch.setattr(service_module, 'search_with_provider', search)
+    monkeypatch.setattr(service_module, 'classify_candidates', fail)
+    trace = {}
+    result = await router.resolve(request(), evaluation_trace=trace)
+    assert calls == ['search', 'classify']
+    assert result.diagnostic_code == 'PROFILE_FALLBACK'
+    assert not result.diagnostics.recovery_attempted
+    assert result.sources[0].documents[0].url == 'https://official.example/report'
+    assert result.sources[0].source_data_relationship == 'UNKNOWN'
+    assert repo.profiles[source.domain].model_dump() == original
+    assert trace['profile_fallback_candidates'][0]['decision'] == 'REUSED'
+
+
+@pytest.mark.asyncio
+async def test_cold_does_not_use_profiles_to_skip_recovery(monkeypatch):
+    source = classified('official.example')
+    repo = MemoryRepository(profiles={source.domain: profile(source)})
+    original = repo.profiles[source.domain].model_dump()
+    router = service_module.SourceRouterService(repo, settings())
+    calls = []
+    async def search(*args, **kwargs):
+        calls.append('search')
+        return {'results': [{'url': 'https://official.example/report'}]}
+    async def fail(*args, **kwargs):
+        raise LLMResponseError('invalid core fields')
+    monkeypatch.setattr(service_module, 'search_with_provider', search)
+    monkeypatch.setattr(service_module, 'classify_candidates', fail)
+    result = await router.resolve(request(), force_refresh=True)
+    assert calls == ['search', 'search']
+    assert not result.sources and not result.diagnostics.fallback_domains
+    assert result.diagnostics.recovery_attempted
+    assert repo.profiles[source.domain].model_dump() == original
+
+
+@pytest.mark.asyncio
+async def test_recovery_profiles_append_trace_and_exclude_expired_profiles(monkeypatch):
+    old, valid = classified('expired.example'), classified('recent.example')
+    profiles = {s.domain: profile(s) for s in [old, valid]}
+    profiles[old.domain].last_verified_at -= timedelta(days=40)
+    repo = MemoryRepository(profiles=profiles)
+    router = service_module.SourceRouterService(repo, settings())
+    calls = []
+    async def search(*args, **kwargs):
+        domain = old.domain if not calls else valid.domain
+        calls.append(domain)
+        return {'results': [{'url': f'https://{domain}/report'}]}
+    async def classify(*args, **kwargs):
+        return classifier.ClassificationResults([], [item.domain for item in args[2]])
+    monkeypatch.setattr(service_module, 'search_with_provider', search)
+    monkeypatch.setattr(service_module, 'classify_candidates', classify)
+    trace = {}
+    result = await router.resolve(request(), evaluation_trace=trace)
+    assert calls == [old.domain, valid.domain]
+    assert [s.domain for s in result.sources] == [valid.domain]
+    decisions = {d['domain']: d for d in trace['profile_fallback_candidates']}
+    assert decisions[old.domain]['decision'] == 'PRECHECK_REJECTED'
+    assert decisions[valid.domain]['decision'] == 'REUSED'
+    assert result.sources[0].documents[0].url == 'https://recent.example/report'
+
+
+def test_decision_payload_omits_repeated_discovery_text():
+    source = classified('official.example')
+    source.documents = [models.SourceDocument(url=f'https://official.example/report-{n}',
+        title='Discovered report', snippet='x' * 2000) for n in range(5)]
+    expanded = source.model_dump(mode='json')
+    compact = models.ClassificationDecision.model_validate({k: v for k, v in expanded.items()
+        if k not in {'documents', 'territorial_coverage', 'provider_score'}}).model_dump(mode='json')
+    assert len(json.dumps(compact)) < len(json.dumps(expanded)) / 4

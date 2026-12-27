@@ -45,6 +45,13 @@ def format_evidences_for_prompt(evidences: Optional[List[Dict[str, Any]]]) -> st
             f"url: {source.get('url', '')}",
             f"domain: {source.get('domain', '')}",
             f"source_type: {source.get('source_type', '')}",
+            f"source_data_relationship: {source.get('source_data_relationship', 'UNKNOWN')}",
+            f"producer_name: {source.get('producer_name', '')}",
+            f"territorial_coverage: {source.get('territorial_coverage', 'UNKNOWN')}",
+            "Routing metadata describes discovery. Verify the cited document supports the requested data. "
+            "A producer document can establish what its author published. Assess independent corroboration "
+            "and methodology before treating it as confirmation of the underlying fact. "
+            "PARTIAL territorial coverage cannot alone establish a broader aggregate.",
             f"trust_score: {source.get('trust_score', '')}",
             f"why_selected: {source.get('why_selected', '')}",
         ]

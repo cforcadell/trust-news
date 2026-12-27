@@ -7,6 +7,7 @@ from typing import Annotated, Any, Dict, List, Literal, Optional
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
 
+from common.jurisdiction import normalize_jurisdiction, validate_iso_jurisdiction
 from common.models.evaluation import EvaluationContext
 from common.category_catalog import CATEGORY_CATALOG_PROMPT, CATEGORY_IDS, validate_category_id
 from common.search.normalization import normalize_domain
@@ -74,6 +75,11 @@ class JurisdictionContext(BaseModel):
     jurisdiction_code: Optional[str] = Field(default=None, pattern=r"^[A-Z][A-Z0-9._-]{1,31}$")
     applicable_country_codes: List[str] = Field(default_factory=list)
 
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_codes(cls, value):
+        return normalize_jurisdiction(value)
+
     @field_validator("country_code", "region_code", "jurisdiction_code", mode="before")
     @classmethod
     def upper_codes(cls, value: Any) -> Any:
@@ -91,6 +97,7 @@ class JurisdictionContext(BaseModel):
 
     @model_validator(mode="after")
     def validate_codes_for_scope(self):
+        validate_iso_jurisdiction(self.country_code, self.region_code)
         if self.scope in {JurisdictionScope.GLOBAL, JurisdictionScope.UNKNOWN}:
             if self.country_code or self.region_code or self.jurisdiction_code or self.applicable_country_codes:
                 raise ValueError(f"{self.scope.value} jurisdiction cannot contain codes")

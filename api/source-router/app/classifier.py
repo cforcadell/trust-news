@@ -5,14 +5,14 @@ import os
 
 import httpx
 
-from pydantic import ValidationError
-
+from common.models.evidence_models import SourceRelationshipMetadata
+from common.jurisdiction import JURISDICTION_CODE_RULES, normalize_jurisdiction
 from common.llm import LLMProviderError, LLMRequest, LLMResponseError, acomplete, parse_structured_json
 from common.routing_taxonomy import AuthorityLevel
-from common.search.normalization import normalize_domain
+from common.search.normalization import normalize_domain, normalize_url
 
 from .config import Settings
-from .models import CandidateSource, ClassificationBatch, ResolveRouteRequest, RouteSignature, SourceClassification
+from .models import CandidateSource, ClassificationBatch, ResolveRouteRequest, RouteSignature, SourceClassification, ClassificationDecision
 from .signatures import route_key
 
 
@@ -22,11 +22,12 @@ logger = logging.getLogger(__name__)
 class ClassificationResults(list):
     """Valid classifications plus unresolved domains for retries and auditing."""
 
-    def __init__(self, values, failed_domains, usage=None, *, timed_out=False):
+    def __init__(self, values, failed_domains, usage=None, *, timed_out=False, relationship_warnings=None):
         super().__init__(values)
         self.failed_domains = sorted(failed_domains)
         self.usage = usage or []
         self.timed_out = timed_out
+        self.relationship_warnings = relationship_warnings or []
 
 
 class ClassificationTimeoutError(LLMProviderError):
@@ -44,29 +45,34 @@ def normalize_classification(row):
     jurisdictions = result.get("jurisdictions")
     if not isinstance(jurisdictions, list):
         return result
-    result["jurisdictions"] = []
-    for value in jurisdictions:
-        if not isinstance(value, dict):
-            result["jurisdictions"].append(value)
-            continue
-        value = dict(value)
-        scope = str(value.get("scope") or "").strip().upper()
-        value["scope"] = scope
-        country = str(value.get("country_code") or "").strip().upper()
-        code = str(value.get("jurisdiction_code") or "").strip().upper()
-        region = str(value.get("region_code") or "").strip().upper()
-        if scope == "COUNTRY" and country:
-            if code == country:
-                value["jurisdiction_code"] = None
-            countries = value.get("applicable_country_codes")
-            if isinstance(countries, list) and countries and all(
-                str(item).strip().upper() == country for item in countries
-            ):
-                value["applicable_country_codes"] = []
-        elif scope == "REGION" and region and code == region:
-            value["jurisdiction_code"] = None
-        result["jurisdictions"].append(value)
+    result["jurisdictions"] = [normalize_jurisdiction(value) for value in jurisdictions]
     return result
+
+
+def validated_relationship(row, documents, cited_names):
+    """Drop an unsupported optional relationship without weakening base eligibility."""
+    unknown = SourceRelationshipMetadata().model_dump()
+    try:
+        relation = SourceRelationshipMetadata.model_validate({
+            name: row[name] for name in SourceRelationshipMetadata.model_fields if name in row})
+    except ValueError:
+        return unknown, "RELATIONSHIP_SCHEMA_INVALID"
+    discovered = {normalize_url(d.url): d.url for d in documents}
+    try:
+        if any(normalize_url(url) not in discovered for url in relation.relationship_document_urls):
+            return unknown, "RELATIONSHIP_URL_NOT_DISCOVERED"
+    except ValueError:
+        return unknown, "RELATIONSHIP_URL_NOT_DISCOVERED"
+    if relation.source_data_relationship == "PRODUCER":
+        names = {name.strip().casefold(): name for name in cited_names}
+        if relation.producer_name.strip().casefold() not in names:
+            return unknown, "PRODUCER_ENTITY_NOT_CITED"
+        if not relation.relationship_document_urls:
+            return unknown, "PRODUCER_DOCUMENT_MISSING"
+        relation.producer_name = names[relation.producer_name.strip().casefold()]
+    relation.relationship_document_urls = list(dict.fromkeys(
+        discovered[normalize_url(url)] for url in relation.relationship_document_urls))
+    return relation.model_dump(), None
 
 
 CLASSIFIER_PROMPT = """You classify discovered web sources for routing factual evidence searches.
@@ -84,6 +90,19 @@ The only allowed authority_level values are: {authority_levels}.
 Use these exact authority_level values. For example, use NATIONAL_PRIMARY, never NATIONAL.
 Use only enum values exposed by the JSON schema for every other taxonomy field. Never invent taxonomy values.
 Allowed match values are EXACT, PARTIAL, NONE and UNKNOWN.
+source_data_relationship is PRODUCER, DISTRIBUTOR, SECONDARY or UNKNOWN.
+PRODUCER means the explicitly cited entity produced the requested report/data.
+Use producer_name exactly from claim_metadata.discovery_context.source_entity_terms.
+If no source entity is cited, use UNKNOWN and empty relationship fields, even for
+an official office publishing its own data. Its institutional classification is independent.
+Return decisions only. Never echo documents, snippets, titles, territorial_coverage or provider_score.
+For PRODUCER require an EXACT topic and evidence match and cite supporting URLs
+from this candidate's discovered documents in relationship_document_urls.
+A company can produce original research or statistics without being a government
+institution. Do not upgrade its institutional authority. Do not classify a source
+as PRODUCER merely because it mentions the entity or requested topic.
+DISTRIBUTOR and SECONDARY do not grant primary-source eligibility.
+Never invent URLs. documents are discovery hints, not verified or citable evidence.
 Jurisdiction rules (null means JSON null, not a string):
 - COUNTRY: country_code is required; region_code and jurisdiction_code must be null;
   applicable_country_codes must be [].
@@ -95,7 +114,7 @@ Jurisdiction rules (null means JSON null, not a string):
   region_code must be null; applicable_country_codes lists supported member countries.
 - GLOBAL and UNKNOWN: all codes must be null and applicable_country_codes must be [].
 Use the source's actual coverage. Never invent missing country or membership codes.
-Input:\n{payload}"""
+Input:\n{payload}""" + "\n" + JURISDICTION_CODE_RULES
 
 CLASSIFICATION_MAX_ATTEMPTS = 2
 
@@ -108,10 +127,14 @@ async def classify_candidates(
 ) -> list[SourceClassification]:
     if not candidates:
         return []
+    candidate_documents = {normalize_domain(c.domain): c.retained_documents() for c in candidates}
+    candidate_payloads = [{"domain": normalize_domain(c.domain), "documents": [
+        document.model_dump() for document in candidate_documents[normalize_domain(c.domain)]]}
+        for c in candidates]
     payload = {
         "route_signature": signature.model_dump(),
         "claim_metadata": request.model_dump(),
-        "candidates": [item.model_dump() for item in candidates],
+        "candidates": candidate_payloads,
     }
     prompt = CLASSIFIER_PROMPT.format(
         authority_levels=", ".join(item.value for item in AuthorityLevel),
@@ -121,6 +144,7 @@ async def classify_candidates(
     provider_scores = {normalize_domain(candidate.domain): candidate.provider_score for candidate in candidates}
     accepted: dict[str, SourceClassification] = {}
     usage = []
+    relationship_warnings = []
     key = route_key(signature)
     budget = max(1.0, float(os.getenv("SOURCE_ROUTER_CLASSIFICATION_BUDGET_SECONDS", "90")))
     deadline = asyncio.get_running_loop().time() + budget
@@ -176,14 +200,28 @@ async def classify_candidates(
                     continue
                 try:
                     normalized = normalize_classification(row)
-                    item = SourceClassification.model_validate(normalized)
-                except ValidationError as exc:
+                    normalization_changed = normalized != row
+                    documents = candidate_documents[domain]
+                    relationship, warning = validated_relationship(normalized, documents,
+                        request.discovery_context.source_entity_terms)
+                    decision = ClassificationDecision.model_validate({
+                        **{name: value for name, value in normalized.items()
+                           if name not in {"documents", "territorial_coverage", "provider_score"}},
+                        **relationship,
+                    })
+                    item = SourceClassification.model_validate({**decision.model_dump(),
+                        "documents": [d.model_dump() for d in documents]})
+                    if warning:
+                        relationship_warnings.append({"domain": domain, "reasons": [warning]})
+                        logger.info("Classification optional relationship removed route_key=%s domain=%s reason=%s",
+                                    key, domain, warning)
+                except ValueError as exc:
                     detail = f"{domain}: {exc}"
                     feedback.append(detail)
                     logger.warning("Classification rejected route_key=%s domain=%s attempt=%s errors=%s input=%s",
                                    key, domain, attempt + 1, str(exc)[:2000], json.dumps(row, ensure_ascii=False)[:4000])
                     continue
-                if normalized != row:
+                if normalization_changed:
                     logger.info("Classification normalized redundant jurisdiction codes route_key=%s domain=%s", key, domain)
                 item.provider_score = provider_scores.get(domain)
                 accepted[domain] = item
@@ -197,8 +235,7 @@ async def classify_candidates(
         # and output tokens while the accepted rows are already retained.
         retry_payload = {
             **payload,
-            "candidates": [item.model_dump() for item in candidates
-                           if normalize_domain(item.domain) in missing],
+            "candidates": [item for item in candidate_payloads if item["domain"] in missing],
         }
         prompt = CLASSIFIER_PROMPT.format(
             authority_levels=", ".join(item.value for item in AuthorityLevel),
@@ -217,4 +254,5 @@ async def classify_candidates(
         raise LLMResponseError(
             f"Source classification failed for domains: {', '.join(sorted(missing))}"
         )
-    return ClassificationResults(accepted.values(), missing, usage, timed_out=timed_out)
+    return ClassificationResults(accepted.values(), missing, usage, timed_out=timed_out,
+                                 relationship_warnings=relationship_warnings)

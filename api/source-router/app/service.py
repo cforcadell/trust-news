@@ -6,13 +6,14 @@ from dataclasses import is_dataclass, replace
 from datetime import timedelta
 
 from common.llm import LLMProviderError, LLMResponseError
-from common.search import get_search_plan, search_with_provider
-from common.search.normalization import normalize_domain
+from common.search import get_search_plan, search_with_provider, search_cache_scope
+from common.search.normalization import normalize_domain, normalize_url
+from common.models.evidence_models import SourceDocument
 from common.routing_taxonomy import MatchLevel
 
 from .classifier import ClassificationTimeoutError, classify_candidates
 from .config import Settings
-from .eligibility import eligible_sources
+from .eligibility import eligible_sources, territorial_coverage
 from .evaluation_trace import classification_score_components, ranking_rows, rejection_reasons
 from .models import (
     CandidateSource,
@@ -24,7 +25,7 @@ from .models import (
     RouteDiagnostics,
     SourceClassification,
 )
-from .query_builder import build_discovery_queries, build_generic_discovery_query
+from .query_builder import build_discovery_queries, build_generic_discovery_query, build_recovery_query
 from .ranking import classification_score, rank_sources, route_candidate
 from .repository import SourceRouteRepository, utc_now
 from .signatures import build_route_signature, route_key
@@ -104,11 +105,13 @@ class SourceRouterService:
 
     async def _discover(self, request: ResolveRouteRequest, trace: dict | None = None,
                         search_profile: str = "primary", search_mode: str | None = None,
-                        select_profile: bool = False) -> list[CandidateSource]:
+                        select_profile: bool = False, recovery_reasons=None) -> list[CandidateSource]:
         signature = build_route_signature(request)
         candidates: dict[str, CandidateSource] = {}
         generic_query = build_generic_discovery_query(signature, request)
-        for query in build_discovery_queries(signature, request):
+        queries = ([build_recovery_query(signature, request, recovery_reasons)]
+                   if recovery_reasons else build_discovery_queries(signature, request))
+        for query in queries:
             # Contextual discovery is preferred. The generic taxonomy query is
             # retained as a fallback, but does not consume a provider request
             # after contextual queries already produced candidates.
@@ -133,20 +136,39 @@ class SourceRouterService:
                     query_trace.update(status="FAILED", error_type=type(exc).__name__)
                 raise
             if query_trace is not None:
+                query_trace["provider_cache"] = response.get("provider_cache")
                 query_trace["returned_urls"] = [str(row.get("url") or "") for row in response.get("results") or []]
                 query_trace["outcome"] = "RESULTS" if query_trace["returned_urls"] else "EMPTY"
             logger.info("Discovery route_key=%s provider=%s query=%r requested_results=%s urls=%s",
                         route_key(signature), self.settings.search_provider, query,
                         self.settings.discovery_max_results,
                         [row.get("url") for row in response.get("results") or []])
+            query_documents = {}
             for row in response.get("results") or []:
                 url = str(row.get("url") or "").strip()
                 domain = normalize_domain(url)
                 if query_trace is not None:
                     reason = "EMPTY_URL" if not url else "INVALID_DOMAIN" if not domain else (
-                        "DUPLICATE_DOMAIN" if domain in candidates else "RETAINED")
+                        "RETAINED_DOCUMENT" if domain in candidates else "RETAINED")
                     query_trace["result_decisions"].append({"url": url, "domain": domain or None, "decision": reason})
-                if not url or not domain or domain in candidates:
+                if not url or not domain:
+                    continue
+                try:
+                    document = SourceDocument(url=url, title=str(row.get("title") or "")[:1000],
+                        snippet=str(row.get("content") or row.get("snippet") or "")[:2000])
+                except ValueError:
+                    continue
+                fresh = query_documents.setdefault(domain, [])
+                if normalize_url(url) not in {normalize_url(d.url) for d in fresh} and len(fresh) < 5:
+                    fresh.append(document)
+                if domain in candidates:
+                    candidate = candidates[domain]
+                    known = {normalize_url(d.url) for d in fresh}
+                    candidate.documents = (fresh + [d for d in candidate.documents
+                        if normalize_url(d.url) not in known])[:5]
+                    candidate.url = candidate.documents[0].url
+                    candidate.title = candidate.documents[0].title
+                    candidate.snippet = candidate.documents[0].snippet
                     continue
                 candidates[domain] = CandidateSource(
                     domain=domain,
@@ -155,6 +177,7 @@ class SourceRouterService:
                     snippet=row.get("content") or "",
                     provider_score=row.get("score"),
                     provider_metadata=row.get("provider_metadata") or {},
+                    documents=[document],
                 )
         return list(candidates.values())
 
@@ -169,18 +192,20 @@ class SourceRouterService:
                 trace["trace_error_type"] = type(exc).__name__
         return sources
 
-    async def _profile_fallback(self, signature, domains, now, trace: dict | None = None):
+    async def _profile_fallback(self, signature, domains, now, trace: dict | None = None, *, candidates=()):
         """Reuse only recent, compatible profiles of discovered but failed domains."""
         profiles = await self.repository.get_profiles(list(domains))
+        candidate_documents = {item.domain: item.retained_documents() for item in candidates}
         sources = []
         if trace is not None:
-            trace["profile_fallback_candidates"] = [
+            trace_start = len(trace.get("profile_fallback_candidates", []))
+            trace.setdefault("profile_fallback_candidates", []).extend([
                 {"domain": domain, "precheck_reasons": ["PROFILE_NOT_FOUND"], "decision": "PRECHECK_REJECTED"}
-                for domain in domains if domain not in profiles]
+                for domain in domains if domain not in profiles])
         for profile in profiles.values():
             if trace is not None:
                 reasons = []
-                if profile.profile_version != self.settings.router_version:
+                if profile.profile_version != self.settings.router_version or profile.eligibility_policy_version != 2:
                     reasons.append("PROFILE_VERSION_MISMATCH")
                 if profile.last_verified_at + timedelta(seconds=self.settings.refresh_seconds) <= now:
                     reasons.append("PROFILE_EXPIRED")
@@ -190,7 +215,8 @@ class SourceRouterService:
                     reasons.append("PROFILE_EVIDENCE_KIND_MISMATCH")
                 trace.setdefault("profile_fallback_candidates", []).append({"domain": profile.domain,
                     "precheck_reasons": reasons})
-            if (profile.profile_version != self.settings.router_version
+            if (profile.eligibility_policy_version != 2
+                    or profile.profile_version != self.settings.router_version
                     or profile.last_verified_at + timedelta(seconds=self.settings.refresh_seconds) <= now
                     or signature.topic_code not in profile.topic_codes
                     or signature.evidence_kind not in profile.evidence_kinds):
@@ -200,6 +226,7 @@ class SourceRouterService:
                     "domain", "source_type", "authority_level", "jurisdictions",
                     "topic_codes", "evidence_kinds", "languages", "classification_confidence",
                 }),
+                documents=candidate_documents.get(profile.domain, []),
                 topic_match=MatchLevel.EXACT,
                 evidence_kind_match=MatchLevel.EXACT,
                 reason="Reused previously classified domain profile after classification failure",
@@ -208,7 +235,7 @@ class SourceRouterService:
         eligible = eligible_sources(signature, sources)
         if trace is not None:
             accepted = {source.domain for source in eligible}
-            for item in trace.get("profile_fallback_candidates", []):
+            for item in trace.get("profile_fallback_candidates", [])[trace_start:]:
                 if item["precheck_reasons"]:
                     item["decision"] = "PRECHECK_REJECTED"
                 elif item["domain"] in accepted:
@@ -230,9 +257,10 @@ class SourceRouterService:
             previous = existing.get(item.domain)
             jurisdictions_by_key = {
                 value.routing_key(): value
-                for value in ((previous.jurisdictions if previous else []) + item.jurisdictions)
+                for value in item.jurisdictions
             }
             profiles.append(DomainProfile(
+                eligibility_policy_version=2,
                 domain=item.domain,
                 source_type=item.source_type,
                 authority_level=item.authority_level,
@@ -253,6 +281,11 @@ class SourceRouterService:
 
     async def resolve(self, request: ResolveRouteRequest, *, force_refresh: bool = False,
                       evaluation_trace: dict | None = None) -> ResolveRouteResponse:
+        with search_cache_scope(enabled=not force_refresh):
+            return await self._resolve(request, force_refresh=force_refresh, evaluation_trace=evaluation_trace)
+
+    async def _resolve(self, request: ResolveRouteRequest, *, force_refresh: bool = False,
+                       evaluation_trace: dict | None = None) -> ResolveRouteResponse:
         signature = build_route_signature(request)
         key = route_key(signature)
         now = utc_now()
@@ -261,7 +294,8 @@ class SourceRouterService:
         discovery_config = search_plan["cache_config"]
         # Routes from another backend or search policy must not be served as
         # fresh, preserved during refresh, or reused after a failed refresh.
-        if previous and (previous.discovery_provider != self.settings.search_provider
+        if previous and (previous.eligibility_policy_version != 2
+                         or previous.discovery_provider != self.settings.search_provider
                          or previous.discovery_config is not None
                          and previous.discovery_config != discovery_config):
             previous = None
@@ -289,7 +323,8 @@ class SourceRouterService:
                 request, evaluation_trace,
                 search_mode=primary_search_type,
                 select_profile=search_plan["primary_requires_selection"])
-            diagnostics = RouteDiagnostics(discovered_domains=[item.domain for item in candidates])
+            diagnostics = RouteDiagnostics(discovered_domains=[item.domain for item in candidates],
+                unresolved_jurisdiction=signature.jurisdiction.scope.value == "UNKNOWN")
             if evaluation_trace is not None and candidates:
                 evaluation_trace["classification_provider"] = self.llm_provider
                 evaluation_trace["classification_model"] = self.llm_model
@@ -300,6 +335,8 @@ class SourceRouterService:
                 if classification_timed_out:
                     diagnostics.classification_error_code = "CLASSIFICATION_TIMEOUT"
                 diagnostics.failed_domains = list(getattr(classified, "failed_domains", []))
+                diagnostics.relationship_warnings = [RejectedDomainDetail(**item)
+                    for item in getattr(classified, "relationship_warnings", [])]
                 execution_metrics["usage"].extend(getattr(classified, "usage", []))
                 if evaluation_trace is not None and candidates:
                     evaluation_trace["classification_usage"] = getattr(classified, "usage", [])
@@ -311,11 +348,20 @@ class SourceRouterService:
                 diagnostics.failed_domains = diagnostics.discovered_domains.copy()
                 if evaluation_trace is not None:
                     evaluation_trace["classification_error_type"] = diagnostics.classification_error_code
-            if (fallback_search_type and not eligible_sources(signature, classified)):
+            checked_fallback_domains = set(diagnostics.failed_domains)
+            fallback = [] if force_refresh else await self._profile_fallback(
+                signature, diagnostics.failed_domains, utc_now(), evaluation_trace, candidates=candidates)
+            if ((fallback_search_type or candidates)
+                    and not eligible_sources(signature, classified) and not fallback):
+                diagnostics.recovery_attempted = True
+                diagnostics.recovery_reasons = sorted({reason for item in classified
+                    for reason in rejection_reasons(signature, item)})
                 try:
                     tier_candidates = await self._discover(
                         request, evaluation_trace, search_profile="fallback",
-                        search_mode=fallback_search_type, select_profile=True)
+                        search_mode=fallback_search_type or primary_search_type,
+                        select_profile=bool(fallback_search_type) or search_plan["primary_requires_selection"],
+                        recovery_reasons=diagnostics.recovery_reasons or ["NO_VALID_CLASSIFICATION"])
                     known_domains = {item.domain for item in candidates}
                     new_candidates = [item for item in tier_candidates if item.domain not in known_domains]
                     if new_candidates:
@@ -324,7 +370,14 @@ class SourceRouterService:
                         candidates.extend(new_candidates)
                         classified.extend(auto_classified)
                         execution_metrics["usage"].extend(getattr(auto_classified, "usage", []))
-                        diagnostics.failed_domains.extend(getattr(auto_classified, "failed_domains", []))
+                        new_failed = list(getattr(auto_classified, "failed_domains", []))
+                        diagnostics.failed_domains.extend(new_failed)
+                        diagnostics.relationship_warnings.extend(RejectedDomainDetail(**item)
+                            for item in getattr(auto_classified, "relationship_warnings", []))
+                        if not force_refresh:
+                            fallback.extend(await self._profile_fallback(signature,
+                                [domain for domain in new_failed if domain not in checked_fallback_domains],
+                                utc_now(), evaluation_trace, candidates=new_candidates))
                         if evaluation_trace is not None:
                             evaluation_trace.setdefault("classification_usage", []).extend(
                                 getattr(auto_classified, "usage", []))
@@ -340,10 +393,18 @@ class SourceRouterService:
                 RejectedDomainDetail(domain=item.domain, reasons=rejection_reasons(signature, item))
                 for item in rejected
             ]
+            for detail in diagnostics.rejected_domain_details:
+                for reason in detail.reasons:
+                    diagnostics.rejection_counts[reason] = diagnostics.rejection_counts.get(reason, 0) + 1
             if evaluation_trace is not None:
                 try:
                     evaluation_trace["classification"] = [{
                         "domain": item.domain, "source_type": item.source_type.value,
+                        "source_data_relationship": item.source_data_relationship,
+                        "producer_name": item.producer_name,
+                        "relationship_document_urls": item.relationship_document_urls,
+                        "documents": [d.url for d in item.documents],
+                        "territorial_coverage": territorial_coverage(signature, item),
                         "authority_level": item.authority_level.value, "reason": item.reason,
                         "jurisdictions": [value.model_dump(mode="json") for value in item.jurisdictions],
                         "topic_match": item.topic_match.value,
@@ -365,8 +426,6 @@ class SourceRouterService:
             profiles = await self._profiles_from_classifications(classifications, now)
             await self.repository.save_profiles(profiles)
 
-            fallback = [] if force_refresh else await self._profile_fallback(signature, diagnostics.failed_domains, now,
-                                                                               evaluation_trace)
             diagnostics.fallback_domains = [item.domain for item in fallback]
             if evaluation_trace is not None:
                 evaluation_trace["failed_domains"] = diagnostics.failed_domains.copy()
@@ -410,6 +469,7 @@ class SourceRouterService:
                         evaluation_trace["preserved_domains"].append(old.domain)
                     current.setdefault(old.domain, old)
             route = RouteDocument(
+                eligibility_policy_version=2,
                 route_key=key,
                 route_signature=signature,
                 candidates=list(current.values()),

@@ -32,7 +32,7 @@ from app.chunker import build_context_windows, chunk_text
 from app.acquisition import ExtractionPolicy, acquire_document
 from app.document_store import load_snapshot, save_snapshot
 from app.document_fetcher import MAX_DOCUMENT_BYTES, classify_attempt_outcome, classify_fetch_outcome, fetch_main_text
-from common.search import extract_with_provider, get_search_plan, search_with_provider
+from common.search import search_cache_scope, extract_with_provider, get_search_plan, search_with_provider
 from common.search import get_search_provider, initialize_rate_limiter
 
 load_dotenv()
@@ -474,6 +474,11 @@ def evidence_from_source_v2(
     else:
         relationship_to_origin = "INDEPENDENT"
 
+    source_data_relationship = matched.get("source_data_relationship", "UNKNOWN")
+    if (source_data_relationship == "PRODUCER" and normalize_url(url) not in {
+            normalize_url(item) for item in matched.get("relationship_document_urls") or []}):
+        source_data_relationship = "UNKNOWN"
+
     # Preserve useful provider text and add stable ids for downstream validator prompts.
     evidence = {
         "source_id": f"source-{rank}",
@@ -489,6 +494,11 @@ def evidence_from_source_v2(
         "why_selected": matched.get("reason") or "Matched contextual search policy",
         "profile_version": matched.get("profile_version"),
         "document_type": "UNKNOWN",
+        "territorial_coverage": matched.get("territorial_coverage", "UNKNOWN"),
+        "source_data_relationship": source_data_relationship,
+        "producer_name": matched.get("producer_name", ""),
+        "relationship_document_urls": matched.get("relationship_document_urls", []),
+        "jurisdictions": matched.get("jurisdictions", []),
         "relationship_to_origin": relationship_to_origin,
     }
     return evidence
@@ -549,7 +559,8 @@ def iso(dt: datetime) -> str:
 
 def provider_trace_summary(requests: List[Dict[str, Any]]) -> Dict[str, Any]:
     """Summarize actual provider calls without counting planned/skipped requests."""
-    calls = [item for item in requests if item.get("provider_call_id")]
+    calls = [item for item in requests if item.get("provider_call_id")
+             and (item.get("provider_cache") or {}).get("status") not in {"HIT", "SHARED"}]
     returned_urls = [
         normalize_url(url) or str(url)
         for item in calls
@@ -982,6 +993,23 @@ async def call_search_provider(
         include_domains=include_domains,
         external_source_policy=external_source_policy,
     )
+
+
+def routed_document_candidates(domain_resolution):
+    """Consume Router hints through the existing fetch/SSRF/extraction engine."""
+    results = []
+    for source in domain_resolution.get("preferred_sources") or []:
+        domain = normalize_domain(source.get("domain"))
+        supporting = {normalize_url(url) for url in source.get("relationship_document_urls") or []}
+        documents = sorted(source.get("documents") or [],
+                           key=lambda doc: normalize_url(doc.get("url") or "") not in supporting)
+        for document in documents:
+            if normalize_domain(document.get("url") or "") != domain:
+                continue
+            results.append({"url": document["url"], "title": document.get("title") or "",
+                            "snippet": document.get("snippet") or "",
+                            "retrieval_mode": "router_discovered_document"})
+    return results
 
 
 def merge_search_results(*result_groups: List[Dict[str, Any]], max_sources: int) -> List[Dict[str, Any]]:
@@ -1419,6 +1447,11 @@ async def clear_cache():
 @app.post("/search/evidence", response_model=EvidenceSearchResponseV2,
           dependencies=[Depends(require_internal_route)])
 async def search_evidence(req: EvidenceSearchRequestV2, request: Request = None):
+    with search_cache_scope(enabled=not evaluation_context(request)[0]):
+        return await _search_evidence(req, request)
+
+
+async def _search_evidence(req: EvidenceSearchRequestV2, request: Request = None):
     """Search for evidence supporting a validated assertion payload."""
     cold, run_id = evaluation_context(request)
     capture_policy = request_evaluation_policy(request)
@@ -1533,6 +1566,9 @@ async def search_evidence(req: EvidenceSearchRequestV2, request: Request = None)
     target_citable_sources = min(
         effective_search_policy["max_results"], EVIDENCE_TARGET_CITABLE_SOURCES,
     )
+    if use_local_routing:
+        raw_results = diversify_search_results(routed_document_candidates(domain_resolution),
+            max_sources=max(1, candidate_budget // 2), max_per_domain=5)
     successful_searches = 0
     provider_errors: List[Dict[str, str]] = []
     policy_drops: List[Dict[str, str]] = []
@@ -1573,6 +1609,7 @@ async def search_evidence(req: EvidenceSearchRequestV2, request: Request = None)
                 **primary_kwargs,
             )
             successful_searches += 1
+            trace_request["provider_cache"] = search_results.get("provider_cache")
             provider_returned = search_results.get("results", []) or []
             returned = provider_returned
             dropped_urls = set()
@@ -1837,6 +1874,7 @@ async def search_evidence(req: EvidenceSearchRequestV2, request: Request = None)
                     external_source_policy=fallback_policy,
                     **primary_kwargs,
                 )
+                trace_request["provider_cache"] = search_results.get("provider_cache")
                 provider_returned = search_results.get("results", []) or []
                 returned = provider_returned
                 dropped_urls = set()
@@ -1981,6 +2019,7 @@ async def search_evidence(req: EvidenceSearchRequestV2, request: Request = None)
                     external_source_policy=seed.get("external_source_policy") or "none",
                     search_profile="fallback",
                 )
+                trace_request["provider_cache"] = result.get("provider_cache")
                 returned = result.get("results") or []
                 successful_searches += 1
                 trace_request["returned_urls"] = [str(item.get("url") or "") for item in returned]

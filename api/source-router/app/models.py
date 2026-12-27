@@ -4,6 +4,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from common.models.evidence_models import PreferredSource, RoutingEvidenceMetadata, SourceDocument, SourceRelationshipMetadata
 from common.models.protocol_models import JurisdictionContext
 from common.search.normalization import normalize_domain
 from common.routing_taxonomy import (
@@ -36,16 +37,18 @@ def _normalized_discovery_terms(values: Any) -> list[str]:
 class DiscoveryContext(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    claim_text: str = Field(default="", max_length=6000)
+    source_entity_terms: list[str] = Field(default_factory=list, max_length=5)
     entity_terms: list[str] = Field(default_factory=list, max_length=5)
     search_terms: list[str] = Field(default_factory=list, max_length=6)
 
-    @field_validator("entity_terms", "search_terms", mode="before")
+    @field_validator("entity_terms", "search_terms", "source_entity_terms", mode="before")
     @classmethod
     def normalize_terms(cls, values: Any) -> list[str]:
         return _normalized_discovery_terms(values)
 
     def has_terms(self) -> bool:
-        return bool(self.entity_terms or self.search_terms)
+        return bool(self.entity_terms or self.search_terms or self.source_entity_terms or self.claim_text)
 
 
 class ResolveRouteRequest(BaseModel):
@@ -80,6 +83,7 @@ class CandidateSource(BaseModel):
     snippet: str = ""
     provider_score: float | None = None
     provider_metadata: dict[str, Any] = Field(default_factory=dict)
+    documents: list[SourceDocument] = Field(default_factory=list, max_length=5)
 
     @field_validator("domain", mode="before")
     @classmethod
@@ -89,8 +93,12 @@ class CandidateSource(BaseModel):
             raise ValueError("candidate domain is required")
         return domain
 
+    def retained_documents(self) -> list[SourceDocument]:
+        """Use server-owned discovery hints, including the legacy primary URL."""
+        return self.documents or [SourceDocument(url=self.url, title=self.title[:1000], snippet=self.snippet[:2000])]
 
-class SourceClassification(BaseModel):
+
+class SourceClassificationFields(BaseModel):
     model_config = ConfigDict(extra="forbid")
     domain: str
     source_type: SourceType = SourceType.UNKNOWN
@@ -104,7 +112,6 @@ class SourceClassification(BaseModel):
     semantic_relevance: float = Field(default=0, ge=0, le=1)
     classification_confidence: float = Field(default=0, ge=0, le=1)
     reason: str = ""
-    provider_score: float | None = None
 
     @field_validator("domain", mode="before")
     @classmethod
@@ -137,12 +144,21 @@ class SourceClassification(BaseModel):
         return list(dict.fromkeys(str(value).strip().lower()[:8] for value in values if str(value).strip()))
 
 
+class ClassificationDecision(SourceClassificationFields, SourceRelationshipMetadata):
+    """Model-owned decisions, excluding discovery documents and server scores."""
+
+
+class SourceClassification(SourceClassificationFields, RoutingEvidenceMetadata):
+    provider_score: float | None = None
+
+
 class ClassificationBatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    classifications: list[SourceClassification]
+    classifications: list[ClassificationDecision]
 
 
 class DomainProfile(BaseModel):
+    eligibility_policy_version: int = 0
     model_config = ConfigDict(extra="forbid")
     domain: str
     source_type: SourceType
@@ -170,7 +186,7 @@ class DomainProfile(BaseModel):
         return domain
 
 
-class RouteCandidate(BaseModel):
+class RouteCandidate(RoutingEvidenceMetadata):
     model_config = ConfigDict(extra="forbid")
     domain: str
     topic_match: MatchLevel
@@ -181,19 +197,8 @@ class RouteCandidate(BaseModel):
     base_score: float = Field(ge=0, le=1)
 
 
-class RoutedSource(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    domain: str
-    source_type: SourceType
-    authority_level: AuthorityLevel
-    jurisdictions: list[JurisdictionContext]
-    topic_codes: list[TopicCode]
-    evidence_kinds: list[EvidenceKind]
-    languages: list[str]
-    route_score: float = Field(ge=0, le=1)
-    rank: int = Field(ge=1)
-    reason: str
-    profile_version: str
+class RoutedSource(PreferredSource):
+    pass
 
 
 RouteDiagnosticCode = Literal[
@@ -210,6 +215,11 @@ class RejectedDomainDetail(BaseModel):
 
 
 class RouteDiagnostics(BaseModel):
+    relationship_warnings: list[RejectedDomainDetail] = Field(default_factory=list)
+    unresolved_jurisdiction: bool = False
+    rejection_counts: dict[str, int] = Field(default_factory=dict)
+    recovery_attempted: bool = False
+    recovery_reasons: list[str] = Field(default_factory=list)
     discovered_domains: list[str] = Field(default_factory=list)
     classified_domains: list[str] = Field(default_factory=list)
     rejected_domains: list[str] = Field(default_factory=list)
@@ -220,6 +230,7 @@ class RouteDiagnostics(BaseModel):
 
 
 class RouteDocument(BaseModel):
+    eligibility_policy_version: int = 0
     model_config = ConfigDict(extra="forbid")
     route_key: str
     route_signature: RouteSignature

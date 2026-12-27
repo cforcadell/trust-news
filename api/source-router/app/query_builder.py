@@ -115,3 +115,16 @@ def build_discovery_queries(signature: RouteSignature, request: ResolveRouteRequ
     generic = build_generic_discovery_query(signature, request)
     queries.append(generic)
     return list(dict.fromkeys(query for query in queries if query))
+
+
+def build_recovery_query(signature, request, reasons):
+    """Use rejected capabilities to refine the existing evidence query."""
+    from common.routing_taxonomy import EVIDENCE_SOURCE_TYPES
+    terms = [build_generic_discovery_query(signature, request)]
+    terms.extend(_safe_context_term(value) for value in request.discovery_context.entity_terms[:2])
+    if "SOURCE_TYPE_INELIGIBLE" in reasons or "AUTHORITY_INELIGIBLE" in reasons:
+        terms.extend(sorted(kind.value.replace("_", " ").lower()
+                            for kind in EVIDENCE_SOURCE_TYPES[signature.evidence_kind]))
+    if "JURISDICTION_MISMATCH" in reasons:
+        terms.append("territorial authority official jurisdiction")
+    return " ".join(filter(None, terms))

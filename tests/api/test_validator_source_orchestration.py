@@ -142,6 +142,7 @@ def test_source_router_payload_forwards_contextual_discovery_terms(validator):
     route_payload = validator.source_route_payload(payload)
 
     assert route_payload["discovery_context"] == {
+        "claim_text": "", "source_entity_terms": [],
         "entity_terms": ["Reglamento General de Protección de Datos"],
         "search_terms": ["RGPD fecha de aplicación", "GDPR application date"],
     }
@@ -304,7 +305,7 @@ def test_rag_local_calls_router_then_evidence(validator, monkeypatch, diagnostic
     def post(url, json, timeout):
         calls.append((url, json))
         if "source-router" in url:
-            assert json["discovery_context"] == {"entity_terms": [], "search_terms": []}
+            assert json["discovery_context"] == {"claim_text": "", "source_entity_terms": [], "entity_terms": [], "search_terms": []}
             return Response({"route_key": "k", "route_state": "MISSING", "router_version": "v2", "sources": [routed_source()],
                              "degraded": diagnostic is not None, "diagnostic_code": diagnostic,
                              "diagnostics": {"failed_domains": ["bad.example"] if diagnostic else []}})

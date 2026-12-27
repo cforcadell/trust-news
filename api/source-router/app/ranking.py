@@ -1,5 +1,6 @@
 from common.routing_taxonomy import AuthorityLevel, MatchLevel
 
+from .eligibility import territorial_coverage
 from .models import DomainProfile, RouteCandidate, RoutedSource, RouteSignature, SourceClassification
 
 
@@ -45,6 +46,11 @@ def classification_score(signature: RouteSignature, source: SourceClassification
 
 def route_candidate(signature: RouteSignature, source: SourceClassification) -> RouteCandidate:
     return RouteCandidate(
+        territorial_coverage=territorial_coverage(signature, source),
+        source_data_relationship=source.source_data_relationship,
+        producer_name=source.producer_name,
+        relationship_document_urls=source.relationship_document_urls,
+        documents=source.documents,
         domain=source.domain,
         topic_match=source.topic_match,
         evidence_kind_match=source.evidence_kind_match,
@@ -68,9 +74,14 @@ def rank_sources(
             continue
         language_bonus = 0.03 if language != "unknown" and language in profile.languages else 0.0
         scored.append((min(1.0, candidate.base_score + language_bonus), candidate, profile))
-    scored.sort(key=lambda item: (-item[0], item[1].domain))
+    scored.sort(key=lambda item: (item[1].source_data_relationship != "PRODUCER", -item[0], item[1].domain))
     return [
         RoutedSource(
+            territorial_coverage=candidate.territorial_coverage,
+            source_data_relationship=candidate.source_data_relationship,
+            producer_name=candidate.producer_name,
+            relationship_document_urls=candidate.relationship_document_urls,
+            documents=candidate.documents,
             domain=profile.domain,
             source_type=profile.source_type,
             authority_level=profile.authority_level,

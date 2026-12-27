@@ -1,11 +1,17 @@
 import asyncio
 import email.utils
+import hashlib
+import itertools
+import json
+import threading
 import logging
 import math
 import os
 import random
 from datetime import datetime, timezone
 
+from .cache import read_search_cache_settings, search_response_cache
+from .limits import effective_max_results
 from .errors import SearchConfigurationError, SearchProviderError, SearchRateLimitTimeout
 from .exa import ExaSearchProvider
 from .models import ExtractResult, SearchRequest
@@ -20,6 +26,26 @@ from .rate_limiter import (
 
 _providers: dict[str, SearchProvider] = {"tavily": TavilySearchProvider(), "exa": ExaSearchProvider()}
 logger = logging.getLogger("common.search")
+_provider_identities = {}
+_provider_generations = itertools.count()
+_provider_identity_lock = threading.Lock()
+
+
+def _response_cache_key(provider, request):
+    with _provider_identity_lock:
+        identity = _provider_identities.get(provider.name)
+        if identity is None or identity[0] is not provider:
+            identity = (provider, next(_provider_generations))
+            _provider_identities[provider.name] = identity
+    payload = {
+        "operation": "search", "provider": provider.name, "generation": identity[1],
+        "settings": provider.cache_config(), "request": request.model_dump(),
+        "credential_scope": hashlib.sha256(os.getenv("API_KEY_PROVIDER", "").encode()).hexdigest(),
+    }
+    payload["request"]["max_results"] = effective_max_results(request.max_results)
+    payload["request"]["include_domains"] = sorted(set(request.include_domains))
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
 
 
 def register_search_provider(name: str, provider: SearchProvider) -> None:
@@ -78,10 +104,16 @@ async def search_with_provider(
         search_type=search_type,
         search_profile=search_profile, search_mode=mode,
     )
-    results = await _execute_with_retries(provider, "search", lambda: provider.search(request))
-    return {"results": [item.model_dump(exclude_none=True) for item in results],
-            "search_profile": search_profile, "search_mode": mode,
-            "search_type": mode}
+    request.max_results = effective_max_results(request.max_results)
+    async def load():
+        results = await _execute_with_retries(provider, "search", lambda: provider.search(request))
+        return {"results": [item.model_dump(exclude_none=True) for item in results],
+                "search_profile": search_profile, "search_mode": mode, "search_type": mode}
+    response, status = await search_response_cache.get_or_load(
+        _response_cache_key(provider, request), load, read_search_cache_settings())
+    logger.info("Search response cache provider=%s status=%s scope=local_process", provider.name, status)
+    response["provider_cache"] = {"status": status, "scope": "local_process"}
+    return response
 
 
 def parse_retry_after(value: str | None, *, now: datetime | None = None) -> float | None:

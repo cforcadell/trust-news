@@ -2314,3 +2314,76 @@ async def test_cache_hit_separates_current_calls_from_original_retrieval(monkeyp
     assert response["provider_trace"]["cached_origin_summary"]["calls_attempted"] == 1
     assert response["evidences"][0]["provider_call_ids"] == ["exa-1"]
     search.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_router_document_is_fetched_and_extracted_when_new_search_is_empty(monkeypatch):
+    source = preferred_source()
+    source.update(documents=[{'url': 'https://ine.es/exact-report', 'title': 'Exact report', 'snippet': 'unverified hint'}],
+                  territorial_coverage='PARTIAL')
+    fetched = []
+    async def search(*args, **kwargs):
+        return {'results': []}
+    async def fetch(url, **kwargs):
+        fetched.append(url)
+        text = ' '.join(['La estadística oficial de empleo de Barcelona en 2024 está publicada.'] * 12)
+        return SimpleNamespace(status='ok', error=None, text=text, document_length_chars=len(text))
+    monkeypatch.setattr(evidence, 'cache_collection', None)
+    monkeypatch.setattr(evidence, 'EVIDENCE_FETCH_FULL_TEXT', True)
+    monkeypatch.setattr(evidence, 'search_with_provider', search)
+    monkeypatch.setattr(evidence, 'fetch_main_text', fetch)
+    response = await evidence.search_evidence(request('LOCAL', [source]))
+    assert 'https://ine.es/exact-report' in fetched
+    item = response['evidences'][0]
+    assert item['url'] == 'https://ine.es/exact-report'
+    assert item['citation_status'] == 'available'
+    assert item['territorial_coverage'] == 'PARTIAL'
+    assert 'unverified hint' not in ' '.join(c['text'] for c in item['contexts'])
+
+
+def test_discovery_document_contract_rejects_cross_domain_and_credentials():
+    from common.models.evidence_models import PreferredSource
+    for url in ['https://other.example/report', 'https://user:password@ine.es/report', 'file:///tmp/report']:
+        source = preferred_source()
+        source['documents'] = [{'url': url}]
+        with pytest.raises(ValueError):
+            PreferredSource.model_validate(source)
+
+
+def test_producer_relation_is_bound_to_the_supporting_document_url():
+    source = preferred_source()
+    source.update(source_data_relationship='PRODUCER', producer_name='Institute',
+        relationship_document_urls=['https://ine.es/report'], documents=[{'url': 'https://ine.es/report'}])
+    resolution = {'preferred_sources': [source]}
+    supported = evidence.evidence_from_source_v2({'url': 'https://ine.es/report'}, 1, resolution)
+    unrelated = evidence.evidence_from_source_v2({'url': 'https://ine.es/other'}, 2, resolution)
+    assert supported['source_data_relationship'] == 'PRODUCER'
+    assert unrelated['source_data_relationship'] == 'UNKNOWN'
+
+
+@pytest.mark.asyncio
+async def test_cold_evidence_request_bypasses_common_search_cache(monkeypatch):
+    from common.search.cache import MemorySearchCache, SearchCacheSettings
+    cache, calls = MemorySearchCache(), []
+    monkeypatch.setenv('EVALUATION_ALLOW_COLD', 'true')
+    monkeypatch.setenv('EVALUATION_POLICY_PROFILE', 'desa')
+    async def search(*args, **kwargs):
+        async def load():
+            calls.append(True)
+            return {'results': [{'url': f'https://example.test/{len(calls)}'}]}
+        return await cache.get_or_load('query', load, SearchCacheSettings())
+    monkeypatch.setattr(evidence, '_search_evidence', search)
+    assert (await evidence.search_evidence(request()))[1] == 'MISS'
+    cold = SimpleNamespace(headers={'X-Evaluation-Cache': 'COLD'})
+    assert (await evidence.search_evidence(request(), cold))[1] == 'BYPASS'
+    value, status = await evidence.search_evidence(request())
+    assert status == 'HIT' and value['results'][0]['url'].endswith('/1')
+    assert len(calls) == 2
+
+
+def test_provider_summary_excludes_response_hits_and_shared_calls():
+    requests = [
+        {'provider_call_id': str(index), 'status': 'EXECUTED', 'provider_cache': {'status': status}}
+        for index, status in enumerate(['MISS', 'HIT', 'SHARED', 'BYPASS'])]
+    summary = evidence.provider_trace_summary(requests)
+    assert summary['calls_attempted'] == summary['calls_succeeded'] == 2

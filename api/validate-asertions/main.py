@@ -1,3 +1,4 @@
+from common.jurisdiction import resolve_context_jurisdiction
 from common.models.evaluation import EvaluationLevel, evaluation_policy
 from common.utils.evaluation_context import evaluation_headers
 from common.utils.evaluation_projection import project_evaluation, project_message
@@ -674,12 +675,20 @@ def source_route_payload(payload_v2: AssertionValidationPayloadV2) -> Dict[str, 
     if hints is not None:
         search_terms.extend(getattr(hints, "search_keywords", []) or [])
         search_terms.extend(getattr(hints, "suggested_queries", []) or [])
+    effective_jurisdiction = resolve_context_jurisdiction(
+        assertion.context.jurisdiction, getattr(assertion.context, "locations", []))
+    if effective_jurisdiction is not assertion.context.jurisdiction:
+        logger.info("Routing jurisdiction resolved original=%s effective=%s method=EXPLICIT_LOCATION",
+                    assertion.context.jurisdiction.routing_key(), effective_jurisdiction.routing_key())
     return {
         "topic_code": assertion.topic_code.value,
         "evidence_kind": assertion.evidence_kind.value,
-        "jurisdiction": assertion.context.jurisdiction.model_dump(mode="json"),
+        "jurisdiction": effective_jurisdiction.model_dump(mode="json"),
         "language": assertion.context.language,
         "discovery_context": {
+            "claim_text": str(getattr(assertion, "text", "") or "")[:6000],
+            "source_entity_terms": [str(e.name) for e in entities
+                if getattr(getattr(e, "role", None), "value", getattr(e, "role", None)) == "SOURCE"][:5],
             "entity_terms": [str(entity.name) for entity in entities if str(getattr(entity, "name", "")).strip()][:5],
             "search_terms": [str(value) for value in search_terms if str(value).strip()][:6],
         },

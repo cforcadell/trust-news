@@ -1,25 +1,7 @@
 """Read-only descriptions of Router decisions for evaluation responses."""
 
-from common.routing_taxonomy import AuthorityLevel, MatchLevel
-
-from .eligibility import jurisdiction_is_eligible, source_type_is_eligible
+from .eligibility import rejection_reasons
 from .ranking import AUTHORITY, MATCH, _specificity
-
-
-def rejection_reasons(signature, source):
-    """Explain the same predicates used by is_eligible without altering selection."""
-    reasons = []
-    if source.topic_match == MatchLevel.NONE:
-        reasons.append("TOPIC_MISMATCH")
-    if source.evidence_kind_match == MatchLevel.NONE:
-        reasons.append("EVIDENCE_KIND_MISMATCH")
-    if not source_type_is_eligible(signature, source):
-        reasons.append("SOURCE_TYPE_INELIGIBLE")
-    if not jurisdiction_is_eligible(signature, source):
-        reasons.append("JURISDICTION_MISMATCH")
-    if source.authority_level in {AuthorityLevel.UNKNOWN, AuthorityLevel.OTHER}:
-        reasons.append("AUTHORITY_INELIGIBLE")
-    return reasons
 
 
 def classification_score_components(signature, source):
@@ -46,6 +28,9 @@ def ranking_rows(route, profiles, language, selected):
         bonus = 0.03 if profile and language != "unknown" and language in profile.languages else 0.0
         rows.append({
             "domain": candidate.domain,
+            "source_data_relationship": candidate.source_data_relationship,
+            "territorial_coverage": candidate.territorial_coverage,
+            "documents": [d.url for d in candidate.documents],
             "base_score": candidate.base_score,
             "language_bonus": bonus,
             "route_score": min(1.0, candidate.base_score + bonus) if profile else None,

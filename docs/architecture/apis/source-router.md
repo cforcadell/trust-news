@@ -96,7 +96,7 @@ The metadata deliberately separates between route identity, stable profile and s
 - `RouteSignature` contains `taxonomy_version`, `topic_code`, `evidence_kind`,
 the complete `jurisdiction` and `jurisdiction_key`. The jurisdiction supports `GLOBAL`, `SUPRANATIONAL`, `COUNTRY`, `REGION`, `LOCAL` and `UNKNOWN`, with codes validated according to the scope.
 - `DomainProfile` retains reusable domain properties: `source_type`,
-`authority_level`, jurisdictions, topics, types of evidence, languages, `classification_confidence`, `classification_model`, `profile_version` and `last_verified_at`. The update combines previous and new coverage; a fallback does not prolong `last_verified_at`.
+`authority_level`, jurisdictions, topics, types of evidence, languages, `classification_confidence`, `classification_model`, `profile_version` and `last_verified_at`. A new classification replaces previous territorial coverage; a fallback does not prolong `last_verified_at`.
 - `RouteCandidate` retains only the path dependent fields:
 thematic and evidence coincidences, semantic relevance, supplier score, justification and `base_score`.
 - `RoutedSource` is the metadata that crosses the boundary to Evidence Search:
@@ -139,3 +139,40 @@ The search engine uses provide -neutral `primary` and `fallback` profiles. A pro
 Provider adapters own their endpoints (`EXA_API_URL` and `TAVILY_API_URL`, with `SEARCH_API_URL` as a compatibility fallback) and read credentials from the shared `API_KEY_PROVIDER` setting. Do not leave an Exa `SEARCH_API_URL` configured when switching to Tavily. Evidence-cache keys include only effective settings of the active adapter. New router documents store `discovery_config`; routes from another provider or a changed policy are neither served fresh nor reused after a failed refresh. Older routes without this field remain readable for the same provider until refreshed.
 
 `SOURCE_ROUTER_DISCOVERY_MAX_RESULTS` controls the candidates requested by the router (12 application default; 10 in the Kubernetes ConfigMap). The shared search layer respects that value; `SEARCH_PROVIDER_MAX_RESULTS` is a common technical guardrail (50 application default; 10 in the Kubernetes ConfigMaps for Router and Evidence Search), not the functional limit of Evidence Search.
+
+## Jurisdiction recovery and eligibility policy
+
+The shared jurisdiction contract validates ISO 3166-1 countries and ISO 3166-2 subdivisions against the pinned `pycountry` catalogue. It verifies the subdivision's parent country and normalizes unambiguous subdivision suffixes. URLs and ambiguous local identifiers remain invalid. Generation and source classification share code-format instructions.
+
+For an UNKNOWN assertion, the validator can use exactly one explicit COUNTRY or REGION location with confidence >= 0.9. Multiple, inferred, invalid or less-confident locations preserve UNKNOWN. Resolution logs the original and effective keys. The threshold is an initial engineering choice pending calibration. Location metadata does not carry municipal identifiers, so this recovery does not infer a municipality.
+
+Municipal sources require an identical local identifier. A source covering the parent region or country can still qualify. Source type, authority, topic and evidence matching apply independently. Selection and evaluation use the same rejection engine.
+
+Diagnostics expose `unresolved_jurisdiction`, overlapping `rejection_counts`, `recovery_attempted` and `recovery_reasons`. One discovery recovery uses the rejection reasons, existing evidence/source-type taxonomy and sanitized contextual terms. Only new domains are classified. Provider fallback modes and existing request/classification budgets still apply.
+
+Routes and profiles record `eligibility_policy_version=2`. Legacy routes and fallback profiles are excluded without deletion. A new classification replaces previous territorial coverage. Initial refreshes can increase discovery/classification traffic after rollout.
+
+Local acceptance does not establish a reduction in real empty routes, provider cost or latency. International municipal identifier resolution, recovery of valid jurisdictions within a partially malformed domain classification, and provider benchmarks remain follow-up work. An unresolved code remains rejected until it can be verified.
+
+
+## Territorial exploration and cited producers
+
+Broad requests retain their jurisdiction and can explore narrower sources: COUNTRY admits its regional/local sources, REGION admits local sources with the same region code, and GLOBAL admits sources with known narrower coverage. Different municipalities remain isolated for LOCAL requests. The route records FULL, PARTIAL or UNKNOWN territorial coverage. FULL describes spatial coverage and does not certify documentary support. Partial coverage alone cannot establish a broader aggregate.
+
+The shared routing contract adds PRODUCER, DISTRIBUTOR, SECONDARY and UNKNOWN source/data relationships. PRODUCER requires a name from explicitly cited SOURCE entities and URLs actually retained from discovery. An eligibility exception applies only for exact topic/evidence matches, a known source type and research/statistics/disclosure/statement/primary-document evidence kinds. Institutional authority is retained. Documented producers receive ranking priority. Evidence Search labels a fetched document PRODUCER only if its URL is one of the relationship's supporting documents. The validator prompt distinguishes attributed publication from corroboration of the underlying fact. Article-origin independence and citation validation continue through the existing engine.
+
+A domain retains up to five distinct HTTP(S) documents, with titles limited to 1,000 characters and snippets to 2,000. Later contextual search documents precede earlier generic results. Discovery hints are persisted in route candidates, never as reusable domain-profile relationships. Claim text and cited source entity names participate in route identity. Router and Evidence Search share the PreferredSource contract and preserve legacy defaults for missing fields.
+
+Evidence Search diversifies document hints within at most half its candidate budget, leaving capacity for new provider search results. Hints pass through the existing extraction, SSRF, deduplication and citation checks. A title, URL or discovery snippet cannot become a documentary citation without the existing extraction checks. Request, extraction and source budgets remain effective.
+
+Deploy updated strict consumers before enabling the expanded Router payload. Eligibility policy version 2 excludes earlier route/profile fallback policies without deleting records. Local tests establish contract behavior; provider quality, cost, latency and deployed LIGHT/BLOCKCHAIN acceptance require separate evidence. Jurisdiction catalogue depth and document classification remain limitations, including ambiguous municipal identifiers and cross-country aggregates.
+
+## Classification latency corrections
+
+The LLM response contract is `ClassificationBatch[ClassificationDecision]`. Institutional fields and validators are shared with the complete server-side `SourceClassification`, while discovered documents, territorial coverage and provider scores are absent from the model's response schema. Input candidates contain their domain and bounded documents once. Primary URL/title/snippet duplicates and opaque provider metadata are omitted from classification input. The server attaches the original retained documents and provider score after validating the decision. Legacy echoed runtime fields are ignored.
+
+Relationship validation is independent of institutional validation. An unrecognized relationship, malformed optional field, undiscovered supporting URL or unsupported producer identity clears the entire optional relationship to UNKNOWN and removes its eligibility exception. The valid institutional classification remains available. Such corrections produce `diagnostics.relationship_warnings` and do not cause a domain retry. A private source that depended on the removed producer exception must still pass ordinary eligibility. Core taxonomy and jurisdiction failures retain selective retries. Complete delivery contracts continue to enforce document-domain association and producer proof requirements.
+
+After primary classification, the Router checks recent compatible profiles for failed discovered domains before scheduling recovery discovery. An eligible profile can avoid that extra search/classification round. New failed domains from a recovery tier are checked separately. Both checks use the same existing profile policy, with current-time expiry, taxonomy/version, topic, evidence, authority and jurisdiction checks. Current discovery hints accompany reused profiles; producer relationships are not inherited and verification age is not extended. Fresh explicit rejections are not replaced with old profiles. COLD bypasses these profile checks.
+
+Local regression covers official sources with invalid optional producer metadata, private sources losing their exception, server-owned documents, compact schemas, early profile recovery, unchanged verification age, expired-profile exclusion, cumulative trace decisions and COLD. A synthetic eight-domain/five-document fixture reduced serialized decision output from 87,041 to 3,089 bytes and input from 100,777 to 83,753 bytes. This compares serialization shapes, not measured provider tokens, latency or factual quality.

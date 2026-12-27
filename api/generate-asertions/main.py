@@ -1,3 +1,4 @@
+from common.jurisdiction import JURISDICTION_CODE_RULES
 from common.models.evaluation import evaluation_policy
 import os
 import json
@@ -145,9 +146,9 @@ def build_assertions_prompt(text: str) -> str:
         f"- EntityRole: {', '.join(item.value for item in EntityRole)}\n"
         f"- JurisdictionScope: {', '.join(item.value for item in JurisdictionScope)}\n"
         f"- TemporalType: {', '.join(item.value for item in TemporalType)}\n"
-        f"{JURISDICTION_CONTRACT_PROMPT}"
+        f"{JURISDICTION_CONTRACT_PROMPT}\n{JURISDICTION_CODE_RULES}\n"
         "- region_code debe usar el código ISO 3166-2 completo (por ejemplo, ES-CT para Catalunya).\n"
-        "- Si jurisdiction contiene region_code, su scope debe ser REGION; COUNTRY no puede contener region_code.\n"
+        "- Si jurisdiction contiene region_code, su scope debe ser REGION o LOCAL; COUNTRY no puede contener region_code.\n"
         "- No uses valores fuera de estas listas ni códigos territoriales abreviados no canónicos.\n\n"
         f"Texto a analizar:\n{text}\n\n"
         f"IMPRESCINDIBLE: Devuelve como máximo {MAX_ASSERTIONS} aserciones.\n"

@@ -253,8 +253,13 @@ def test_search_consumers_use_shared_layer():
     api = Path(__file__).resolve().parents[2] / "api"
     evidence = (api / "evidence-search" / "main.py").read_text()
     router = (api / "source-router" / "app" / "service.py").read_text()
-    assert "from common.search import extract_with_provider, get_search_plan, search_with_provider" in evidence
-    assert "from common.search import get_search_plan, search_with_provider" in router
+    import ast
+    for source, expected in [(evidence, {"extract_with_provider", "get_search_plan", "search_with_provider"}),
+                             (router, {"get_search_plan", "search_with_provider"})]:
+        imports = {alias.name for node in ast.walk(ast.parse(source))
+                   if isinstance(node, ast.ImportFrom) and node.module == "common.search"
+                   for alias in node.names}
+        assert expected <= imports
 
 
 @pytest.mark.asyncio

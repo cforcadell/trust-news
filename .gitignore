@@ -80,3 +80,4 @@ working.md
 *.key
 tests/llm-benchmark/results/*
 /docs/security/
+docs/tmp.txt

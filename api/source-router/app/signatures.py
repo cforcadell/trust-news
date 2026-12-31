@@ -9,6 +9,7 @@ def discovery_context_key(request: ResolveRouteRequest) -> str | None:
     if not context.has_terms():
         return None
     payload = {
+        "retrieval_version": 1,
         "claim_text": context.claim_text,
         "source_entity_terms": [v.casefold() for v in context.source_entity_terms],
         "entity_terms": [value.casefold() for value in context.entity_terms],

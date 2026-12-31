@@ -32,6 +32,26 @@ Devuelve exclusivamente JSON válido:
   ]
 }"""
 
+def local_validation_template(template: str) -> str:
+    """Apply documentary comparison rules to selected-source validation."""
+    return template + """
+Compara la aserción con los documentos por sus elementos materiales: sujeto,
+acción, objeto, atribución, magnitud, unidad, periodo y ámbito cuando existan.
+Una coincidencia temática o numérica aislada no demuestra la aserción.
+Si la aserción atribuye una publicación, estimación o declaración a una entidad,
+un documento de esa entidad puede acreditar esa atribución. Distingue acreditar
+lo publicado de demostrar que su contenido describe correctamente la realidad.
+TRUE requiere soporte para todos los elementos materiales. FALSE requiere una
+contradicción material referida al mismo objeto, periodo, ámbito y magnitud.
+La falta de un elemento o una cifra de otra población no basta para FALSE.
+Conserva el grado de certeza y la modalidad del documento: una posibilidad,
+previsión o estimación no acredita una acción realizada ni una propuesta emitida.
+Comprueba también la definición de la magnitud. Categorías con nombres próximos
+no son intercambiables sin una equivalencia documentada en los fragmentos.
+Si falta soporte o contradicción comparable, devuelve UNKNOWN y explica qué falta.
+"""
+
+
 def format_evidences_for_prompt(evidences: Optional[List[Dict[str, Any]]]) -> str:
     if not evidences:
         return "No hay evidencias disponibles."

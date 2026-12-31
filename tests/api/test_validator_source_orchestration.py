@@ -639,3 +639,13 @@ def test_evaluation_headers_reach_router_and_evidence_search(validator, monkeypa
         "X-Evaluation-Run-ID": payload.correlation.order_id, "X-Evaluation-Cache": "COLD",
         "X-Evaluation-Level": "FULL", "X-Evaluation-Version": "evaluation-context-v1",
                 "X-Evaluation-Order-ID": "123e4567-e89b-12d3-a456-426614174000"}
+
+
+def test_local_comparison_rules_are_scoped_to_local_strategy(validator, monkeypatch):
+    monkeypatch.setattr(validator, "VALIDATOR_TYPE", validator.ValidatorType.RAG_EVIDENCE_VALIDATION)
+    monkeypatch.setattr(validator, "RAG_EVIDENCE_VALIDATION_PROMPT", "Configured template")
+    monkeypatch.setenv("EVIDENCE_SEARCH_STRATEGY", "LOCAL")
+    assert "elementos materiales" in validator.selected_validation_prompt()
+    for strategy in ("EXT_ONLY_OFFICIAL", "EXT_OFFICIAL_FIRST"):
+        monkeypatch.setenv("EVIDENCE_SEARCH_STRATEGY", strategy)
+        assert validator.selected_validation_prompt() == "Configured template"

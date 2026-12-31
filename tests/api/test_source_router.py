@@ -1447,3 +1447,51 @@ def test_decision_payload_omits_repeated_discovery_text():
     compact = models.ClassificationDecision.model_validate({k: v for k, v in expanded.items()
         if k not in {'documents', 'territorial_coverage', 'provider_score'}}).model_dump(mode='json')
     assert len(json.dumps(compact)) < len(json.dumps(expanded)) / 4
+
+
+def test_local_discovery_uses_order_passage_and_is_independent_of_hint_order():
+    from common.utils.retrieval_context import retrieval_terms
+
+    claim = "El rendimiento de la instalación aumentó durante el ensayo."
+    article = f"Según Nereida, {claim.lower()}\nMarina presentó un libro en otra ciudad."
+    hints = ["instalación", "ensayo rendimiento"]
+    data = {"text": claim, "search_hints": {"search_keywords": hints}}
+    terms = retrieval_terms(data, article)
+    hints.reverse()
+    assert retrieval_terms(data, article) == terms
+    req = request(discovery_context={"claim_text": claim, "search_terms": terms})
+    queries = query_builder.build_discovery_queries(signatures.build_route_signature(req), req)
+    assert 1 <= len(queries) <= 2
+    assert "nereida" in " ".join(queries).lower()
+    assert "marina" not in " ".join(queries).lower()
+
+
+def test_contextual_discovery_falls_back_when_sanitized_terms_are_empty():
+    req = request(discovery_context={"claim_text": "A claim", "search_terms": ["site:example.org", "filetype:pdf"]})
+    signature = signatures.build_route_signature(req)
+    assert query_builder.build_discovery_queries(signature, req) == [
+        query_builder.build_generic_discovery_query(signature, req)]
+
+
+@pytest.mark.asyncio
+async def test_contextual_recovery_adds_document_from_already_eligible_domain(monkeypatch):
+    router = service_module.SourceRouterService(MemoryRepository(), settings())
+    req = request(discovery_context={"claim_text": "Ensayo Nereida", "search_terms": ["ensayo", "Nereida"]})
+    calls = []
+
+    async def search(*args, **kwargs):
+        calls.append(kwargs.get("search_profile"))
+        path = "ensayo-nereida" if calls[-1] == "fallback" else "index"
+        return {"results": [{"url": f"https://idescat.cat/{path}"}]}
+
+    async def classify(signature, request, candidates, settings):
+        return [classified().model_copy(update={"documents": candidates[0].documents})]
+
+    monkeypatch.setenv("EXA_SEARCH_TYPE_PRIMARY", "lite")
+    monkeypatch.setenv("EXA_SEARCH_TYPE_FALLBACK", "auto")
+    monkeypatch.setattr(service_module, "search_with_provider", search)
+    monkeypatch.setattr(service_module, "classify_candidates", classify)
+    result = await router.resolve(req)
+    assert len(calls) == 2
+    assert "LOW_DOCUMENT_RELEVANCE" in result.diagnostics.recovery_reasons
+    assert result.sources[0].documents[0].url.endswith("/ensayo-nereida")

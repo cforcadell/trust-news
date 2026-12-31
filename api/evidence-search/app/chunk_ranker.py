@@ -1,3 +1,5 @@
+from common.utils.retrieval_context import ranking_query_parts
+
 import math
 import re
 from typing import Any, Dict, List
@@ -15,27 +17,6 @@ BOOST_WEIGHTS = {"entity": 1.5, "location": 1.0, "temporal": 1.2, "number": 1.0,
 
 def _tokens(text: str) -> List[str]:
     return [token.lower() for token in TOKEN_RE.findall(str(text or ""))]
-
-
-def _names(items: Any) -> List[str]:
-    return [str(item.get("name") or "").strip() for item in items or [] if isinstance(item, dict) and str(item.get("name") or "").strip()]
-
-
-def _values(items: Any) -> List[str]:
-    return [str(item.get("value") or "").strip() for item in items or [] if isinstance(item, dict) and str(item.get("value") or "").strip()]
-
-
-def ranking_query_parts(assertion: Dict[str, Any]) -> Dict[str, List[str]]:
-    context = assertion.get("context") or {}
-    hints = assertion.get("search_hints") or {}
-    return {
-        "text": [str(assertion.get("text") or "").strip()],
-        "keywords": [str(item).strip() for item in hints.get("search_keywords") or [] if str(item).strip()],
-        "suggested_queries": [str(item).strip() for item in hints.get("suggested_queries") or [] if str(item).strip()],
-        "entities": _names(context.get("entities")),
-        "locations": _names(context.get("locations")),
-        "temporal": _values(context.get("temporal_context")),
-    }
 
 
 def build_ranking_query(assertion: Dict[str, Any]) -> str:
@@ -107,7 +88,7 @@ def _matched_signals(assertion: Dict[str, Any], text: str) -> List[str]:
     if any(value.lower() in text_lower for value in parts["temporal"]):
         signals.append("temporal")
     numbers = set(NUMBER_RE.findall(str(assertion.get("text") or "")))
-    if numbers and any(number in text_lower for number in numbers):
+    if numbers & set(NUMBER_RE.findall(text_lower)):
         signals.append("number")
     if any(keyword.lower() in text_lower for keyword in parts["keywords"]):
         signals.append("keyword")

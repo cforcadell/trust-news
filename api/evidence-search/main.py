@@ -14,6 +14,7 @@ from urllib.parse import urlparse
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request, Depends
 from common.security.engine import configure_route_guard, require_internal_route
+from common.utils.retrieval_context import candidate_text, relevance, retrieval_terms, words
 from common.utils.evaluation_context import evaluation_context, request_evaluation_policy, evaluation_order_scope
 from common.models.evaluation import EvaluationLevel
 from common.utils.evaluation_projection import project_evaluation
@@ -765,11 +766,12 @@ async def build_evidences_with_optional_contexts(
     origin_document: Optional[Dict[str, Any]] = None,
     capture_chunks: bool = False,
     rank_offset: int = 0,
+    prior_contexts: int = 0,
     extract_budget: Optional[list[int]] = None,
 ) -> List[Dict[str, Any]]:
     """Normalize search results and optionally enrich them with selected document contexts."""
     evidences: List[Dict[str, Any]] = []
-    total_contexts = 0
+    total_contexts = prior_contexts
 
     if EVIDENCE_FETCH_FULL_TEXT:
         logger.info(f"[evidence-search] full_text_enrichment_start=true assertion_id={assertion.get('assertion_id')}")
@@ -1476,7 +1478,7 @@ async def _search_evidence(req: EvidenceSearchRequestV2, request: Request = None
             detail={"code": "LOCAL_PREFERRED_SOURCES_REQUIRED", "message": "LOCAL evidence search requires sources resolved by Source Router"},
         )
     profile_version = (
-        "routed-sources:" + hashlib.sha256(canonical_json(preferred_sources).encode("utf-8")).hexdigest()[:16]
+        "routed-context-v1:" + hashlib.sha256(canonical_json(preferred_sources).encode("utf-8")).hexdigest()[:16]
         if use_local_routing else f"external-{strategy.value.lower()}"
     )
     origin_document = req.origin_document.model_dump(mode="json")
@@ -1536,6 +1538,7 @@ async def _search_evidence(req: EvidenceSearchRequestV2, request: Request = None
     )
 
     # Log the rendered query list for operator debugging.
+    target = words(" ".join(retrieval_terms(assertion))) if use_local_routing else set()
     queries = build_queries_v2(assertion, domain_resolution, effective_search_policy)
     for query in queries:
         logger.info(f"[evidence-search] query='{query}'")
@@ -1567,8 +1570,7 @@ async def _search_evidence(req: EvidenceSearchRequestV2, request: Request = None
         effective_search_policy["max_results"], EVIDENCE_TARGET_CITABLE_SOURCES,
     )
     if use_local_routing:
-        raw_results = diversify_search_results(routed_document_candidates(domain_resolution),
-            max_sources=max(1, candidate_budget // 2), max_per_domain=5)
+        raw_results = routed_document_candidates(domain_resolution)
     successful_searches = 0
     provider_errors: List[Dict[str, str]] = []
     policy_drops: List[Dict[str, str]] = []
@@ -1637,7 +1639,7 @@ async def _search_evidence(req: EvidenceSearchRequestV2, request: Request = None
                 key = normalize_url(url) or f"{item.get('title', '')}:{item.get('content', '')}"
                 if url in dropped_urls:
                     decision = "DROPPED_NOT_OFFICIAL"
-                elif retained >= candidate_budget:
+                elif not use_local_routing and retained >= candidate_budget:
                     decision = "NOT_CONSIDERED_LIMIT"
                 elif key in seen:
                     decision = "DUPLICATE"
@@ -1654,9 +1656,9 @@ async def _search_evidence(req: EvidenceSearchRequestV2, request: Request = None
             raw_results = merge_search_results(
                 raw_results,
                 returned,
-                max_sources=candidate_budget,
+                max_sources=len(raw_results) + len(returned) if use_local_routing else candidate_budget,
             )
-            if len(raw_results) >= candidate_budget:
+            if not use_local_routing and len(raw_results) >= candidate_budget:
                 break
         except Exception as e:
             trace_request["status"] = "FAILED"
@@ -1707,6 +1709,9 @@ async def _search_evidence(req: EvidenceSearchRequestV2, request: Request = None
     # Normalize raw provider results into the public evidence response contract.
     # Shared history is advisory: it only changes ordering among URLs that the
     # provider has already returned for this request.
+    if use_local_routing:
+        raw_results.sort(key=lambda item: relevance(target, candidate_text(item)), reverse=True)
+        raw_results = diversify_search_results(raw_results, candidate_budget)
     await hydrate_unusable_url_history(raw_results)
     scheduled_results = diversify_search_results(
         raw_results,
@@ -1749,12 +1754,47 @@ async def _search_evidence(req: EvidenceSearchRequestV2, request: Request = None
         bool(item.get("citation_status") == "available" and item.get("contexts"))
         for item in evidences
     )
+    def remaining_context_budget():
+        used = sum(len(item.get("contexts") or []) for item in evidences)
+        return max(0, EVIDENCE_MAX_CONTEXTS_TOTAL - used)
+
+    def fallback_candidates(items):
+        if not use_local_routing:
+            return items
+        counts = {}
+        for evidence in evidences:
+            domain = normalize_domain(evidence.get("url") or "")
+            counts[domain] = counts.get(domain, 0) + 1
+        ranked = sorted(items, key=lambda item: relevance(target, candidate_text(item)), reverse=True)
+        allowed = []
+        for item in ranked:
+            domain = normalize_domain(item.get("url") or "")
+            if counts.get(domain, 0) < EVIDENCE_MAX_RESULTS_PER_DOMAIN:
+                allowed.append(item)
+                counts[domain] = counts.get(domain, 0) + 1
+        return allowed
+
+    def missing_context():
+        covered = set()
+        for item in evidences:
+            if item.get("citation_status") == "available":
+                for context in item.get("contexts") or []:
+                    covered.update(words(context.get("text") or ""))
+        return target - covered
+
     while (
         EVIDENCE_FETCH_FULL_TEXT
-        and initial_citable < target_citable_sources
+        and (initial_citable < target_citable_sources or len(missing_context()) > len(target) / 2)
         and remaining_candidates
+        and (not use_local_routing or remaining_context_budget())
         and len(evidences) < effective_search_policy["max_results"]
     ):
+        coverage_refill = initial_citable >= target_citable_sources
+        if target:
+            missing = missing_context()
+            remaining_candidates.sort(key=lambda item: relevance(missing, candidate_text(item)), reverse=True)
+            if coverage_refill and not relevance(missing, candidate_text(remaining_candidates[0])):
+                break
         next_candidates = diversify_search_results(remaining_candidates, max_sources=1)
         if not next_candidates:
             break
@@ -1768,7 +1808,8 @@ async def _search_evidence(req: EvidenceSearchRequestV2, request: Request = None
         local_refill_candidate_count += 1
         refill_resolution = deepcopy(domain_resolution)
         refill_resolution["fallback_used"] = True
-        refill_resolution["fallback_reason"] = "EXISTING_CANDIDATES_AFTER_UNUSABLE_FETCH"
+        refill_reason = "INCOMPLETE_CONTEXT" if coverage_refill else "EXISTING_CANDIDATES_AFTER_UNUSABLE_FETCH"
+        refill_resolution["fallback_reason"] = refill_reason
         refill_evidences = await build_evidences_with_optional_contexts(
             assertion,
             [candidate],
@@ -1777,14 +1818,15 @@ async def _search_evidence(req: EvidenceSearchRequestV2, request: Request = None
             origin_document=origin_document,
             capture_chunks=capture_policy.level == EvaluationLevel.FULL,
             rank_offset=len(evidences),
+            prior_contexts=EVIDENCE_MAX_CONTEXTS_TOTAL - remaining_context_budget() if use_local_routing else 0,
             extract_budget=extract_budget,
         )
         for item in refill_evidences:
-            item["retrieval_mode"] = "existing_provider_candidates_after_unusable_fetch"
-            item["fallback_reason"] = "EXISTING_CANDIDATES_AFTER_UNUSABLE_FETCH"
+            item["retrieval_mode"] = "contextual_refill" if coverage_refill else "existing_provider_candidates_after_unusable_fetch"
+            item["fallback_reason"] = refill_reason
             item["recovery_trace"] = {
                 "action": "SUBSTITUTE_CANDIDATE",
-                "reason": "INSUFFICIENT_CITABLE_SOURCES",
+                "reason": "INCOMPLETE_CONTEXT" if coverage_refill else "INSUFFICIENT_CITABLE_SOURCES",
                 "candidate_source": "EXISTING_PROVIDER_BATCH",
             }
         evidences.extend(refill_evidences)
@@ -1949,7 +1991,7 @@ async def _search_evidence(req: EvidenceSearchRequestV2, request: Request = None
             fallback_resolution["fallback_reason"] = fallback_reason
             fallback_resolution["fallback_excluded_domains"] = fallback_excluded_domains
             fallback_scheduled = diversify_search_results(
-                fallback_raw_results,
+                fallback_candidates(fallback_raw_results),
                 max_sources=min(
                     effective_search_policy["max_results"] - len(evidences),
                     max(1, target_citable_sources - initial_citable),
@@ -1963,6 +2005,7 @@ async def _search_evidence(req: EvidenceSearchRequestV2, request: Request = None
                 origin_document=origin_document,
                 capture_chunks=capture_policy.level == EvaluationLevel.FULL,
                 rank_offset=len(evidences),
+                prior_contexts=EVIDENCE_MAX_CONTEXTS_TOTAL - remaining_context_budget() if use_local_routing else 0,
                 extract_budget=extract_budget,
             )
             for item in fallback_evidences:
@@ -1978,14 +2021,15 @@ async def _search_evidence(req: EvidenceSearchRequestV2, request: Request = None
         search_requests.extend(fallback_requests)
     elif local_refill_used:
         domain_resolution["fallback_used"] = True
-        domain_resolution["fallback_reason"] = "EXISTING_CANDIDATES_AFTER_UNUSABLE_FETCH"
+        domain_resolution["fallback_reason"] = refill_reason
         domain_resolution["fallback_excluded_domains"] = []
         domain_resolution["local_candidate_refill_count"] = local_refill_candidate_count
 
     # The second search tier is justified by actual citable documents, not by
     # provider result count. Reuse the same query and source policy; only fetch
     # previously unseen URLs so a failed first tier does not duplicate downloads.
-    if (EVIDENCE_FETCH_FULL_TEXT and fallback_search_type and fallback_search_type != primary_search_type
+    if (EVIDENCE_FETCH_FULL_TEXT and (not use_local_routing or len(evidences) < effective_search_policy["max_results"])
+            and fallback_search_type and fallback_search_type != primary_search_type
             and sum(item.get("citation_status") == "available" and bool(item.get("contexts"))
                     for item in evidences) < target_citable_sources):
         seen_urls = {normalize_url(item.get("url") or "") for item in evidences}
@@ -2061,12 +2105,14 @@ async def _search_evidence(req: EvidenceSearchRequestV2, request: Request = None
                 break
         search_requests.extend(tier_queries)
         if tier_candidates:
-            scheduled_tier = diversify_search_results(tier_candidates, max_sources=candidate_budget)
+            tier_limit = effective_search_policy["max_results"] - len(evidences) if use_local_routing else candidate_budget
+            scheduled_tier = diversify_search_results(fallback_candidates(tier_candidates), max_sources=tier_limit)
             tier_evidences = await build_evidences_with_optional_contexts(
                 assertion, scheduled_tier, domain_resolution,
                 max_results=candidate_budget,
                 origin_document=origin_document, capture_chunks=capture_policy.level == EvaluationLevel.FULL,
                 rank_offset=len(evidences),
+                prior_contexts=EVIDENCE_MAX_CONTEXTS_TOTAL - remaining_context_budget() if use_local_routing else 0,
                 extract_budget=extract_budget,
             )
             for item in tier_evidences:
@@ -2100,6 +2146,9 @@ async def _search_evidence(req: EvidenceSearchRequestV2, request: Request = None
         })
 
     attach_provider_lineage(evidences, trace_requests)
+    if target:
+        domain_resolution["contextual_coverage"] = {
+            "missing_terms": sorted(missing_context()), "target_term_count": len(target)}
     summary = retrieval_summary(
         evidences,
         candidates_considered=len(raw_results) + fallback_candidate_count,

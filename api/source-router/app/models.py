@@ -4,6 +4,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from common.utils.retrieval_context import words
 from common.models.evidence_models import PreferredSource, RoutingEvidenceMetadata, SourceDocument, SourceRelationshipMetadata
 from common.models.protocol_models import JurisdictionContext
 from common.search.normalization import normalize_domain
@@ -46,6 +47,9 @@ class DiscoveryContext(BaseModel):
     @classmethod
     def normalize_terms(cls, values: Any) -> list[str]:
         return _normalized_discovery_terms(values)
+
+    def target_words(self):
+        return words(" ".join(self.search_terms)) if self.claim_text else set()
 
     def has_terms(self) -> bool:
         return bool(self.entity_terms or self.search_terms or self.source_entity_terms or self.claim_text)

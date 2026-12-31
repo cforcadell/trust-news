@@ -5,6 +5,7 @@ from copy import copy
 from dataclasses import is_dataclass, replace
 from datetime import timedelta
 
+from common.utils.retrieval_context import candidate_text, relevance, words
 from common.llm import LLMProviderError, LLMResponseError
 from common.search import get_search_plan, search_with_provider, search_cache_scope
 from common.search.normalization import normalize_domain, normalize_url
@@ -32,6 +33,18 @@ from .signatures import build_route_signature, route_key
 
 
 logger = logging.getLogger(__name__)
+
+
+def retained_documents(documents, target, supporting=()):
+    """Bound each domain's hints after ranking and preserve its verified references."""
+    unique = {}
+    for document in documents:
+        unique.setdefault(normalize_url(document.url), document)
+    references = {normalize_url(url) for url in supporting}
+    return sorted(unique.values(), key=lambda document: (
+        normalize_url(document.url) not in references,
+        -relevance(target, candidate_text(document.model_dump())),
+    ))[:5]
 
 
 class SourceRouterService:
@@ -108,6 +121,7 @@ class SourceRouterService:
                         select_profile: bool = False, recovery_reasons=None) -> list[CandidateSource]:
         signature = build_route_signature(request)
         candidates: dict[str, CandidateSource] = {}
+        target = request.discovery_context.target_words()
         generic_query = build_generic_discovery_query(signature, request)
         queries = ([build_recovery_query(signature, request, recovery_reasons)]
                    if recovery_reasons else build_discovery_queries(signature, request))
@@ -159,13 +173,10 @@ class SourceRouterService:
                 except ValueError:
                     continue
                 fresh = query_documents.setdefault(domain, [])
-                if normalize_url(url) not in {normalize_url(d.url) for d in fresh} and len(fresh) < 5:
-                    fresh.append(document)
+                fresh.append(document)
                 if domain in candidates:
                     candidate = candidates[domain]
-                    known = {normalize_url(d.url) for d in fresh}
-                    candidate.documents = (fresh + [d for d in candidate.documents
-                        if normalize_url(d.url) not in known])[:5]
+                    candidate.documents = retained_documents([*fresh, *candidate.documents], target)
                     candidate.url = candidate.documents[0].url
                     candidate.title = candidate.documents[0].title
                     candidate.snippet = candidate.documents[0].snippet
@@ -183,10 +194,11 @@ class SourceRouterService:
 
     async def _rank_route(self, route: RouteDocument, request: ResolveRouteRequest, trace: dict | None = None):
         profiles = await self.repository.get_profiles([item.domain for item in route.candidates])
-        sources = rank_sources(route.candidates, profiles, request.language, self.settings.max_sources)
+        target = request.discovery_context.target_words()
+        sources = rank_sources(route.candidates, profiles, request.language, self.settings.max_sources, target)
         if trace is not None:
             try:
-                trace["ranking"] = ranking_rows(route, profiles, request.language, sources)
+                trace["ranking"] = ranking_rows(route, profiles, request.language, sources, target)
             except Exception as exc:
                 logger.warning("Evaluation ranking trace failed", exc_info=True)
                 trace["trace_error_type"] = type(exc).__name__
@@ -351,17 +363,38 @@ class SourceRouterService:
             checked_fallback_domains = set(diagnostics.failed_domains)
             fallback = [] if force_refresh else await self._profile_fallback(
                 signature, diagnostics.failed_domains, utc_now(), evaluation_trace, candidates=candidates)
+            context = request.discovery_context
+            target = context.target_words()
+            eligible = eligible_sources(signature, classified)
+            best = max((relevance(target, candidate_text(d.model_dump())) for source in eligible
+                        for d in source.documents), default=0)
+            low_coverage = bool(target and eligible and best < 0.4)
             if ((fallback_search_type or candidates)
-                    and not eligible_sources(signature, classified) and not fallback):
+                    and ((not eligible and not fallback) or low_coverage)):
                 diagnostics.recovery_attempted = True
                 diagnostics.recovery_reasons = sorted({reason for item in classified
                     for reason in rejection_reasons(signature, item)})
+                if low_coverage:
+                    diagnostics.recovery_reasons.append("LOW_DOCUMENT_RELEVANCE")
                 try:
+                    recovery_request = request
+                    if low_coverage:
+                        documents = [candidate_text(d.model_dump()) for source in eligible for d in source.documents]
+                        closest = max(documents, key=lambda text: relevance(target, text), default="")
+                        missing = target - words(closest)
+                        recovery_request = request.model_copy(deep=True)
+                        recovery_request.discovery_context.search_terms = sorted(context.search_terms,
+                            key=lambda term: relevance(missing, term), reverse=True)
                     tier_candidates = await self._discover(
-                        request, evaluation_trace, search_profile="fallback",
+                        recovery_request, evaluation_trace, search_profile="fallback",
                         search_mode=fallback_search_type or primary_search_type,
                         select_profile=bool(fallback_search_type) or search_plan["primary_requires_selection"],
                         recovery_reasons=diagnostics.recovery_reasons or ["NO_VALID_CLASSIFICATION"])
+                    for source in classified:
+                        extra = next((c for c in tier_candidates if c.domain == source.domain), None)
+                        if extra:
+                            source.documents = retained_documents(
+                                [*source.documents, *extra.retained_documents()], target, source.relationship_document_urls)
                     known_domains = {item.domain for item in candidates}
                     new_candidates = [item for item in tier_candidates if item.domain not in known_domains]
                     if new_candidates:

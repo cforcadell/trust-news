@@ -3,6 +3,7 @@ import re
 
 import pycountry
 
+from common.utils.retrieval_context import contextual_queries
 from common.routing_taxonomy import EvidenceKind
 
 from .models import ResolveRouteRequest, RouteSignature
@@ -94,11 +95,17 @@ def _safe_context_term(value: str) -> str:
     return " ".join(value.split())[:300].strip()
 
 
+
+
 def build_discovery_queries(signature: RouteSignature, request: ResolveRouteRequest) -> list[str]:
     jurisdiction = " ".join(_jurisdiction_search_terms(signature, request))
     topic = signature.topic_code.value.replace("_", " ").lower()
     context = request.discovery_context
     queries = []
+
+    if context.claim_text and context.search_terms:
+        specific = contextual_queries([_safe_context_term(t) for t in context.search_terms])
+        return specific if specific else [build_generic_discovery_query(signature, request)]
 
     if context.entity_terms:
         entity = _safe_context_term(context.entity_terms[0])
@@ -120,6 +127,8 @@ def build_discovery_queries(signature: RouteSignature, request: ResolveRouteRequ
 def build_recovery_query(signature, request, reasons):
     """Use rejected capabilities to refine the existing evidence query."""
     from common.routing_taxonomy import EVIDENCE_SOURCE_TYPES
+    if request.discovery_context.claim_text and request.discovery_context.search_terms:
+        return " ".join(_safe_context_term(t) for t in request.discovery_context.search_terms[:3])
     terms = [build_generic_discovery_query(signature, request)]
     terms.extend(_safe_context_term(value) for value in request.discovery_context.entity_terms[:2])
     if "SOURCE_TYPE_INELIGIBLE" in reasons or "AUTHORITY_INELIGIBLE" in reasons:

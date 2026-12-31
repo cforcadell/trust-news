@@ -1,7 +1,7 @@
 """Read-only descriptions of Router decisions for evaluation responses."""
 
 from .eligibility import rejection_reasons
-from .ranking import AUTHORITY, MATCH, _specificity
+from .ranking import AUTHORITY, MATCH, _specificity, routed_score
 
 
 def classification_score_components(signature, source):
@@ -19,7 +19,7 @@ def classification_score_components(signature, source):
     return {key: round(value, 6) for key, value in values.items()}
 
 
-def ranking_rows(route, profiles, language, selected):
+def ranking_rows(route, profiles, language, selected, target=frozenset()):
     """Describe candidate ranking from the exact route/profile snapshot used by rank_sources."""
     selected_ranks = {source.domain: source.rank for source in selected}
     rows = []
@@ -33,7 +33,7 @@ def ranking_rows(route, profiles, language, selected):
             "documents": [d.url for d in candidate.documents],
             "base_score": candidate.base_score,
             "language_bonus": bonus,
-            "route_score": min(1.0, candidate.base_score + bonus) if profile else None,
+            "route_score": routed_score(candidate, bonus, target) if profile else None,
             "rank": selected_ranks.get(candidate.domain),
             "decision": "SELECTED" if candidate.domain in selected_ranks else
                         "PROFILE_MISSING" if profile is None else "RANK_LIMIT",

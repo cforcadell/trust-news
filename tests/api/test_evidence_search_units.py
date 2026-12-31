@@ -36,6 +36,14 @@ evidence = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(evidence)
 
 
+def test_chunk_numeric_boost_requires_a_complete_number():
+    from app.chunk_ranker import _matched_signals
+
+    assertion = {"text": "El resultado fue 10 unidades."}
+    assert "number" not in _matched_signals(assertion, "En 2010 se midieron 100 unidades.")
+    assert "number" in _matched_signals(assertion, "Se midieron 10 unidades.")
+
+
 def test_chunker_handles_large_punctuation_free_document_with_bounded_chunks():
     from app.chunker import chunk_text
 
@@ -2387,3 +2395,32 @@ def test_provider_summary_excludes_response_hits_and_shared_calls():
         for index, status in enumerate(['MISS', 'HIT', 'SHARED', 'BYPASS'])]
     summary = evidence.provider_trace_summary(requests)
     assert summary['calls_attempted'] == summary['calls_succeeded'] == 2
+
+
+@pytest.mark.asyncio
+async def test_local_refill_uses_missing_context_from_citable_text(monkeypatch):
+    first = "https://ine.es/first"
+    second = "https://ine.es/second"
+    results = [{"url": first, "title": "Paro Barcelona 2024 estadística oficial INE"},
+               {"url": second, "title": "Barcelona 2024"}]
+    fetched = []
+
+    async def search(*args, **kwargs):
+        return {"results": results}
+
+    async def fetch(url, **kwargs):
+        fetched.append(url)
+        body = "Resumen general del boletín. " if url == first else "El paro en Barcelona bajó en 2024 según INE. "
+        body *= 20
+        return SimpleNamespace(status="ok", error=None, text=body, document_length_chars=len(body))
+
+    monkeypatch.setattr(evidence, "search_with_provider", search)
+    monkeypatch.setattr(evidence, "fetch_main_text", fetch)
+    monkeypatch.setattr(evidence, "cache_collection", None)
+    monkeypatch.setattr(evidence, "EVIDENCE_FETCH_FULL_TEXT", True)
+    monkeypatch.setattr(evidence, "EVIDENCE_INITIAL_BATCH_SIZE", 1)
+    response = await evidence.search_evidence(request("LOCAL", [preferred_source()]))
+    assert fetched == [first, second]
+    assert response["evidences"][0]["citation_status"] == "available"
+    assert response["evidences"][1]["fallback_reason"] == "INCOMPLETE_CONTEXT"
+    assert "barcelona" not in response["domain_resolution"]["contextual_coverage"]["missing_terms"]

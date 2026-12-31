@@ -1,3 +1,4 @@
+from common.utils.retrieval_context import retrieval_terms
 from common.jurisdiction import resolve_context_jurisdiction
 from common.models.evaluation import EvaluationLevel, evaluation_policy
 from common.utils.evaluation_context import evaluation_headers
@@ -53,7 +54,7 @@ from common.llm import LLMRequest, complete, complete_structured, parse_response
 from common.utils.logging_utils import configure_single_line_json_logging
 from common.utils.evidence import evaluate_evidence_grounding
 from common.utils.evidence_bundle import evidence_bundle_hash, evidence_bundle_hash_v2
-from common.utils.validation_prompt import DEFAULT_RAG_PROMPT, format_evidences_for_prompt
+from common.utils.validation_prompt import DEFAULT_RAG_PROMPT, format_evidences_for_prompt, local_validation_template
 from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
 from common.utils.kafka_delivery import supervise_consumer, ProcessingKafkaConsumer as AIOKafkaConsumer, publish_terminal_error
 AIOKafkaProducer = BoundedKafkaProducer
@@ -259,6 +260,8 @@ def selected_validation_prompt() -> str:
     if VALIDATOR_TYPE == ValidatorType.LLM_SEARCH_VALIDATION:
         return LLM_SEARCH_VALIDATION_PROMPT
     if VALIDATOR_TYPE == ValidatorType.RAG_EVIDENCE_VALIDATION:
+        if os.getenv("EVIDENCE_SEARCH_STRATEGY", "").strip().upper() == EvidenceSearchStrategy.LOCAL.value:
+            return local_validation_template(RAG_EVIDENCE_VALIDATION_PROMPT)
         return RAG_EVIDENCE_VALIDATION_PROMPT
     return LLM_MEMORY_VALIDATION_PROMPT
 
@@ -535,12 +538,18 @@ def validation_error_details(failure: ValidationExecutionFailure) -> ValidationE
     )
 
 
-def validate_payload_v2(payload_v2: AssertionValidationPayloadV2) -> tuple[Validacion, str, Dict[str, Any], Optional[Dict[str, Any]]]:
+def validate_payload_v2(payload_v2: AssertionValidationPayloadV2, original_text: str = "") -> tuple[Validacion, str, Dict[str, Any], Optional[Dict[str, Any]]]:
     if not is_automatic_validator() or ai_validator is None:
         raise RuntimeError(f"Validator type {VALIDATOR_TYPE.name} does not execute automatic LLM validation")
     logger.info(f"[validate-asertions] received assertion-validation-payload-v2 mode={payload_v2.mode} assertion_id={payload_v2.assertion.assertion_id}")
     try:
-        evidences, evidence_response = fetch_evidences_for_payload(payload_v2)
+        retrieval_payload = payload_v2
+        if original_text and current_evidence_search_strategy() == EvidenceSearchStrategy.LOCAL:
+            retrieval_payload = payload_v2.model_copy(deep=True)
+            assertion = retrieval_payload.assertion
+            terms = retrieval_terms(assertion.model_dump(mode="json"), original_text)
+            assertion.search_hints.search_keywords = terms
+        evidences, evidence_response = fetch_evidences_for_payload(retrieval_payload)
     except SourceRouterRequestError as exc:
         raise ValidationExecutionFailure("SOURCE_ROUTER", exc, [], None) from exc
     except EvidenceSearchRequestError as exc:
@@ -667,6 +676,8 @@ def current_evidence_search_policy() -> Dict[str, Any]:
     return policy
 
 
+
+
 def source_route_payload(payload_v2: AssertionValidationPayloadV2) -> Dict[str, Any]:
     assertion = payload_v2.assertion
     entities = getattr(assertion.context, "entities", []) or []
@@ -675,6 +686,9 @@ def source_route_payload(payload_v2: AssertionValidationPayloadV2) -> Dict[str, 
     if hints is not None:
         search_terms.extend(getattr(hints, "search_keywords", []) or [])
         search_terms.extend(getattr(hints, "suggested_queries", []) or [])
+    if getattr(assertion, "text", ""):
+        search_terms = retrieval_terms(assertion.model_dump(mode="json"))
+        entities = sorted(entities, key=lambda e: (-e.confidence, e.name.casefold()))
     effective_jurisdiction = resolve_context_jurisdiction(
         assertion.context.jurisdiction, getattr(assertion.context, "locations", []))
     if effective_jurisdiction is not assertion.context.jurisdiction:
@@ -1042,9 +1056,7 @@ async def handle_light_validation_request(req: LightValidationRequest):
         if payload.assertion_validation_payload is None:
             raise ValueError("Missing assertion-validation-payload-v2 in LIGHT request")
         verdict, description, extras, evidence_response = await asyncio.to_thread(
-            validate_payload_v2,
-            payload.assertion_validation_payload,
-        )
+            validate_payload_v2, payload.assertion_validation_payload, payload.original_text or "")
     except ValidationExecutionFailure as failure:
         execution_status = ValidationExecutionStatus.ERROR
         evidence_response = failure.evidence_response

@@ -1,3 +1,4 @@
+from common.utils.retrieval_context import candidate_text, relevance
 from common.routing_taxonomy import AuthorityLevel, MatchLevel
 
 from .eligibility import territorial_coverage
@@ -61,11 +62,22 @@ def route_candidate(signature: RouteSignature, source: SourceClassification) -> 
     )
 
 
+
+
+def routed_score(candidate, language_bonus, target):
+    score = min(1.0, candidate.base_score + language_bonus)
+    if target:
+        affinity = max((relevance(target, candidate_text(d.model_dump())) for d in candidate.documents), default=0)
+        score = 0.8 * score + 0.2 * affinity
+    return score
+
+
 def rank_sources(
     candidates: list[RouteCandidate],
     profiles: dict[str, DomainProfile],
     language: str,
     limit: int,
+    target=frozenset(),
 ) -> list[RoutedSource]:
     scored = []
     for candidate in candidates:
@@ -73,7 +85,8 @@ def rank_sources(
         if not profile:
             continue
         language_bonus = 0.03 if language != "unknown" and language in profile.languages else 0.0
-        scored.append((min(1.0, candidate.base_score + language_bonus), candidate, profile))
+        score = routed_score(candidate, language_bonus, target)
+        scored.append((score, candidate, profile))
     scored.sort(key=lambda item: (item[1].source_data_relationship != "PRODUCER", -item[0], item[1].domain))
     return [
         RoutedSource(

@@ -96,13 +96,12 @@ OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "")
 
 ADMIN_URL = os.getenv("ADMIN_URL", "http://admin:8000")
 
-PROMPT = os.getenv(
-    "PROMPT",
-    "Pendiente de Configurar "
-)
-PROMPT_EXTENSION = os.getenv("PROMPT_EXTENSION", "").strip()
-if PROMPT_EXTENSION:
-    PROMPT = PROMPT.rstrip() + "\n\n" + PROMPT_EXTENSION
+def compose_prompt(base: str, extension: str) -> str:
+    extension = extension.strip()
+    return base.rstrip() + "\n\n" + extension if extension else base
+
+
+PROMPT = compose_prompt(os.getenv("PROMPT", "Pendiente de Configurar "), os.getenv("PROMPT_EXTENSION", ""))
 
 TEMPERATURE = float(os.getenv("TEMPERATURE", "0.1"))
 MAX_ASSERTIONS = int(os.getenv("MAX_ASSERTIONS", "20"))
@@ -121,9 +120,9 @@ JURISDICTION_CONTRACT_PROMPT = (
     "No uses country_code=\"EU\": EU no es un país ISO 3166-1.\n"
 )
 
-def build_assertions_prompt(text: str) -> str:
+def build_assertions_prompt(text: str, *, instructions: str | None = None) -> str:
     return (
-        f"{PROMPT}\n\n"
+        f"{PROMPT if instructions is None else instructions}\n\n"
         "CATEGORÍAS CANÓNICAS OBLIGATORIAS ALINEADAS CON BLOCKCHAIN:\n"
         f"{CATEGORY_CATALOG_PROMPT}\n\n"
         "El campo categoryId DEBE ser uno de esos enteros. "

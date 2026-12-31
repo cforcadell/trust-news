@@ -95,17 +95,17 @@ def read_corpus(config_dir, sources):
 
 
 def build_prompt(target, model, text):
-    # The imported module is local to this sequential benchmark. Reuse its
-    # production builder and retain the original value between experiments.
     extension = model.get("prompt_extension", "")
-    if not extension:
+    if not extension and not model.get("prompt_replacements"):
         return target.build_assertions_prompt(text)
-    original = target.PROMPT
-    try:
-        target.PROMPT = original.rstrip() + "\n\n" + extension
-        return target.build_assertions_prompt(text)
-    finally:
-        target.PROMPT = original
+    instructions = target.compose_prompt(target.PROMPT, extension)
+    prompt = target.build_assertions_prompt(text, instructions=instructions)
+    for replacement in model.get("prompt_replacements", []):
+        old, new = replacement["old"], replacement["new"]
+        if prompt.count(old) != 1:
+            raise ValueError(f"Regla de prompt no única: {model['id']}")
+        prompt = prompt.replace(old, new, 1)
+    return prompt
 
 
 def configure_models(target, config, config_dir, selected=None):
@@ -124,6 +124,10 @@ def configure_models(target, config, config_dir, selected=None):
         # Snapshot the experiment so a resume cannot silently use edited files.
         model["prompt_sources"] = sources
         model["prompt_extension"] = "\n\n".join(instructions)
+        replacements = []
+        for item in model.get("prompt_replace", []):
+            replacements.append({key: (config_dir / item[key]).read_text(encoding="utf-8").strip() for key in ("old", "new")})
+        model["prompt_replacements"] = replacements
         model["prompt_hash"] = b.sha256(build_prompt(target, model, "__TEXT__"))
     return models, reference
 

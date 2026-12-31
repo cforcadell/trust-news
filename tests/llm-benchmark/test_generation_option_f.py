@@ -363,3 +363,33 @@ def test_percentage_denominator_does_not_create_spurious_quantity_conflict(isola
     assert f.b.quality(case, assertions, extraction_only=True)["extraction"]["f1"] == 1
     assertions[1]["text"] = assertions[1]["text"].replace("56,8 %", "57,8 %")
     assert f.b.quality(case, assertions, extraction_only=True)["extraction"]["f1"] < 1
+
+
+def test_local_generator_matches_quality_reference(isolated, monkeypatch):
+    import json
+    import yaml
+
+    target, _, _, _ = isolated
+    directory = f.BASE / "config/generate-assertions-quality"
+    matrix = f.b.read_json(directory / "p1_interaction.json")
+    models, reference = f.configure_models(target, matrix, directory)
+    model = models[reference]
+    cases = f.read_corpus(directory, matrix["corpus"])
+    f.validate_gold(cases)
+
+    root = f.b.ROOT / "k8s/apis/generate-asertions"
+    settings = yaml.safe_load((root / "configmap.yaml").read_text())["data"]
+    patch = root / "overlays/local/patch-classification.yaml"
+    settings.update(yaml.safe_load(patch.read_text())["data"])
+    for key in ("PROMPT", "PROMPT_EXTENSION", "MAX_ASSERTIONS", "TEMPERATURE", "OPENROUTER_MODEL"):
+        monkeypatch.setenv(key, settings[key])
+    local = f.b.load_target()
+    assert local.OPENROUTER_MODEL == model["model"]
+    options = json.loads(settings["OPENROUTER_MODEL_OPTIONS"])[local.OPENROUTER_MODEL]
+    for key in ("provider", "reasoning_effort"):
+        assert options[key] == model[key]
+    assert local.TEMPERATURE == model["temperature"]
+    assert local.get_assertions_schema() == target.get_assertions_schema()
+    for case in cases.values():
+        news = case["news"]
+        assert local.build_assertions_prompt(news) == f.build_prompt(target, model, news)

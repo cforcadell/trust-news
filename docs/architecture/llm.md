@@ -16,7 +16,7 @@ results without an LLM. Shared transports are in `api/common/llm/`.
 
 | Component | Versioned prod default | Local distinction |
 | --- | --- | --- |
-| Generate Assertions | `openai/gpt-5-nano` | F01-C `openai/gpt-oss-120b`, `fp16`, experimental |
+| Generate Assertions | `openai/gpt-5-nano` | P23REG `openai/gpt-oss-120b`, `fp16`, experimental |
 | Source Router | `google/gemini-2.5-flash-lite` | Same base default; one replica |
 | Worker 1, RAG `EXT_ONLY_OFFICIAL` | `meta-llama/llama-3.1-8b-instruct` | Same configured model |
 | Worker 2, RAG `EXT_OFFICIAL_FIRST` | `qwen/qwen3-30b-a3b-instruct-2507` | Same configured model |
@@ -31,6 +31,8 @@ Sources: [generator base](../../k8s/apis/generate-asertions/configmap.yaml),
 Provider availability and suitability of these configured models require
 separate verification before changing or deploying them; this audit made no
 provider inference calls.
+
+The local [P23REG configuration](../../tests/llm-benchmark/config/generate-assertions-quality/p1_interaction.json) extends semantic classification with per-claim time and territory rules. It preserves the named producer and study when the article attributes the result to them. See the [isolated comparison](../tests/generate-assertions-quality/generate-assertions-p1-interaction-2026-12-31.md).
 
 ## Configuration and Budgets
 

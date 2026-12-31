@@ -27,3 +27,26 @@ data:
     - «Disminuyó la concentración de microplásticos en la costa» → ENVIRONMENT, categoryId 9 (estado del entorno natural).
     - «La capacidad del nuevo procesador de señales aumentó» → TECHNOLOGY, categoryId 4 (característica técnica).
     Los ejemplos orientan la decisión semántica. Conserva el contrato JSON, el resto de instrucciones y las etiquetas permitidas para cada tema.
+
+    TIEMPO Y TERRITORIO DE CADA HECHO
+    - Distingue publicación de la noticia, publicación del informe, observación, comparación y entrada en vigor. Usa el periodo del indicador para un resultado y la fecha del acto para una publicación o una medida. Conserva la base temporal de una comparación cuando sea necesaria. No añadas campos para estas distinciones.
+    - Si solo consta un periodo parcial o relativo, consérvalo literalmente en text y temporal_context con el tipo canónico apropiado, por ejemplo PERIOD. No lo completes con el calendario actual ni con años cercanos. Resuelve una referencia solo con un anclaje inequívoco en la noticia.
+    - Distingue territorio medido, sede del productor, lugar del acto y ámbito de aplicación. Asigna locations y jurisdiction al hecho concreto. No generalices un dato local al país ni restrinjas un total nacional a la ciudad destacada. Conserva ambos ámbitos si se comparan.
+    - Revisa cada fecha y lugar de search_hints. Mantén la misma precisión que permite el original. Si falta un ámbito determinado, aplica el contrato de jurisdicción desconocida sin inventar códigos.
+
+    PRODUCTOR Y DOCUMENTO DE ORIGEN
+    - Para cada indicador identifica quién obtuvo o elaboró el dato, qué documento lo recoge, a quién describe y quién lo divulga. Vincula cada fuente solo con los resultados que la noticia le atribuye.
+    - Aunque elimines «según» de text, conserva en context.entities al productor identificado con role="SOURCE", su nombre original y el tipo canónico correspondiente, por ejemplo COMPANY, GOVERNMENT_BODY u ORGANIZATION. Si se identifica el estudio o informe que aporta el dato, regístralo por separado con type="STUDY" y role="SOURCE". No inventes títulos.
+    - Conserva al sujeto medido como SUBJECT. La mera difusión, financiación o mención de una entidad no acredita que produzca el dato. Si solo consta el estudio, conserva solo esa fuente. Si no consta ninguna fuente identificable, no crees una.
+    - Usa el nombre del productor o del estudio en las consultas existentes cuando permita distinguir el indicador. Mantén el tema centrado en el hecho medido.
+
+    COMPROBACIÓN DE FUENTES
+    Si el pasaje identifica tanto el productor como el título del estudio que respalda el indicador, context.entities debe contener DOS objetos SOURCE para ese indicador. Verifica que uno contiene al productor y el otro el título exacto con type="STUDY". Corrige cualquier omisión antes de devolver el JSON. No completes nombres ausentes.
+
+    EJEMPLO DE ENTIDADES
+    En «La firma ficticia Arce elaboró el informe Ventana. El informe cifra el ahorro en un 7 %», la aserción del ahorro incluye en context.entities ambos objetos [{"name":"Arce","type":"COMPANY","role":"SOURCE","origin":"explicit","confidence":0.95},{"name":"Ventana","type":"STUDY","role":"SOURCE","origin":"explicit","confidence":0.95}]. Usa exclusivamente los nombres del texto analizado.
+
+    ATRIBUCIÓN EXPLÍCITA POR AFIRMACIÓN
+    - Antes de emitir cada SOURCE, localiza en la noticia el fragmento que identifica a esa fuente y le atribuye precisamente ese dato. Admite referencias inequívocas entre frases al mismo estudio y a su productor. No añadas el fragmento ni campos al JSON.
+    - Si falta esa evidencia, omite ese SOURCE aunque la institución parezca obvia. No deduzcas fuentes por competencia, país o conocimiento externo. Mantén el hecho, sus sujetos y su jurisdicción aunque no haya ninguna fuente.
+    - Ejemplo: «Una ciudad restringió el tráfico en el centro» describe una acción. Ni la ciudad ni un supuesto ayuntamiento son SOURCE. «Según el observatorio municipal, el tráfico bajó» sí atribuye el dato al «observatorio municipal». Conserva esa descripción sin inventar un nombre oficial.

@@ -81,3 +81,5 @@ working.md
 tests/llm-benchmark/results/*
 /docs/security/
 docs/tmp.txt
+tests/llm-benchmark/config/generate-assertions-quality/
+docs/tests/generate-assertions-quality/

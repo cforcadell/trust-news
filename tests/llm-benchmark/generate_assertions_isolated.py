@@ -111,6 +111,8 @@ def request_payload(prompt: str, schema: dict[str, Any], configuration: dict[str
     }
     if configuration.get("reasoning_effort") is not None:
         payload["reasoning"] = {"effort": configuration["reasoning_effort"]}
+    if configuration.get("temperature") is not None:
+        payload["temperature"] = float(configuration["temperature"])
     return payload
 
 

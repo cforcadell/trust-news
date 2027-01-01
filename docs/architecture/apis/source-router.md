@@ -116,7 +116,75 @@ remain independent eligibility checks. It does not mean that every
 infrastructure-owning company, press article or secondary report qualifies.
 Routes and stored profiles from taxonomy v1 are not reused under v2.
 
-## Partial classification and recovery
+## Fallback and recovery
+
+Fallback is part of the existing resolution engine in
+[`service.py`](../../../api/source-router/app/service.py). Each stage keeps the
+requested topic, evidence kind and jurisdiction. Discovery recovery uses the
+selected search provider; it does not switch between Exa and Tavily.
+
+| Mechanism | Trigger | Behavior |
+| --- | --- | --- |
+| Generic discovery query | Contextual queries produce no candidates | Run the taxonomy/geography query. Skip it when contextual discovery already found candidates. |
+| Recent domain profile | Classification fails or omits a discovered domain | Check compatible profiles before another discovery round. Reapply deterministic eligibility and retain current discovery documents. |
+| Recovery discovery | No eligible classification or reusable profile remains, or eligible documents have low contextual relevance | Run one reason-directed recovery tier, using the provider's alternate mode when configured, otherwise its primary mode. |
+| Previous route | Refresh fails or produces no eligible classifications or recovered profiles | Re-rank the compatible stored route and return `route_state=STALE`, `stale_route_used=true` and `degraded=true`. |
+
+Recovery discovery requires either a configured alternate mode or candidates
+from primary discovery. Therefore an empty primary result with no alternate
+mode does not trigger an additional recovery tier. Low relevance means that
+`claim_text` is present, normalized `search_terms` provide target words, and
+the best document relevance among eligible classifications is below `0.4`.
+Relevance is the fraction of target words found in the document's title, URL
+and snippet. This is a lexical retrieval heuristic, not a
+confidence or truthfulness score. Recovery prioritizes search hints containing
+missing target terms and records `LOW_DOCUMENT_RELEVANCE`.
+
+Only newly discovered domains are classified in the recovery tier. New documents
+from an already classified domain can enrich its retained hints without another
+classification. Failed new domains receive the same profile checks. Valid
+classifications survive a recovery-discovery failure; recovery does not remove
+the normal eligibility, extraction or citation requirements.
+
+Authorized COLD/forced refresh bypasses stored routes, profile fallback and
+the Common Search response cache. It still permits fresh discovery recovery.
+WARM profile reuse requires the current router version, eligibility policy
+version 2, matching topic/evidence and an unexpired `last_verified_at` under
+`SOURCE_ROUTE_REFRESH_SECONDS`. Reuse does not extend that timestamp or inherit
+producer relationships. A fresh explicit eligibility rejection is not replaced
+with an old profile.
+
+Previous-route compatibility checks cover eligibility policy, discovery provider
+and stored discovery configuration. Legacy routes without `discovery_config`
+remain readable for the same provider. A changed provider or recorded search
+policy excludes the old route from fallback. The outer request deadline still
+returns typed HTTP 504 when exhausted; stored-route fallback does not override
+that deadline.
+
+### Diagnostics and verification
+
+Inspect `sources`, `degraded`, `diagnostic_code`, `stale_route_used` and
+`diagnostics` together. `route_state=STALE` alone can also mean a successful
+refresh of an expired route; `stale_route_used` identifies actual stored-route
+reuse. Likewise, a recently cached degraded route can return `FRESH`.
+
+`diagnostics.recovery_attempted` and `recovery_reasons` describe discovery
+recovery; `fallback_domains` lists reused domain profiles. `PROFILE_FALLBACK`
+identifies that profile recovery, while `classification_error_code` preserves
+the technical classification failure. Under the authorized evaluation capture
+policy, traces add `query_execution[].search_profile/search_mode/search_type`,
+`profile_fallback_candidates`, `preserved_domains` and `diagnostics_origin`.
+An exception-driven stale response carries stored diagnostics; a refresh with
+no eligible sources carries the current resolution's diagnostics.
+
+The existing [Router regression suite](../../../tests/api/test_source_router.py)
+covers provider profiles, generic-query fallback, compatible and expired domain
+profiles, COLD bypass, stale-route reuse, short degraded caching and contextual
+recovery of documents from an already eligible domain. These simulated cases
+do not establish live provider quality, cost or deployed acceptance.
+
+<a id="partial-classification-and-recovery"></a>
+### Partial classification
 
 The LLM response is validated by candidate. Valid domains are retained between attempts; a correction is requested only of invalids or omitted ones, with a maximum of two calls. A format or supplier error in the second attempt also does not eliminate the valid results of the first attempt. Domains that do not appear in the discovery are not accepted.
 
@@ -134,7 +202,7 @@ Logs include the path key, query and URLs of the discovery, errors per candidate
 
 Persistence variables: `SOURCE_ROUTES_COLLECTION=source_routes_v2`, `SOURCE_DOMAIN_PROFILES_COLLECTION=domain_profiles_v1` and `SOURCE_ROUTER_VERSION=source-router-v3`. The version change invalidates fresh routes generated before the two-tier discovery policy.
 
-The search engine uses provide -neutral `primary` and `fallback` profiles. A provide adapter maps those profiles to its own modes and declar whether a fallback exists. The router requests fallback only when primary discovery yields not eligible source; Evidence Search requests it only when full-text retrieval yields too few citable documents. Exa maps `EXA_PRIMARY_MODE=lite` and `EXA_FALLBACK_MODE=auto`; the older `EXA_SEARCH_TYPE_PRIMARY/FALLBACK` variables remain accepted. Tavily defaults to `TAVILY_PRIMARY_DEPTH=advanced` with no fallback; `TAVILY_FALLBACK_DEPTH` can opt into a second search depth. Source Traces include `search_profile`, the current `search_mode`, and the legacy-compatible `search_type` field.
+The search engine uses provider-neutral `primary` and `fallback` profiles. Each adapter maps them to its own modes and declares whether an alternate mode exists. Router recovery follows the triggers above; Evidence Search requests its fallback when full-text retrieval yields too few citable documents. The Router Kubernetes ConfigMap sets `EXA_PRIMARY_MODE=lite` and `EXA_FALLBACK_MODE=auto`; the older `EXA_SEARCH_TYPE_PRIMARY/FALLBACK` variables remain accepted. Tavily defaults to `TAVILY_PRIMARY_DEPTH=advanced` with no alternate mode; `TAVILY_FALLBACK_DEPTH` can opt into a second search depth. Recovery with the same mode remains possible when primary discovery returned candidates. Traces include `search_profile`, the effective `search_mode`, and the legacy-compatible `search_type` field.
 
 Provider adapters own their endpoints (`EXA_API_URL` and `TAVILY_API_URL`, with `SEARCH_API_URL` as a compatibility fallback) and read credentials from the shared `API_KEY_PROVIDER` setting. Do not leave an Exa `SEARCH_API_URL` configured when switching to Tavily. Evidence-cache keys include only effective settings of the active adapter. New router documents store `discovery_config`; routes from another provider or a changed policy are neither served fresh nor reused after a failed refresh. Older routes without this field remain readable for the same provider until refreshed.
 

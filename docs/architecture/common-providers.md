@@ -44,8 +44,16 @@ During a provider-change rollout, old and new Source Router pods can alternate
 writes to the same route key; complete a controlled cutover before relying on
 a stable route cache.
 
-Provider features are not identical: Tavily has no alternate search-depth
-fallback profile, and its adapter cannot prove live freshness for URL
+Provider-neutral `primary` and `fallback` profiles select modes within the
+same provider. The Router ConfigMap selects Exa `lite`/`auto`. Tavily uses
+`advanced` by default; `TAVILY_FALLBACK_DEPTH` can configure an alternate depth.
+The adapter exposes no alternate mode when fallback is absent or matches the
+primary mode. Source Router can still recover with a revised query in the
+primary mode after discovering candidates. See [Router fallback and
+recovery](apis/source-router.md#fallback-and-recovery) for triggers, profile
+reuse, stale routes and COLD behavior.
+
+Provider features are not identical: the Tavily adapter cannot prove live freshness for URL
 extraction. Direct HTTP document acquisition still applies independently of
 provider selection. Do not switch a deployment that requires provider-proven
 live extraction to Tavily without first validating the effective acquisition

@@ -28,6 +28,7 @@ The latest consolidated software scope is [v0.0.14](releases/v0.0.14.md), with G
   and [viewer contract](tests/benchmark-viewer-contract.md).
 - **Architecture:** [overview](architecture/TrustNews_detailed.md),
   [APIs](architecture/apis/), [shared providers](architecture/common-providers.md),
+  [Source Router fallback and recovery](architecture/apis/source-router.md#fallback-and-recovery),
   [Kafka messaging](architecture/kafka-messaging-and-use-cases.md),
   [validators](architecture/validator-summary.md), and
   [LLM configuration](architecture/llm-runtime-configuration.md).

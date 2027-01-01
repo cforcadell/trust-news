@@ -398,6 +398,22 @@ and cooldown without recording credentials. Rate-limit wait exhaustion is a
 technical dependency error, not a no-results response. There is no automatic
 cross-provider fallback.
 
+Source Router does support [fallback and recovery within its selected
+provider](../architecture/apis/source-router.md#fallback-and-recovery): a
+generic query after empty contextual discovery, compatible recent profiles,
+one recovery tier for missing eligible sources or low document relevance, and
+compatible stored routes after a failed refresh. The Router base ConfigMap
+sets Exa `EXA_PRIMARY_MODE=lite` / `EXA_FALLBACK_MODE=auto`. Tavily uses
+`TAVILY_PRIMARY_DEPTH=advanced`; an alternate depth is opt-in through
+`TAVILY_FALLBACK_DEPTH`. Recovery can reuse the primary mode when candidates
+were discovered. `SOURCE_ROUTE_REFRESH_SECONDS=2592000` bounds profile age;
+routes with classification failures refresh within at most 300 seconds.
+Check `degraded`, `diagnostic_code`, `diagnostics.fallback_domains`,
+`diagnostics.recovery_attempted` and `stale_route_used` to identify the path
+taken. Authorized COLD requests bypass route/profile/cache reuse while keeping
+fresh discovery recovery. These settings describe manifests and contracts;
+verify the effective deployment separately.
+
 For local Kustomize, add `API_KEY_PROVIDER` with the selected provider's
 credential to each existing unversioned secret env file before applying. Safe
 placeholder examples are adjacent to the overlay configuration.

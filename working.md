@@ -174,3 +174,30 @@ Owner authorized corrections after read-only diagnosis of two slow orders. All c
 - Nine suites passed 307 tests with two dependency deprecation warnings: Common Search/cache/rate limiter, Source Router, Evidence Search, validator orchestration, protocol-v2, generation and grounding. Earlier regression runs passed 213 tests and then 223 tests after the ten new cases were added. The producer negative controls now assert relation removal and ordinary ineligibility instead of expecting whole-domain rejection.
 - Deterministic synthetic serialization comparison, eight domains with five 2,000-character document snippets each: expanded output 87,041 bytes, compact output 3,089 bytes; expanded input 100,777 bytes, compact input 83,753 bytes. Delivery/decision schemas are 4,727/4,077 bytes. Temporary evidence is `/tmp/source-router-classification-size.json`. These are shape comparisons, not measured provider usage or latency.
 - Source Router API documentation and the v0.0.14 follow-up record the corrected contracts and recovery ordering. `git diff --check` passed. No live order, inference campaign, deployment, commit or push was performed. Previous changes remain intact.
+
+
+## LOCAL validator fallback — 2026-12-31
+
+### Step 1 — Contracts and implementation plan
+
+- Owner approved implementation of the proposed design. Initial working tree was clean.
+- Reuse validator evidence orchestration and existing external strategies. Default FALLBACK_BEHAVIOUR is EXT_ONLY_OFFICIAL, with EXT_OFFICIAL_FIRST and DISABLED supported.
+- Trigger once on no eligible routed sources or no citable LOCAL evidence. Technical failures retain existing error handling.
+- Resolve fallback weight per assertion from order-frozen weights in News Handler and use it in assessment projections. Preserve assignment snapshots and historical records.
+- Pending: implementation, focused local tests, documentation and final checks.
+
+### Step 2 — Retrieval and frozen weights implemented
+
+- Added validated environment configuration and registration metadata. LOCAL routing invokes the existing Evidence Search policies, clears routed restrictions for fallback and replaces the final evidence bundle. Missing sources and missing citable contexts trigger one fallback. Technical errors retain existing handling.
+- Both retrieval attempts share the original Evidence Search retry budget. Startup validates the variable before starting consumers. Effective search policy is persisted in LIGHT, BLOCKCHAIN/IPFS and completion payloads.
+- Assignment snapshots now include the fallback policy. News Handler resolves external fallback weight from frozen order weights and validates the transition against that snapshot. Stored per-assertion weights take precedence in assessment projections when fallback was applied. Historical snapshots without the policy remain unchanged.
+- Explicit default added to LOCAL worker overlays for local and production. API documentation describes operation, rollout prerequisite and compact trace limitations.
+- First test invocation needed PYTHONPATH=api:tests. The initial corrected run found an expected extra fallback call in an existing header test, which was updated to check all three calls. Focused run then passed 109 tests with two dependency warnings.
+- Pending: final regression after successful-fallback and technical-error cases, diff checks and final report. No deployment or live inference has run.
+
+### Step 3 — Verification complete
+
+- Final focused regression passed 151 tests with two dependency deprecation warnings. Command: `PYTHONPATH=api:tests .venv/bin/python -m pytest tests/api/test_validator_source_orchestration.py tests/api/test_validation_scoring.py tests/api/test_order_validation_deadline.py tests/api/test_evaluation_policy.py tests/api/test_protocol_v2_models.py -q --disable-warnings`.
+- Coverage includes default/invalid/disabled configuration, both fallback strategies, empty route, empty and non-citable LOCAL retrieval, successful final evidence delivery, technical-error isolation, evaluation headers across all calls and frozen per-assertion weights with customized values.
+- `git diff --check` passed. Implementation and API documentation are complete for local validation. No commit, push, deployment, paid inference or live order was performed.
+- Operational acceptance remains pending after deployment. Existing assignment snapshots without the fallback policy keep their historical weight. Pending validators use the assigned LOCAL weight until the effective strategy arrives. Detailed provider observations from a replaced first search are summarized rather than retained in full; final response observations remain available through the existing evaluation projection.

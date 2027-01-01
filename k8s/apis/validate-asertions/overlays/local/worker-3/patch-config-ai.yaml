@@ -24,6 +24,8 @@ spec:
           value: "http://evidence-search.apis.svc.cluster.local:8074"
         - name: EVIDENCE_SEARCH_STRATEGY
           value: "LOCAL"
+        - name: FALLBACK_BEHAVIOUR
+          value: EXT_ONLY_OFFICIAL
         - name: LIGHT_VALIDATION_MAX_IN_FLIGHT
           value: "5"
         

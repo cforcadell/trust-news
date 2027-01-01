@@ -312,18 +312,19 @@ def test_rag_local_calls_router_then_evidence(validator, monkeypatch, diagnostic
         assert json["search_policy"]["strategy"] == "LOCAL"
         assert json["search_policy"]["preferred_sources"][0]["domain"] == "idescat.cat"
         assert json["origin_document"]["domain"] == "publisher.test"
-        return Response({"evidences": [{"url": "https://idescat.cat/data"}]})
+        return Response({"evidences": [{"url": "https://idescat.cat/data", "contexts": [{"citation_eligible": True}]}]})
 
     monkeypatch.setattr(validator.httpx, "post", post)
     evidences, response = validator.fetch_evidences_for_payload(minimal_payload())
     assert len(calls) == 2
     assert "source-router" in calls[0][0] and "evidence-search" in calls[1][0]
-    assert evidences == [{"url": "https://idescat.cat/data"}]
+    assert evidences == [{"url": "https://idescat.cat/data", "contexts": [{"citation_eligible": True}]}]
     assert response["route"]["diagnostic_code"] == diagnostic
     assert response["route"]["diagnostics"]["failed_domains"] == (["bad.example"] if diagnostic else [])
 
 
 def test_rag_local_stops_when_router_returns_no_sources(validator, monkeypatch):
+    monkeypatch.setenv("FALLBACK_BEHAVIOUR", "DISABLED")
     monkeypatch.setattr(validator, "VALIDATOR_TYPE", validator.ValidatorType.RAG_EVIDENCE_VALIDATION)
     monkeypatch.setenv("EVIDENCE_SEARCH_STRATEGY", "LOCAL")
     calls = []
@@ -634,8 +635,8 @@ def test_evaluation_headers_reach_router_and_evidence_search(validator, monkeypa
 
     monkeypatch.setattr(validator.httpx, "post", post)
     validator.fetch_evidences_for_payload(payload)
-    assert len(calls) == 2
-    assert calls[0][1] == calls[1][1] == {
+    assert len(calls) == 3
+    assert calls[0][1] == calls[1][1] == calls[2][1] == {
         "X-Evaluation-Run-ID": payload.correlation.order_id, "X-Evaluation-Cache": "COLD",
         "X-Evaluation-Level": "FULL", "X-Evaluation-Version": "evaluation-context-v1",
                 "X-Evaluation-Order-ID": "123e4567-e89b-12d3-a456-426614174000"}
@@ -649,3 +650,65 @@ def test_local_comparison_rules_are_scoped_to_local_strategy(validator, monkeypa
     for strategy in ("EXT_ONLY_OFFICIAL", "EXT_OFFICIAL_FIRST"):
         monkeypatch.setenv("EVIDENCE_SEARCH_STRATEGY", strategy)
         assert validator.selected_validation_prompt() == "Configured template"
+
+
+@pytest.mark.parametrize("sources", [[], [routed_source()]])
+@pytest.mark.parametrize("behaviour", ["EXT_ONLY_OFFICIAL", "EXT_OFFICIAL_FIRST"])
+def test_local_fallback_searches_once_with_external_policy(validator, monkeypatch, sources, behaviour):
+    monkeypatch.setattr(validator, "VALIDATOR_TYPE", validator.ValidatorType.RAG_EVIDENCE_VALIDATION)
+    monkeypatch.setenv("EVIDENCE_SEARCH_STRATEGY", "LOCAL")
+    monkeypatch.setenv("FALLBACK_BEHAVIOUR", behaviour)
+    monkeypatch.setattr(validator, "resolve_local_sources", lambda p: (sources, {"sources": sources}))
+    policies = []
+    def search(payload, headers, **kwargs):
+        policy = dict(payload["search_policy"])
+        policies.append(policy)
+        return {"evidences": []}
+    monkeypatch.setattr(validator, "request_evidence_search", search)
+    evidences, response = validator.fetch_evidences_for_payload(minimal_payload())
+    assert evidences == []
+    assert [p["strategy"] for p in policies] == (["LOCAL", behaviour] if sources else [behaviour])
+    assert policies[-1]["preferred_sources"] == []
+    assert response["effective_evidence_search_strategy"] == behaviour
+    assert response["fallback"]["applied"] is True
+    assert response["fallback"]["reason"] == ("NO_CITABLE_EVIDENCE" if sources else "NO_ELIGIBLE_LOCAL_SOURCES")
+
+
+def test_fallback_default_and_invalid_configuration(validator, monkeypatch):
+    monkeypatch.delenv("FALLBACK_BEHAVIOUR", raising=False)
+    assert validator.current_fallback_behaviour() == "EXT_ONLY_OFFICIAL"
+    monkeypatch.setenv("FALLBACK_BEHAVIOUR", "LOCAL")
+    with pytest.raises(ValueError):
+        validator.current_fallback_behaviour()
+
+
+def test_fallback_delivers_only_final_evidence_bundle(validator, monkeypatch):
+    monkeypatch.setattr(validator, "VALIDATOR_TYPE", validator.ValidatorType.RAG_EVIDENCE_VALIDATION)
+    monkeypatch.setenv("EVIDENCE_SEARCH_STRATEGY", "LOCAL")
+    monkeypatch.delenv("FALLBACK_BEHAVIOUR", raising=False)
+    monkeypatch.setattr(validator, "resolve_local_sources", lambda p: ([routed_source()], {"sources": [routed_source()]}))
+    final = [{"url": "https://official.example/report", "contexts": [{"citation_eligible": True}]}]
+    calls = []
+    def search(payload, headers, **kwargs):
+        calls.append(kwargs)
+        return {"evidences": final if len(calls) == 2 else [{"contexts": [{"citation_eligible": False}]}]}
+    monkeypatch.setattr(validator, "request_evidence_search", search)
+    evidences, response = validator.fetch_evidences_for_payload(minimal_payload())
+    assert evidences == final
+    assert response["search_policy"]["strategy"] == "EXT_ONLY_OFFICIAL"
+    assert calls[1]["deadline"] > 0
+    assert len(response["fallback"]["attempts"]) == 2
+
+
+def test_local_search_technical_error_does_not_activate_fallback(validator, monkeypatch):
+    monkeypatch.setattr(validator, "VALIDATOR_TYPE", validator.ValidatorType.RAG_EVIDENCE_VALIDATION)
+    monkeypatch.setenv("EVIDENCE_SEARCH_STRATEGY", "LOCAL")
+    monkeypatch.setattr(validator, "resolve_local_sources", lambda p: ([routed_source()], {}))
+    calls = []
+    def search(payload, headers):
+        calls.append(payload)
+        raise validator.httpx.TimeoutException("unavailable")
+    monkeypatch.setattr(validator, "request_evidence_search", search)
+    with pytest.raises(validator.httpx.TimeoutException):
+        validator.fetch_evidences_for_payload(minimal_payload())
+    assert len(calls) == 1

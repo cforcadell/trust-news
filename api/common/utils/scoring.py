@@ -55,6 +55,7 @@ def phase1_weight_snapshot(validator_config, weights):
         "reputation_at_validation": _safe_non_negative_number(cfg.get("reputation", 1.0)),
         "weights_policy_version": PHASE1_POLICY["version"], "legacy_dynamic_weight": False,
         "preselected_domains": local,
+        "fallback_behaviour": cfg.get("fallback_behaviour") or config.get("fallback_behaviour") or "EXT_ONLY_OFFICIAL",
     }
 
 
@@ -329,6 +330,8 @@ def assigned_percentages(weights: dict) -> dict:
 def frozen_effective_weight(snapshot: dict, record: dict, detail: dict):
     payload = record.get("payload") or {}
     weight = snapshot.get("effective_weight", record.get("effective_weight", payload.get("effective_weight")))
+    if record.get("fallback_weight_applied") is True:
+        weight = record.get("effective_weight")
     if weight is None and detail.get("legacy_dynamic_weight") is False:
         weight = detail.get("effective_weight")
     if type(weight) in (int, float) and math.isfinite(weight) and weight >= 0:

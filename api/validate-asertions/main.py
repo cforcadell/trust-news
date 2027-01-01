@@ -663,6 +663,13 @@ def openrouter_model_for_current_type(model: str) -> str:
     return model
 
 
+def current_fallback_behaviour() -> str:
+    value = os.getenv("FALLBACK_BEHAVIOUR", "EXT_ONLY_OFFICIAL").strip().upper()
+    if value not in {"EXT_ONLY_OFFICIAL", "EXT_OFFICIAL_FIRST", "DISABLED"}:
+        raise ValueError(f"Invalid FALLBACK_BEHAVIOUR: {value}")
+    return value
+
+
 def current_evidence_search_policy() -> Dict[str, Any]:
     strategy = current_evidence_search_strategy()
     ensure_evidence_strategy_supported(VALIDATOR_TYPE, strategy)
@@ -787,14 +794,14 @@ def _record_evidence_search_failure(now: float) -> None:
             _evidence_search_circuit["open_until"] = now + EVIDENCE_SEARCH_CIRCUIT_COOLDOWN_SECONDS
 
 
-def request_evidence_search(request_payload: Dict[str, Any], headers: Dict[str, str]) -> Dict[str, Any]:
+def request_evidence_search(request_payload: Dict[str, Any], headers: Dict[str, str], deadline: Optional[float] = None) -> Dict[str, Any]:
     """Call Evidence Search with a bounded retry budget and local circuit breaker.
 
     The budget covers all HTTP attempts and backoff.  This prevents a transient
     upstream outage from making every queued validation wait for a full timeout.
     """
     started_at = time.monotonic()
-    deadline = started_at + EVIDENCE_SEARCH_REQUEST_BUDGET_SECONDS
+    deadline = min(deadline, started_at + EVIDENCE_SEARCH_REQUEST_BUDGET_SECONDS) if deadline is not None else started_at + EVIDENCE_SEARCH_REQUEST_BUDGET_SECONDS
     attempts = 0
     last_error = None
     while attempts < EVIDENCE_SEARCH_REQUEST_MAX_ATTEMPTS:
@@ -848,11 +855,18 @@ def fetch_evidences_for_payload(payload_v2: AssertionValidationPayloadV2) -> tup
         return [], None
     search_policy = current_evidence_search_policy()
     route_response = None
+    fallback = current_fallback_behaviour()
+    attempts = []
+    reason = None
     if current_evidence_search_strategy() == EvidenceSearchStrategy.LOCAL:
         sources, route_response = resolve_local_sources(payload_v2)
         if not sources:
-            return [], {"route": route_response, "evidences": [], "search_skipped": "no_eligible_local_sources"}
-        search_policy["preferred_sources"] = sources
+            if fallback == "DISABLED":
+                return [], {"route": route_response, "evidences": [], "search_skipped": "no_eligible_local_sources"}
+            reason = "NO_ELIGIBLE_LOCAL_SOURCES"
+            search_policy["strategy"] = fallback
+        else:
+            search_policy["preferred_sources"] = sources
     request_payload = {
         "schema_version": "evidence-search-request-v2",
         "assertion": payload_v2.assertion.model_dump(mode="json"),
@@ -862,8 +876,24 @@ def fetch_evidences_for_payload(payload_v2: AssertionValidationPayloadV2) -> tup
     try:
         logger.info(f"[validate-asertions] validator_type=RAG_EVIDENCE_VALIDATION calling evidence-search")
         headers = evaluation_headers_for_payload(payload_v2)
+        retrieval_deadline = time.monotonic() + EVIDENCE_SEARCH_REQUEST_BUDGET_SECONDS
         response = request_evidence_search(request_payload, headers)
-        response.setdefault("search_policy", search_policy)
+        attempts.append({"strategy": search_policy["strategy"],
+                         "evidence_count": len(response.get("evidences") or []),
+                         "citable": has_citable_evidence(response.get("evidences") or [])})
+        if (search_policy["strategy"] == "LOCAL" and fallback != "DISABLED"
+                and not has_citable_evidence(response.get("evidences") or [])):
+            reason = "NO_CITABLE_EVIDENCE"
+            search_policy = {**search_policy, "strategy": fallback, "preferred_sources": []}
+            request_payload["search_policy"] = search_policy
+            response = request_evidence_search(request_payload, headers, deadline=retrieval_deadline)
+            attempts.append({"strategy": fallback,
+                             "evidence_count": len(response.get("evidences") or []),
+                             "citable": has_citable_evidence(response.get("evidences") or [])})
+        response["search_policy"] = search_policy
+        response["effective_evidence_search_strategy"] = search_policy["strategy"]
+        response["fallback"] = {"configured_behaviour": fallback, "applied": reason is not None,
+                                "reason": reason, "attempts": attempts}
         if route_response is not None:
             response["route"] = route_response
         return response.get("evidences", []) or [], response
@@ -1107,7 +1137,7 @@ async def handle_light_validation_request(req: LightValidationRequest):
             "resolved_model": extras.get("resolved_model"),
             "assertion_validation_payload": payload.assertion_validation_payload.model_dump(mode="json") if payload.assertion_validation_payload else None,
             "evidence_search_response": evidence_response,
-            "search_policy": current_evidence_search_policy() if uses_evidence_search() else None,
+            "search_policy": (evidence_response or {}).get("search_policy") or (current_evidence_search_policy() if uses_evidence_search() else None),
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "correlation_id": payload.correlation_id,
             "execution_status": execution_status,
@@ -1287,6 +1317,7 @@ def build_validator_config(status: ValidatorStatus = ValidatorStatus.Registered,
         status=status,
         evidence_search_strategy=current_evidence_search_strategy(),
         evidence_search_url=EVIDENCE_SEARCH_URL,
+        fallback_behaviour=current_fallback_behaviour(),
     )
 
 
@@ -1340,7 +1371,7 @@ async def registrar_validacion_internal(
             "llm_usage": extras.get("llm_usage"),
             "resolved_model": extras.get("resolved_model"),
             "evidence_search_response": evidence_response,
-            "search_policy": current_evidence_search_policy() if uses_evidence_search() else None,
+            "search_policy": (evidence_response or {}).get("search_policy") or (current_evidence_search_policy() if uses_evidence_search() else None),
         }
 
         validation_doc = project_evaluation(validation_doc, evaluation, order_id=order_id,
@@ -1685,7 +1716,7 @@ async def publish_blockchain_validation_error(
             "sources": [],
             "evidence_used": [],
             "evidence_search_response": evidence_response,
-            "search_policy": current_evidence_search_policy() if uses_evidence_search() else None,
+            "search_policy": (evidence_response or {}).get("search_policy") or (current_evidence_search_policy() if uses_evidence_search() else None),
             "execution_status": ValidationExecutionStatus.ERROR,
             "error": error_details.message,
             "error_details": error_details,
@@ -1784,6 +1815,7 @@ class BlockchainEventAgent:
 # =========================================================
 @app.on_event("startup")
 async def startup_event():
+    current_fallback_behaviour()
     override = await fetch_llm_runtime_override(
         os.getenv("ADMIN_URL", "http://admin-service.apis.svc.cluster.local:8400"),
         f"llm:validator:{ACCOUNT_ADDRESS.lower()}",

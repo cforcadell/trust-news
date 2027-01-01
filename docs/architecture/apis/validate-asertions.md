@@ -100,3 +100,15 @@ During the module load, configure Web3, contract, LLM provider, prompts, categor
 - `TOPIC_LIGHT_VALIDATION_REQUESTS`: topic of light requests.
 - `TOPIC_RESPONSES` or `KAFKA_RESPONSE_TOPIC`: topic of answers.
 - `IPFS_API_URL`: URL of IPFS service used for leer/subir configurations.
+
+## LOCAL evidence fallback
+
+`FALLBACK_BEHAVIOUR` selects a single recovery search for a RAG validator configured with `EVIDENCE_SEARCH_STRATEGY=LOCAL`. Supported values are `EXT_ONLY_OFFICIAL` (default), `EXT_OFFICIAL_FIRST` and `DISABLED`. Invalid values fail startup. The local and production LOCAL worker overlays explicitly configure the default.
+
+The validator always resolves LOCAL domains through Source Router first. A successful route with no eligible sources activates the external search immediately. Otherwise it searches the selected domains and activates fallback if no context has `citation_eligible=true`. The fallback clears `preferred_sources` and uses the existing external strategy. It executes at most once and shares the original Evidence Search retry budget when following a LOCAL search. Router, provider and transport errors preserve the existing failure path. UNKNOWN LLM verdicts and grounding failures do not initiate another search.
+
+The final evidence response carries `effective_evidence_search_strategy` and a `fallback` object containing the configured behaviour, activation reason and compact attempt summaries. The final evidence bundle alone enters validation and hashing. Attempt summaries record counts and whether any citable context was found. Detailed provider observations from a replaced LOCAL response are not retained in these summaries. Model selection and prompt configuration continue to belong to the registered validator.
+
+For consensus v3, assignment snapshots freeze the allowed fallback behaviour alongside configured weights. News Handler resolves each received vote using those frozen inputs. An allowed external fallback uses the order's `RAG_EVIDENCE_VALIDATION` weight. A successful LOCAL search keeps `RAG_EVIDENCE_VALIDATION_LOCAL`. The persisted per-assertion `fallback_weight_applied` and `effective_weight` also drive assessment percentages. Pending validators retain their assignment weight until a response arrives. Assignment snapshots without a fallback policy and historical orders retain their earlier weighting. The same receipt processing applies to LIGHT and BLOCKCHAIN. BLOCKCHAIN validation documents include the evidence response before IPFS serialization.
+
+Repeated validators may retrieve overlapping official sources after fallback. Votes retain the existing consensus treatment. Deploying updated validator registration/configuration before creating new orders ensures the assignment snapshot includes the chosen fallback policy.

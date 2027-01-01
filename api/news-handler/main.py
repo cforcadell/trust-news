@@ -702,11 +702,24 @@ def assignment_consensus_weights(order: dict, assignments: list) -> dict:
     }
 
 
-def order_validation_weight(order: dict, validator_id: str, config: dict | None) -> dict:
+def order_validation_weight(order: dict, validator_id: str, config: dict | None, payload: dict | None = None) -> dict:
     snapshot = order.get("consensus_snapshot")
     if snapshot:
         frozen = (order.get("consensus_validator_weights") or {}).get(str(validator_id))
-        return frozen or phase1_weight_snapshot(config, snapshot["weights"])
+        base = frozen or phase1_weight_snapshot(config, snapshot["weights"])
+        evidence = (payload or {}).get("evidence_search_response") or {}
+        fallback = evidence.get("fallback") or {}
+        effective = evidence.get("effective_evidence_search_strategy")
+        allowed = base.get("fallback_behaviour", "DISABLED")
+        if (base.get("evidence_search_strategy") == "LOCAL"
+                and fallback.get("applied") is True
+                and fallback.get("reason") in {"NO_ELIGIBLE_LOCAL_SOURCES", "NO_CITABLE_EVIDENCE"}
+                and effective == allowed and effective in {"EXT_ONLY_OFFICIAL", "EXT_OFFICIAL_FIRST"}):
+            adjusted = phase1_weight_snapshot({"validator_type": 3, "evidence_search_strategy": effective}, snapshot["weights"])
+            return {**base, "validator_type_weight": adjusted["validator_type_weight"],
+                    "effective_weight": adjusted["effective_weight"], "preselected_domains": False,
+                    "effective_evidence_search_strategy": effective, "fallback_weight_applied": True}
+        return base
     return validation_weight_snapshot(config, validator_type_weights)
 
 
@@ -1768,7 +1781,7 @@ async def process_kafka_message(data: dict):
                 response_ms = int(time.time() * 1000)
                 response_time_seconds = await calculate_validation_response_time_seconds(order_id, id_assert, id_val, response_ms)
                 validator_config_snapshot = get_cached_validator_config(id_val)
-                weight_snapshot = order_validation_weight(doc, id_val, validator_config_snapshot)
+                weight_snapshot = order_validation_weight(doc, id_val, validator_config_snapshot, payload)
                 entry = {
                     "approval": status_val,
                     "text": description,
@@ -1836,7 +1849,7 @@ async def process_kafka_message(data: dict):
                 response_ms = int(time.time() * 1000)
                 response_time_seconds = await calculate_validation_response_time_seconds(order_id, id_assert, id_val, response_ms)
                 validator_config_snapshot = get_cached_validator_config(id_val)
-                weight_snapshot = order_validation_weight(doc, id_val, validator_config_snapshot)
+                weight_snapshot = order_validation_weight(doc, id_val, validator_config_snapshot, payload)
 
                 entry = {
                     "approval": status_val,

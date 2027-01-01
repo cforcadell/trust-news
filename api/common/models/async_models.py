@@ -249,6 +249,7 @@ class ValidatorConfig(BaseModel):
     status: ValidatorStatus = ValidatorStatus.Registered
     evidence_search_url: Optional[str] = None
     evidence_search_strategy: Optional[EvidenceSearchStrategy] = None
+    fallback_behaviour: Optional[str] = None
 
 
 class ValidatorConfigOnChain(BaseModel):

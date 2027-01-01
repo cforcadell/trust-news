@@ -304,3 +304,24 @@ def test_phase1_automatic_closure_marks_unanswered_without_changing_votes():
     assert result["indicators"]["pending_count"] == 0
     assert not result["indicators"]["provisional"]
     assert not result["indicators"]["unanimous"]
+
+
+def test_fallback_weight_uses_frozen_configuration_and_order_weights():
+    from common.utils.scoring import phase1_weight_snapshot, phase1_weights, frozen_effective_weight
+    module = load_handler()
+    weights = phase1_weights({"RAG_EVIDENCE_VALIDATION_LOCAL": 4, "RAG_EVIDENCE_VALIDATION": 1.5})
+    config = {"validator_type": 3, "evidence_search_strategy": "LOCAL",
+              "config": {"fallback_behaviour": "EXT_OFFICIAL_FIRST"}}
+    frozen = phase1_weight_snapshot(config, weights)
+    order = {"consensus_snapshot": {"weights": weights}, "consensus_validator_weights": {"v": frozen}}
+    payload = {"evidence_search_response": {"effective_evidence_search_strategy": "EXT_OFFICIAL_FIRST",
+               "fallback": {"applied": True, "reason": "NO_CITABLE_EVIDENCE"}}}
+    resolved = module.order_validation_weight(order, "v", {}, payload)
+    assert resolved["effective_weight"] == 1.5
+    assert resolved["fallback_weight_applied"] is True
+    assert resolved["fallback_behaviour"] == "EXT_OFFICIAL_FIRST"
+    assert frozen["effective_weight"] == 4
+    assert frozen_effective_weight(frozen, resolved, {}) == 1.5
+    payload["evidence_search_response"]["effective_evidence_search_strategy"] = "EXT_ONLY_OFFICIAL"
+    assert module.order_validation_weight(order, "v", {}, payload)["effective_weight"] == 4
+    assert module.order_validation_weight(order, "v", {}, {})["effective_weight"] == 4
